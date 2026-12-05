@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 import { ALL_SYMBOLS, filterSymbols } from "./symbols";
 
 export function SymbolSearch({ value, onSelect }: { value: string; onSelect: (v: string) => void }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const filtered = useMemo(() => filterSymbols(search), [search]);
-  const flat = useMemo(() => filtered.flatMap((c) => c.symbols), [filtered]);
+  useFnoUniverse(); // re-render when NSE's F&O list arrives; filtering ~250 symbols per render is cheap
+  const filtered = filterSymbols(search);
+  const flat = filtered.flatMap((c) => c.symbols);
   const currentLabel = ALL_SYMBOLS.find((s) => s.value === value)?.label || value;
 
   useEffect(() => {

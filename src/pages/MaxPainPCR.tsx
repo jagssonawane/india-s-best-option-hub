@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { SymbolSearch } from "@/components/option-chain/SymbolSearch";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { resolveFnoSymbol } from "@/components/option-chain/symbols";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 import { UnknownSymbolNotice } from "@/components/option-chain/UnknownSymbolNotice";
 import { ExpiryPills } from "@/components/oi/shared";
 import { EDU_NOTE, fmtStrike } from "@/components/oi/format";
@@ -29,6 +30,7 @@ import type { OptionData } from "@/lib/mockData";
 export default function MaxPainPCR() {
   const [params, setParams] = useSearchParams();
   // A symbol with no F&O contracts falls back to NIFTY (with a notice) instead of a fake chain.
+  const universe = useFnoUniverse(); // re-resolves the symbol when NSE's F&O list arrives
   const { symbol, unknown: unknownSymbol } = resolveFnoSymbol(params.get("symbol"));
   const expiryParam = normalizeExpiry(params.get("expiry") || "");
   useDocumentTitle(`Max Pain & PCR · ${symbol}`);
@@ -126,7 +128,7 @@ export default function MaxPainPCR() {
           </>
         }
       />
-      {unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
+      {universe.settled && unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
       <ExpiryPills expiries={expiries} value={expiry} onChange={selectExpiry} />
 
       {live.isError && !live.data && (

@@ -51,6 +51,7 @@ test-results/
 
 # Server snapshot recorder output (proxy-server.mjs)
 data/
+!src/lib/options/data/
 
 # SQLite databases (local dev state)
 *.db

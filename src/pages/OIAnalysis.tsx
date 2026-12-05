@@ -18,6 +18,7 @@ import { IVPercentileGauge } from "@/components/IVPercentileGauge";
 import { SymbolSearch } from "@/components/option-chain/SymbolSearch";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { resolveFnoSymbol } from "@/components/option-chain/symbols";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 import { UnknownSymbolNotice } from "@/components/option-chain/UnknownSymbolNotice";
 import { BuildupQuadrant } from "@/components/oi/BuildupQuadrant";
 import { OIReplay } from "@/components/oi/OIReplay";
@@ -107,6 +108,7 @@ const signedTick = (f: (v: number) => string) => (v: number) => (v > 0 ? `+${f(v
 export default function OIAnalysis() {
   const [params, setParams] = useSearchParams();
   // A symbol with no F&O contracts falls back to NIFTY (with a notice) instead of a fake chain.
+  const universe = useFnoUniverse(); // re-resolves the symbol when NSE's F&O list arrives
   const { symbol, unknown: unknownSymbol } = resolveFnoSymbol(params.get("symbol"));
   const expiryParam = normalizeExpiry(params.get("expiry") || "");
   const strikeParam = Number(params.get("strike"));
@@ -356,7 +358,7 @@ export default function OIAnalysis() {
           </>
         }
       />
-      {unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
+      {universe.settled && unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
       <div className="space-y-2">
         <ExpiryPills expiries={expiries} value={expiry} onChange={selectExpiry} />
         {highlight && (

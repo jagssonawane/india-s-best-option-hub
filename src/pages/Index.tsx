@@ -31,6 +31,7 @@ import { MarketBreadth } from "@/components/dashboard/MarketBreadth";
 import { DailyBrief } from "@/components/dashboard/DailyBrief";
 import { useMarketBrief } from "@/components/dashboard/useMarketBrief";
 import { DataSourcesBar } from "@/components/dashboard/DataSourcesBar";
+import { RefreshFnoListButton } from "@/components/dashboard/RefreshFnoListButton";
 import { NeedsLiveStrip } from "@/components/dashboard/NeedsLiveStrip";
 import { OnboardingTour } from "@/components/dashboard/OnboardingTour";
 import { SectionHeader } from "@/components/dashboard/SectionHeader";
@@ -177,6 +178,7 @@ export default function Index() {
           description={<DashboardDate />}
           actions={
             <>
+              <RefreshFnoListButton />
               <DataSourcesBar />
               <LayoutCustomizer
                 state={ws}

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { BuildupBadge, type BuildupKind } from "@/components/ui/buildup-badge";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { isKnownFnoSymbol } from "@/components/option-chain/symbols";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 import { ContractActions, ContractSwitcher, DepthPanel, FactsPanel } from "@/components/contract/ContractPanels";
 import { EmptyState, Panel, PanelSkeleton, ProvenanceBadge, STAT_GROUP, Stat, type Provenance } from "@/components/contract/ContractUi";
 import { DailyHistory } from "@/components/contract/DailyHistory";
@@ -53,13 +54,14 @@ function downloadCsv(name: string, text: string) {
 export default function Contract() {
   const { symbol, expiry, strike, type } = useParams();
   const [search] = useSearchParams();
+  const { settled: universeSettled } = useFnoUniverse();
   // Memoised on the primitive route params: a fresh key object every render would defeat the
   // series memo in useContractData (re-extracting and re-enriching on every clock tick and poll).
   const parsed = useMemo(() => parseContractParams({ symbol, expiry, strike, type }), [symbol, expiry, strike, type]);
   if ("error" in parsed) return <InvalidContract message={parsed.error} />;
   const k = parsed.key;
   // Never build a sample contract page for a symbol that has no F&O contracts.
-  if (!isKnownFnoSymbol(k.symbol)) return <InvalidContract message={`${k.symbol} is not an F&O underlying.`} />;
+  if (!isKnownFnoSymbol(k.symbol)) return universeSettled ? <InvalidContract message={`${k.symbol} is not an F&O underlying.`} /> : null;
   const check = checkContractExpiry(k.symbol, k.expiry);
   if (check.kind === "shifted") {
     return <Navigate replace to={`${contractPath({ ...k, expiry: check.to })}?from=${encodeURIComponent(k.expiry)}`} />;

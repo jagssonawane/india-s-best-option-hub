@@ -61,7 +61,14 @@ Source: `nsearchives.nseindia.com/content/fo/fo_mktlots.csv`. Cache 6 h.
 ```ts
 Array<{ symbol: string; underlying: string; lotSize: number; byMonth: Array<{ month: string /* "OCT-26" */; lotSize: number }> }>
 ```
-`lotSize` is the first listed month. Feed it to `registerContractSpecs()` to override built-in lot sizes.
+`lotSize` is the first listed month. For the saved copy the app uses, see `fno-universe` below.
+
+### `GET /api/x/fno-universe`
+Source: the same lot-size file, which lists every F&O index and stock. It changes a few times a year, so nothing refreshes it on a timer. The saved copy lives in `.cache/fno/universe.json` and survives restarts. With no saved copy the first request fetches it. `?refresh=1` (the dashboard's "Refresh F&O list" button) fetches NSE's file again, at most once a minute; a request inside that minute gets the saved copy. A short or failed download never replaces the saved copy, and a failed `?refresh=1` answers 502 with `meta.reason`. The proxy logs new underlyings, lot changes and underlyings that left the list.
+Same row shape as `lot-sizes`, plus `kind` (`"INDEX"` for the file's first block, `"STOCK"` for the block after its "Derivatives on Individual Securities" header; absent if that header is missing). `meta.asOf` is when the file was saved. The browser (`src/lib/fnoUniverse.ts`) applies it on top of the built-in specs once per page load and after each refresh:
+- new indices and stocks are added (picker groups "Other F&O indices" and "Other F&O stocks");
+- a lot revision starts from its month, so older expiries keep the old lot;
+- an NSE index or stock missing from the file is hidden from the picker and treated as an unknown symbol, while its specs stay for old lot-size lookups. BSE indices (SENSEX, BANKEX) are never hidden, NSE indices are judged only when the file has `kind`, and a file missing over a quarter of the known symbols is treated as partial and hides nothing.
 
 ### `GET /api/x/holidays?segment=FO|CM|CD|COM`
 Source: NSE `/api/holiday-master?type=trading`. Default segment `FO`. Cache 12 h.

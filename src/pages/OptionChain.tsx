@@ -80,6 +80,7 @@ import {
 } from "@/components/option-chain/preferences";
 import { downloadText as saveText } from "@/lib/download";
 import { ALL_SYMBOLS, canonicalSymbol, isKnownFnoSymbol } from "@/components/option-chain/symbols";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 
 /** macOS group box: hairline edge, near-flat shadow, 10px radius (matches the Card primitive). */
 const GROUP_BOX = "rounded-tile border border-separator bg-card shadow-card";
@@ -181,7 +182,8 @@ export default function OptionChain() {
   // ── URL is the source of truth for symbol and expiry ──
   const symbol = canonicalSymbol(searchParams.get("symbol"));
   // A typo in a deep link must not turn into a convincing fake chain.
-  const unknownSymbol = !isKnownFnoSymbol(symbol);
+  const { settled: universeSettled } = useFnoUniverse();
+  const unknownSymbol = universeSettled && !isKnownFnoSymbol(symbol);
   const urlExpiryRaw = searchParams.get("expiry");
   const urlExpiry = urlExpiryRaw ? normalizeExpiry(urlExpiryRaw) || undefined : undefined;
 
@@ -236,7 +238,8 @@ export default function OptionChain() {
   const { data, isLoading, isError, error, refetch, isFetching, dataUpdatedAt } = useLiveOptionChain(symbol, urlExpiry);
   const expiries = useMemo(() => (unknownSymbol ? [] : data?.expiries ?? []), [data, unknownSymbol]);
   const expiry = data?.expiry || urlExpiry || expiries[0]?.value || "";
-  const lotSize = data?.lotSize ?? getLotSize(symbol, expiry) ?? 0;
+  // The spec first: a chain fetched before the F&O universe loaded carries a placeholder lot size.
+  const lotSize = getLotSize(symbol, expiry) ?? data?.lotSize ?? 0;
   const isSample = data?.source === "sample";
 
   const model = useMemo(

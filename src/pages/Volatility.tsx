@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/PageHeader";
 import { resolveFnoSymbol } from "@/components/option-chain/symbols";
+import { useFnoUniverse } from "@/lib/fnoUniverse";
 import { UnknownSymbolNotice } from "@/components/option-chain/UnknownSymbolNotice";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { IVOverview } from "@/components/volatility/IVOverview";
@@ -52,6 +53,7 @@ type TabValue = (typeof TABS)[number]["value"];
 export default function Volatility() {
   const [params, setParams] = useSearchParams();
   // A symbol with no F&O contracts falls back to NIFTY (with a notice) instead of a fake chain.
+  const universe = useFnoUniverse(); // re-resolves the symbol when NSE's F&O list arrives
   const { symbol, unknown: unknownSymbol } = resolveFnoSymbol(sanitizeSymbol(params.get("symbol")) || params.get("symbol"));
   const tabParam = params.get("tab");
   const canUseVix = VIX_SYMBOLS.has(symbol);
@@ -131,7 +133,7 @@ export default function Volatility() {
 
       <SymbolSwitcher value={symbol} onChange={setSymbol} />
 
-      {unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
+      {universe.settled && unknownSymbol ? <UnknownSymbolNotice symbol={unknownSymbol} /> : null}
 
       {vol.isSample ? (
         <div role="note" className="flex items-start gap-2 rounded-tile border border-warning/40 bg-wash-warning px-3 py-2 text-body-sm text-warning">

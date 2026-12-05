@@ -1,34 +1,80 @@
-# docker compose up --build   →   http://localhost:4001
+# Mr. Chartist Options Terminal for the traderssuite.
+#   docker network create traderssuite      once (or ../suite.sh network)
+#   docker compose up -d --build
+# UI: http://127.0.0.1:4001 · other suite containers: http://optionhub-web:8080
+# Dhan keys are optional: copy .env.example to .env. The file is read at runtime, never copied into an image.
 #
-# Dhan keys are optional. Copy .env.example to .env and fill them in; the file
-# is read at runtime and never copied into the image (.dockerignore).
+# Trust: the proxy uses the .env Dhan keys only for callers from its trusted nets. nginx reaches it over
+# `default`, a private network with a fixed subnet that is trusted here. Containers that arrive over
+# `traderssuite` are not on it. Anything that can reach optionhub-web can still use those keys through
+# nginx, so keep it to 127.0.0.1 and trusted containers.
 services:
-  terminal:
-    build:
-      context: .
-      args:
-        # The browser talks to the proxy directly; change if you publish 4002 elsewhere.
-        VITE_PROXY_URL: http://localhost:4002
-    image: mrchartist/options-terminal:local
-    container_name: mrchartist-terminal
+  optionhub-web:
+    build: { context: ., target: web }
+    image: traderssuite/optionhub-web:local
+    container_name: optionhub-web
+    restart: unless-stopped
+    depends_on:
+      optionhub-proxy: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${OPTIONHUB_PORT:-4001}:8080"   # this computer only
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=32m   # nginx pid and temp files
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
+    networks:
+      default:
+      traderssuite:
+        aliases: [optionhub-web]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  optionhub-proxy:
+    build: { context: ., target: proxy }
+    image: traderssuite/optionhub-proxy:local
+    container_name: optionhub-proxy
+    restart: unless-stopped
     env_file:
       - path: .env
         required: false
     environment:
-      PROXY_ALLOWED_ORIGINS: http://localhost:4001,http://127.0.0.1:4001
-    ports:
-      # Bound to localhost only: the proxy can hold your broker token.
-      - "127.0.0.1:4001:4001"
-      - "127.0.0.1:4002:4002"
+      # The browser's Origin is the published UI address; Host is what it typed or nginx forwards.
+      PROXY_ALLOWED_ORIGINS: http://127.0.0.1:${OPTIONHUB_PORT:-4001},http://localhost:${OPTIONHUB_PORT:-4001}
+      PROXY_ALLOWED_HOSTS: optionhub-proxy,optionhub-web
+      PROXY_TRUSTED_NETS: 172.31.241.0/24
+    # Not published: only nginx (and later suite apps) call it.
+    expose: ["4002"]
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:noexec,nosuid,size=32m
     volumes:
-      # Proxy last-good cache survives restarts.
-      - proxy-cache:/app/.cache
+      - proxy-cache:/app/.cache   # last-good cache, F&O universe, audit log, trading lock, snapshots
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      default:
+      traderssuite:
+        aliases: [optionhub-proxy]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 
 volumes:
   proxy-cache:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.241.0/24   # fixed so PROXY_TRUSTED_NETS can name it; Api-Bridge uses 172.31.240.0/24
+  traderssuite:
+    external: true
+    name: traderssuite

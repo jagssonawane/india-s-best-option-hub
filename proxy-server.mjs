@@ -1918,20 +1918,92 @@ export function parseMwplCsv(text) {
   return out.sort((a, b) => b.mwplPct - a.mwplPct);
 }
 
+/**
+ * NSE's file has two blocks: the index derivatives, then (after a second header row, "Derivatives on Individual
+ * Securities") the stocks. Each row gets `kind` from its block. Without the second header the block is
+ * unknown and `kind` is left off, rather than guessing every row is an index.
+ */
 export function parseLotSizes(text) {
   const rows = parseCsv(text);
   const hi = rows.findIndex((r) => String(r[1] || "").trim().toUpperCase() === "SYMBOL");
   if (hi < 0) throw new Error("Lot size file has no header row");
+  const divider = rows.findIndex((r, i) => i > hi && String(r[1] || "").trim().toUpperCase() === "SYMBOL");
   const months = rows[hi].slice(2).map((m) => m.trim()).filter(Boolean);
   const out = [];
-  for (const r of rows.slice(hi + 1)) {
+  rows.forEach((r, i) => {
+    if (i <= hi) return;
     const symbol = String(r[1] || "").trim().toUpperCase();
-    if (!symbol || symbol === "SYMBOL") continue;
-    const byMonth = months.map((month, i) => ({ month, lotSize: toNum(r[i + 2]) })).filter((x) => x.lotSize > 0);
-    if (byMonth.length === 0) continue;
-    out.push({ symbol, underlying: String(r[0] || "").trim(), lotSize: byMonth[0].lotSize, byMonth });
-  }
+    if (!symbol || symbol === "SYMBOL") return;
+    const byMonth = months.map((month, j) => ({ month, lotSize: toNum(r[j + 2]) })).filter((x) => x.lotSize > 0);
+    if (byMonth.length === 0) return;
+    out.push({ symbol, underlying: String(r[0] || "").trim(), ...(divider < 0 ? {} : { kind: i < divider ? "INDEX" : "STOCK" }), lotSize: byMonth[0].lotSize, byMonth });
+  });
   return out;
+}
+
+// ── F&O universe: the indices, stocks and lot sizes NSE lists ──
+// NSE's lot-size file lists every F&O underlying, indices and stocks. It changes a few times a year, so it is
+// not scheduled: the dashboard's "Refresh F&O list" button fetches it (GET /api/x/fno-universe?refresh=1) and it
+// is kept in .cache/fno/universe.json. The first request with no saved copy fetches it too. Served at
+// /api/x/fno-universe; the browser applies it on top of its built-in specs (src/lib/fnoUniverse.ts).
+
+// In its own folder: the last-good cache deletes any other .json it finds directly under .cache at start-up.
+const FNO_UNIVERSE_FILE = join(CACHE_DIR, "fno", "universe.json");
+const FNO_MIN_ROWS = 100; // the file lists about 220 underlyings; far fewer means a truncated or wrong file
+const FNO_REFRESH_MIN_MS = 60000; // a second click inside a minute gets the saved copy
+
+/** What changed between two universes: new symbols, symbols that left, and symbols whose lot differs in a month both files list. */
+export function diffFnoUniverse(prevRows, nextRows) {
+  const before = new Map((prevRows || []).map((r) => [r.symbol, r]));
+  const after = new Map(nextRows.map((r) => [r.symbol, r]));
+  const lotChanged = (a, b) => {
+    const old = new Map(a.byMonth.map((m) => [m.month, m.lotSize]));
+    return b.byMonth.some((m) => old.has(m.month) && old.get(m.month) !== m.lotSize);
+  };
+  return {
+    added: nextRows.filter((r) => !before.has(r.symbol)).map((r) => r.symbol),
+    removed: [...before.keys()].filter((sym) => !after.has(sym)),
+    changed: nextRows.filter((r) => before.has(r.symbol) && lotChanged(before.get(r.symbol), r)).map((r) => r.symbol),
+  };
+}
+
+async function readFnoUniverse(file = FNO_UNIVERSE_FILE) {
+  try {
+    const f = JSON.parse(await fsp.readFile(file, "utf8"));
+    return Array.isArray(f?.rows) && Number.isFinite(f.updatedAt) ? f : null;
+  } catch { return null; }
+}
+
+/** Fetch, validate, diff against the saved copy and save atomically. A bad or empty file never replaces a good one. */
+export async function refreshFnoUniverse({
+  file = FNO_UNIVERSE_FILE,
+  now = Date.now(),
+  fetchText = async () => (await nseArchive("/content/fo/fo_mktlots.csv")).toString("utf8"),
+} = {}) {
+  const rows = parseLotSizes(await fetchText());
+  if (rows.length < FNO_MIN_ROWS) throw new Error(`F&O lot-size file lists ${rows.length} underlyings, expected at least ${FNO_MIN_ROWS}`);
+  const prev = await readFnoUniverse(file);
+  const diff = diffFnoUniverse(prev?.rows, rows);
+  await fsp.mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify({ updatedAt: now, rows }), "utf8");
+  await fsp.rename(tmp, file);
+  return { updatedAt: now, rows, diff, first: !prev };
+}
+
+let fnoInflight = null;
+
+/** refreshFnoUniverse plus a log line; concurrent callers share one download. */
+function refreshFnoUniverseLogged() {
+  fnoInflight ??= refreshFnoUniverse()
+    .then((r) => {
+      const { added, removed, changed } = r.diff;
+      console.log(`  🔄 F&O universe: ${r.rows.length} underlyings` + (r.first ? " (first save)" : `, ${added.length} new, ${changed.length} lot changes, ${removed.length} removed`));
+      if (!r.first && (added.length || changed.length || removed.length)) console.log(`     new: ${added.join(", ") || "-"} · lot changes: ${changed.join(", ") || "-"} · removed: ${removed.join(", ") || "-"}`);
+      return r;
+    })
+    .finally(() => { fnoInflight = null; });
+  return fnoInflight;
 }
 
 // ── Bhavcopy (UDiFF F&O) ──
@@ -2495,6 +2567,18 @@ export async function handleX(route, params, creds = () => null) {
         const buf = await nseArchive("/content/fo/fo_mktlots.csv");
         return { data: parseLotSizes(buf.toString("utf8")) };
       });
+
+    case "fno-universe": {
+      let f = await readFnoUniverse();
+      // ?refresh=1 is what the dashboard button sends. It fetches NSE's file, at most once a minute.
+      const forced = params.get("refresh") === "1" && !!f && Date.now() - f.updatedAt > FNO_REFRESH_MIN_MS;
+      if (!f || forced) {
+        try { f = await refreshFnoUniverseLogged(); } catch (e) {
+          return { status: 502, body: { data: null, meta: { source: "nse", asOf: Date.now(), stale: true, reason: truncate(e?.message, 200) } } };
+        }
+      }
+      return { status: 200, body: { data: f.rows, meta: { source: "nse", asOf: f.updatedAt, stale: false } } };
+    }
 
     case "holidays": {
       const segment = vEnum(params.get("segment"), new Set(["FO", "CM", "CD", "COM"]), "FO", "segment");

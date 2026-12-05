@@ -1,7 +1,7 @@
 /**
  * Proxy client: the single place the browser talks to proxy-server.mjs.
  *
- * - PROXY_BASE comes from VITE_PROXY_URL (default http://localhost:4002).
+ * - PROXY_BASE comes from VITE_PROXY_URL (default http://localhost:4002). "/" means same origin (Docker: nginx forwards /api and /ws).
  * - Browser-stored Dhan credentials are injected as x-dhan-* headers.
  * - proxyGet() never throws: network errors, timeouts and bad JSON come back as
  *   { data: null, meta: { reason } } so callers can fall back to sample data.
@@ -56,7 +56,8 @@ export const SAMPLE_DATA_MODE: boolean = readSampleMode();
 /** ws:// or wss:// URL of the proxy's live feed relay. */
 export function proxyWsUrl(base: string = PROXY_BASE): string {
   try {
-    const u = new URL(base);
+    // A same-origin base ("" or "/prefix", as in the Docker image) resolves against the page.
+    const u = new URL(base.startsWith("/") || base === "" ? `${globalThis.location.origin}${base}` : base);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
     u.pathname = `${u.pathname.replace(/\/+$/, "")}/ws`;
     u.search = "";
