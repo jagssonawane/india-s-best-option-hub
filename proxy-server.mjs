@@ -1408,9 +1408,11 @@ async function instrumentMaster() {
   if (hit) return hit;
   return coalesce(key, async () => {
     const res = await upstreamFetch("dhan", "https://images.dhan.co/api-data/api-scrip-master.csv", { headers: { "User-Agent": UA } }, 90000);
-    const rows = parseCsv(await res.text());
+    // The file is ~28 MB. Parsing it whole holds millions of small strings at once and runs the proxy out of
+    // memory, so parse it in slices and keep only the rows we use.
+    const lines = (await res.text()).split("\n");
     markSuccess("dhan");
-    const header = (rows.shift() || []).map((h) => h.trim());
+    const header = (parseCsv(lines[0])[0] || []).map((h) => h.trim());
     const col = (name) => header.indexOf(name);
     const idx = {
       exch: col("SEM_EXM_EXCH_ID"), seg: col("SEM_SEGMENT"), id: col("SEM_SMST_SECURITY_ID"), instr: col("SEM_INSTRUMENT_NAME"),
@@ -1420,7 +1422,7 @@ async function instrumentMaster() {
     const SEGMENT_MAP = { "NSE:E": "NSE_EQ", "NSE:D": "NSE_FNO", "NSE:I": "IDX_I", "BSE:I": "IDX_I", "BSE:D": "BSE_FNO" };
     const ALLOWED = new Set(["NSE_EQ", "NSE_FNO", "IDX_I", "BSE_FNO"]);
     const instruments = [];
-    for (const c of rows) {
+    for (let at = 1; at < lines.length; at += 5000) for (const c of parseCsv(lines.slice(at, at + 5000).join("\n"))) {
       const exchangeSegment = SEGMENT_MAP[`${c[idx.exch]?.trim()}:${c[idx.seg]?.trim()}`];
       if (!exchangeSegment || !ALLOWED.has(exchangeSegment)) continue;
       const tradingSymbol = c[idx.ts]?.trim() || "";
