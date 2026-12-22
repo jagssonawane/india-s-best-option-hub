@@ -33,6 +33,9 @@ import {
   StrategyBuilderIcon,
   VolatilityIcon,
   WatchlistIcon,
+  StockScannerIcon,
+  IntradayScannerIcon,
+  SectorRotationIcon,
   type IconComponent,
 } from "@/components/icons";
 import { IdeasIcon } from "@/components/ideas/IdeasIcon";
@@ -71,6 +74,9 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   Gamma: GammaIcon,
   MaxPain: MaxPainIcon,
   Lightbulb: IdeasIcon,
+  Radar: StockScannerIcon,
+  IntradayScan: IntradayScannerIcon,
+  Rotation: SectorRotationIcon,
 };
 
 /** Icon component for a registry icon name; falls back to an arrow for unknown names. */

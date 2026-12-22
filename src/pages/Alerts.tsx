@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { NotificationHub } from "@/components/alerts/NotificationHub";
 import { BellRing, Download, FlaskConical, Lightbulb, Plus, Search, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/PageHeader";
@@ -55,7 +57,8 @@ export default function Alerts() {
   useDocumentTitle("Alerts");
   const engine = useAlertEngine();
   const { rules, log, runtime, settings } = engine;
-  const [tab, setTab] = useState(rules.length === 0 ? "ideas" : "rules");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(() => (params.get("tab") === "notifications" ? "notifications" : rules.length === 0 ? "ideas" : "rules"));
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -262,9 +265,10 @@ export default function Alerts() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList className="grid w-full grid-cols-4 sm:inline-flex sm:w-auto">
+          <TabsList className="flex w-full overflow-x-auto max-sm:justify-start sm:inline-flex sm:w-auto">
             <TabsTrigger value="rules">Rules ({rules.length})</TabsTrigger>
             <TabsTrigger value="log">Log ({log.length})</TabsTrigger>
+            <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="channels">Channels</TabsTrigger>
             <TabsTrigger value="ideas" className="gap-1">
               <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" /> Ideas
@@ -421,6 +425,10 @@ export default function Alerts() {
             The last 200 alerts are kept on this device. Each entry stores the market snapshot the rule saw when it
             fired. Times are IST.
           </p>
+        </TabsContent>
+
+        <TabsContent value="notifications" className="mt-4">
+          <NotificationHub onSetUp={() => setTab("channels")} />
         </TabsContent>
 
         <TabsContent value="channels" className="mt-4 space-y-4">

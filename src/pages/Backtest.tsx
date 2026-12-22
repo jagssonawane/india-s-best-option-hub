@@ -25,6 +25,7 @@ import { BACKTEST_PRESETS } from "@/components/backtest/presets";
 import { useBacktestRunner, type RunResult, type RunnerState } from "@/components/backtest/useBacktestRunner";
 import { useIntradayRunner, type IntradayState } from "@/components/backtest/useIntradayRunner";
 import { Segmented } from "@/components/strategy/Segmented";
+import { EmaBacktest } from "@/components/backtest/EmaBacktest";
 import { useDefaultChargesBroker } from "@/hooks/useDefaultChargesBroker";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { SAMPLE_DATA_MODE, useProxyStatus } from "@/lib/api/proxyClient";
@@ -327,7 +328,11 @@ export default function Backtest() {
   const [defaultBroker, chooseBroker] = useDefaultChargesBroker();
   const [searchParams, setSearchParams] = useSearchParams();
   const shared = useMemo(() => decodeShareState(searchParams.get(SHARE_PARAM)), [searchParams]);
-  const [mode, setMode] = useState<BacktestMode>(() => shared?.mode ?? (readJson(MODE_KEY) === "intraday" ? "intraday" : "daily"));
+  const [view, setView] = useState<BacktestMode | "ema">(() => {
+    const saved = readJson(MODE_KEY);
+    return shared?.mode ?? (saved === "intraday" || saved === "ema" ? saved : "daily");
+  });
+  const mode: BacktestMode = view === "intraday" ? "intraday" : "daily";
   const [settings, setSettings] = useState<BacktestSettings>(() => {
     const s = shared?.daily ?? readPrefs(proxyOnline, defaultBroker);
     return SAMPLE_DATA_MODE ? { ...s, data: "sample" } : s;
@@ -378,7 +383,7 @@ export default function Backtest() {
 
   useEffect(() => writeJson(PREFS_KEY, settings), [settings]);
   useEffect(() => writeJson(INTRADAY_KEY, intraday), [intraday]);
-  useEffect(() => writeJson(MODE_KEY, mode), [mode]);
+  useEffect(() => writeJson(MODE_KEY, view), [view]);
 
   const change = useCallback(
     (patch: Partial<BacktestSettings>) => {
@@ -453,6 +458,22 @@ export default function Backtest() {
         ? `${result.output.templateName} on ${result.output.symbol}`
         : "Results";
 
+  const modeSwitch = (
+    <Segmented<BacktestMode | "ema">
+      ariaLabel="Backtest type"
+      value={view}
+      onChange={setView}
+      options={[
+        { value: "daily", label: "Daily (EOD)", title: "Multi-day rules on end-of-day closes" },
+        { value: "intraday", label: "Intraday", title: "Minute rules on recorded chain snapshots" },
+        { value: "ema", label: "EMA cross", title: "EMA 9/21 crossover on index and stock candles" },
+      ]}
+      size="md"
+      className="min-w-0 flex-1 sm:flex-none"
+    />
+  );
+  if (view === "ema") return <EmaBacktest modeSwitch={modeSwitch} />;
+
   return (
     <div className="space-y-3 pb-4">
       <PageHeader
@@ -463,17 +484,7 @@ export default function Backtest() {
         source={source}
         actions={
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <Segmented<BacktestMode>
-              ariaLabel="Backtest type"
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: "daily", label: "Daily (EOD)", title: "Multi-day rules on end-of-day closes" },
-                { value: "intraday", label: "Intraday", title: "Minute rules on recorded chain snapshots" },
-              ]}
-              size="md"
-              className="min-w-0 flex-1 sm:flex-none"
-            />
+            {modeSwitch}
             <Button size="pill" variant="secondary" onClick={share} aria-label="Share: copy a link to these settings">
               <Link2 aria-hidden="true" /> Share
             </Button>

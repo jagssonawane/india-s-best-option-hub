@@ -197,7 +197,7 @@ export function BackgroundEngineCard() {
               </div>
               {status.telegram.configured ? (
                 <Badge variant="bullish" data-testid="telegram-status">
-                  Connected to chat {status.telegram.chat}
+                  Connected to {status.telegram.chat?.includes(",") ? "chats" : "chat"} {status.telegram.chat}
                 </Badge>
               ) : (
                 <Badge variant="neutral" data-testid="telegram-status">
@@ -257,7 +257,7 @@ export function BackgroundEngineCard() {
                   Save to proxy
                 </Button>
                 <p className="text-micro normal-case tracking-normal text-muted-foreground sm:col-span-3">
-                  Create a bot with @BotFather, send it /start (or add it to your group), then use your chat id. The token
+                  Create a bot with @BotFather, send it /start (or add it to your group), then use your chat id. Separate several ids with commas. The token
                   is stored only on your proxy (owner-only file), never in this browser or in exports.
                 </p>
               </form>
@@ -288,7 +288,7 @@ export function BackgroundEngineCard() {
                           {when(e.ts)}{e.browserOpen === false && e.kind !== "test" ? " · app closed" : ""}
                         </span>
                       </div>
-                      <div className="text-muted-foreground">{e.message}</div>
+                      <div className="whitespace-pre-line text-muted-foreground">{e.message}</div>
                       <div className="mt-0.5">
                         <DeliveryChips e={e} />
                       </div>

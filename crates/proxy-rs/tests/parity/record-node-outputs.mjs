@@ -37,7 +37,7 @@ write("fii_stats_no_vol.json", m.deriveFiiStats(oi, null));
 write("ban_list.json", m.parseBanList(text("fo_secban.csv")));
 write("mwpl.json", m.parseMwplCsv(text("mwpl.csv")));
 write("lot_sizes.json", m.parseLotSizes(text("fo_mktlots.csv")));
-write("bhavcopy_fo.json", m.parseBhavcopyFo(text("bhavcopy_fo.csv")));
+write("bhavcopy_fo.json", m.parseBhavcopyFo(text("bhavcopy_fo.csv")).map(({ high: _h, low: _l, ...r }) => r));
 write("oi_spurts_underlyings.json", m.normaliseOiSpurts(json("nse_oi_spurts_underlyings.json"), "underlyings"));
 write("oi_spurts_contracts.json", m.normaliseOiSpurts(json("nse_oi_spurts_contracts.json"), "contracts"));
 write("most_active.json", m.normaliseMostActive(json("nse_most_active.json").volume.data));

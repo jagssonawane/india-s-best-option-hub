@@ -1984,7 +1984,7 @@ export function yahooCacheKey(ySym, yInt, fromIso, toIso, nowMs = Date.now()) {
   return `yahoo:${ySym}:${yInt}:${fromIso || "d365"}:${end}`;
 }
 
-async function yahooChart(symbol, interval, fromIso, toIso) {
+async function yahooChart(symbol, interval, fromIso, toIso, priority = "focus") {
   const ySym = YAHOO_SYMBOL_MAP[symbol] || `${symbol}.NS`;
   const yInt = YAHOO_INTERVAL[interval] || "1d";
   const now = Math.floor(Date.now() / 1000);
@@ -1994,6 +1994,8 @@ async function yahooChart(symbol, interval, fromIso, toIso) {
   const key = yahooCacheKey(ySym, yInt, fromIso, toIso, now * 1000);
   const hit = cache.get(key);
   if (hit) return hit;
+  // Scans of the whole F&O list run in the background lane, so an open chart never waits for them.
+  if (priority === "focus" && inflight.has(key)) queues.yahoo.promote(key);
   return coalesce(key, () => queues.yahoo.schedule(async () => {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?period1=${p1}&period2=${p2}&interval=${yInt}&includePrePost=false`;
     const res = await upstreamFetch("yahoo", url, { headers: { "User-Agent": UA, Accept: "application/json" } });
@@ -2009,7 +2011,7 @@ async function yahooChart(symbol, interval, fromIso, toIso) {
     };
     cache.set(key, out, interval === "D" ? 300000 : 60000);
     return out;
-  }));
+  }, { priority, key }));
 }
 
 async function handleYahooChart(params) {
@@ -2018,7 +2020,7 @@ async function handleYahooChart(params) {
   const fromDate = vDate(params.get("fromDate"));
   const toDate = vDate(params.get("toDate"));
   try {
-    return { status: 200, body: await yahooChart(symbol, interval, fromDate, toDate) };
+    return { status: 200, body: await yahooChart(symbol, interval, fromDate, toDate, parsePriority(params.get("priority"), "focus")) };
   } catch (e) {
     return { status: 502, body: { error: "Yahoo Finance unavailable", reason: truncate(e.message, 200) } };
   }
@@ -2239,7 +2241,7 @@ export function parseBhavcopyFo(text) {
   const rows = parseCsv(text);
   const h = (rows.shift() || []).map((c) => c.trim());
   const i = (n) => h.indexOf(n);
-  const c = { sym: i("TckrSymb"), exp: i("XpryDt"), strike: i("StrkPric"), opt: i("OptnTp"), tp: i("FinInstrmTp"), close: i("ClsPric"), settle: i("SttlmPric"), oi: i("OpnIntrst"), chg: i("ChngInOpnIntrst"), vol: i("TtlTradgVol"), und: i("UndrlygPric") };
+  const c = { sym: i("TckrSymb"), exp: i("XpryDt"), strike: i("StrkPric"), opt: i("OptnTp"), tp: i("FinInstrmTp"), close: i("ClsPric"), settle: i("SttlmPric"), oi: i("OpnIntrst"), chg: i("ChngInOpnIntrst"), vol: i("TtlTradgVol"), und: i("UndrlygPric"), high: i("HghPric"), low: i("LwPric") };
   if (c.sym < 0 || c.exp < 0) throw new Error("Bhavcopy header not recognised (expected UDiFF format)");
   const out = [];
   for (const r of rows) {
@@ -2258,6 +2260,8 @@ export function parseBhavcopyFo(text) {
       chgOi: toNum(r[c.chg]),
       volume: toNum(r[c.vol]),
       underlyingClose: toNum(r[c.und]),
+      high: toNum(r[c.high]),
+      low: toNum(r[c.low]),
     });
   }
   return out;
@@ -3355,7 +3359,7 @@ export async function handleX(route, params, creds = () => null) {
           }
           if (!rows) throw lastErr || new Error("No bhavcopy found");
         }
-        const filtered = rows.filter((r) => (!symbol || r.symbol === symbol) && (!exp || r.expiry === exp));
+        const filtered = rows.filter((r) => (!symbol || r.symbol === symbol) && (!exp || r.expiry === exp)).map(({ high: _h, low: _l, ...r }) => r);
         return { data: filtered, asOf: Date.parse(`${usedDate}T18:30:00+05:30`) };
       });
     }
@@ -4331,6 +4335,19 @@ async function engineChain(symbol, expiry) {
   return { symbol, expiry: exp, spot: res.data.spot, chain: e.chain, ts: Date.now(), source: res.source, stale: !!res.meta?.staleExpiries?.includes(exp) };
 }
 
+/** One stock's contracts in the newest F&O bhavcopy before today. */
+let optionFile = { on: null, rows: null };
+async function optionDay(symbol) {
+  const today = istNow().iso;
+  if (optionFile.on !== today) {
+    for (const d of recentWeekdays(defaultArchiveDate(), 6)) {
+      if (d >= today) continue;
+      try { optionFile = { on: today, rows: await bhavcopyRows(d) }; break; } catch (e) { if (isWalkBackFatal(e)) throw e; }
+    }
+  }
+  return optionFile.on === today ? optionFile.rows.filter((r) => r.symbol === symbol && r.type !== "FUT") : null;
+}
+
 function freshTick(key, now = Date.now()) {
   const t = latestTicks.get(key);
   if (!dhanWSConnected || !t || !(t.ltp > 0) || !Number.isFinite(t.timestamp) || now - t.timestamp > ENGINE_TICK_FRESH_MS) return null;
@@ -4361,6 +4378,11 @@ export function getEngine() {
     },
     tickFor: (id) => freshTick(`NSE_FNO:${id}`) || freshTick(`BSE_FNO:${id}`),
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
+    getCandles: async (symbol, interval, fromIso) => {
+      const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");
+      return d.timestamp.flatMap((time, i) => (d.close[i] > 0 ? [{ time, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.volume[i] ?? 0 }] : []));
+    },
+    getOptionDay: optionDay,
     intervalMs: cfg.intervalMs,
     logger: (m) => console.error(m),
   });

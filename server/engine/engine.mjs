@@ -7,6 +7,8 @@
  *   every 30 s in session (IST, holidays) ─► chains from the proxy's caches   ┘
  *        evaluate rules ─► Telegram / webhook (rate-limited, deduped) ─► trigger log (ndjson, 30 d)
  *        check SL / target / limits (only while the Paper page is closed) ─► pending fills
+ *   every closed 5-minute candle ─► intraday stock scanners (when switched on) ─► hub messages
+ *   once in the evening ─► sector rotation and finished backtests
  *   browser ◄──GET /api/x/engine/log?since= ── what fired while it was closed
  *   browser ◄──POST /api/x/engine/paper (reply) ── pending fills, applied once by id
  *
@@ -17,11 +19,43 @@ import { evaluateServerRules } from "./evaluate.mjs";
 import { describeFill, evaluatePaper, mergePaperSync, paperRatchets, validatePaperSync } from "./paper.mjs";
 import { EngineInputError, chainSymbolsFor, validateRuleSet } from "./rules.mjs";
 import { engineWindow } from "./schedule.mjs";
-import { createNotifyGate, eventText, maskChat, sendTelegram, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
+import { FIRST_15, FIRST_HOUR, clock, scanDay } from "./shared/intradayScan.mjs";
+import { DEFAULT_SCANNERS, validateScanners } from "./scanners.mjs";
+import { mergeHub, validateHub } from "./hub.mjs";
+import { SCAN_NAMES, listText, optionName, pickOption, price, rotationText, scanNotes, signalText, summaryText, tradesText, watchText } from "./scanReport.mjs";
+import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
+import { istDateOf } from "./store.mjs";
+import { createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
 export const DEFAULT_INTERVAL_MS = 30_000;
 /** A browser that has not synced for this long is treated as closed. */
 export const BROWSER_IDLE_MS = 90_000;
+
+/** An event older than this was seen too late to act on: remembered, not sent. */
+const RECENT_MIN = 20;
+const STALE_MIN = 25; // Yahoo can run a quarter of an hour late
+const UPDATES_FROM = 600;
+const UPDATES_TO = 900;
+const MAX_OPTIONS = 15;
+const MAX_CHATS = 5;
+const EVENING_TRIES = 5;
+const EVENING_RETRY_MS = 15 * 60_000;
+
+const istMinute = (ms) => Math.floor((ms + 330 * 60_000) / 60_000) % 1440;
+/** End of the newest finished 5-minute candle of `day`, in minutes since IST midnight; 0 without one. */
+function newestMinute(intraday, day, nowSec) {
+  const from = Date.parse(`${day}T00:00:00+05:30`) / 1000;
+  let newest = 0;
+  for (const bars of intraday.values()) {
+    for (let i = bars.length - 1; i >= 0; i--) {
+      const end = bars[i].time + 300;
+      if (end > nowSec) continue;
+      if (bars[i].time >= from) newest = Math.max(newest, Math.floor((end - from) / 60));
+      break;
+    }
+  }
+  return newest;
+}
 
 const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUntil: undefined, channels: undefined });
 
@@ -34,6 +68,8 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {() => Promise<string[]|null>} [o.getHolidays]
  * @param {(securityId: string) => null|{ltp,bid?,ask?}} [o.tickFor]
  * @param {(symbol: string) => number|null} [o.spotTick]
+ * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
+ * @param {(symbol: string, interval: "D"|"5", fromIso: string) => Promise<Array<{time,open,high,low,close,volume}>>} [o.getCandles]
  */
 export function createEngine({
   store,
@@ -45,6 +81,8 @@ export function createEngine({
   marketFromChain,
   tickFor = () => null,
   spotTick = () => null,
+  getCandles = async () => [],
+  getOptionDay = async () => null,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   intervalMs = DEFAULT_INTERVAL_MS,
@@ -59,6 +97,9 @@ export function createEngine({
     browserOnly: Array.isArray(saved.browserOnly) ? saved.browserOnly : [],
     paper: saved.paper ?? { positions: [], orders: [], pending: [], slippagePct: 0.5, syncedAt: null },
     alertsSyncedAt: saved.alertsSyncedAt ?? null,
+    scanners: { ...DEFAULT_SCANNERS, ...saved.scanners },
+    hub: mergeHub(saved.hub),
+    evening: { sentDay: null, backtests: [], ...saved.evening },
   };
   const runtime = {
     memory: {},
@@ -71,6 +112,16 @@ export function createEngine({
     timer: null,
     running: false,
     busy: false,
+    scanBusy: false,
+    scanSlot: null,
+    scanDaily: null,
+    lastScanAt: null,
+    scanError: null,
+    options: null,
+    optionNote: null,
+    evening: null,
+    eveningBusy: false,
+    eveningError: null,
   };
   const gate = createNotifyGate();
 
@@ -78,7 +129,7 @@ export function createEngine({
     try {
       store.saveState({
         enabled: state.enabled, webhookEnabled: state.webhookEnabled, rules: state.rules, browserOnly: state.browserOnly,
-        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt,
+        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt, scanners: state.scanners, hub: state.hub, evening: state.evening,
       });
     } catch (e) {
       runtime.lastError = `Could not save engine state: ${String(e?.message || e).slice(0, 120)}`;
@@ -128,6 +179,40 @@ export function createEngine({
     return { pendingFills: state.paper.pending, ratchets: paperRatchets(state.paper), watching: { positions: state.paper.positions.length, orders: state.paper.orders.length }, syncedAt: t };
   }
 
+  function setScanners(body) {
+    state.scanners = { ...state.scanners, ...validateScanners(body) };
+    runtime.scanSlot = null;
+    runtime.scanDaily = null;
+    runtime.evening = null; // a first stock list: no need to wait for the next try
+    persist();
+    return status();
+  }
+
+  function setHub(body) {
+    const hub = validateHub(body, state.hub);
+    if (body.chats !== undefined) {
+      const chats = chatList();
+      if (!Array.isArray(body.chats) || body.chats.length !== chats.length || !body.chats.every((x) => typeof x === "boolean")) throw new EngineInputError("chats must hold one true or false per chat");
+      store.setSecrets({ telegramChats: chats.map((c, i) => ({ id: c.id, on: body.chats[i] })) });
+    }
+    state.hub = hub;
+    persist();
+    return status();
+  }
+
+  /** Saved chats, newest format or the single chat id of older versions. */
+  function chatList() {
+    const s = store.secrets();
+    return Array.isArray(s.telegramChats) ? s.telegramChats : s.telegramChatId ? [{ id: s.telegramChatId, on: true }] : [];
+  }
+
+  /** One text to every chat that is switched on. */
+  async function toTelegram(text) {
+    const { telegramToken: token } = store.secrets();
+    const results = await Promise.all(chatList().filter((c) => c.on).map((c) => sendTelegram({ token, chatId: c.id, text }, fetchImpl)));
+    return results.find((r) => !r.ok) ?? { ok: results.length > 0, ...(results.length ? {} : { error: "Every chat is switched off." }) };
+  }
+
   function setEnabled(on) {
     state.enabled = !!on;
     persist();
@@ -138,32 +223,34 @@ export function createEngine({
 
   function setTelegram(body) {
     if (body?.clear === true) {
-      store.setSecrets({ telegramToken: null, telegramChatId: null });
+      store.setSecrets({ telegramToken: null, telegramChatId: null, telegramChats: null });
       return status();
     }
     const token = typeof body?.token === "string" ? body.token.trim() : "";
     const chatId = body?.chatId === undefined || body?.chatId === null ? "" : String(body.chatId).trim();
-    const problem = validateTelegram({ token, chatId });
+    const ids = parseChats(chatId);
+    const problem = ids.length > MAX_CHATS ? `At most ${MAX_CHATS} chats.` : ids.map((id) => validateTelegram({ token, chatId: id })).find(Boolean);
     if (problem) throw new EngineInputError(problem);
-    store.setSecrets({ telegramToken: token, telegramChatId: chatId });
+    store.setSecrets({ telegramToken: token, telegramChatId: null, telegramChats: ids.map((id) => ({ id, on: true })) });
     return status();
   }
 
   async function testTelegram() {
-    const s = store.secrets();
-    if (!s.telegramToken || !s.telegramChatId) return { ok: false, error: "Save a bot token and chat id first." };
+    if (!store.secrets().telegramToken || !chatList().length) return { ok: false, error: "Save a bot token and chat id first." };
     const t = now();
     const event = { ts: t, title: "Option Hub test", message: "Background alerts are connected. Alerts will arrive here while the app is closed.", kind: "test" };
-    const out = await sendTelegram({ token: s.telegramToken, chatId: s.telegramChatId, text: eventText(event, true) }, fetchImpl);
+    const out = await toTelegram(eventText(event, true));
     await log.append({ id: `test:${t}`, kind: "test", ruleId: "test", symbol: "", ts: t, title: event.title, message: event.message, tone: "info", delivery: { telegram: out.ok ? "sent" : "failed" }, error: out.ok ? undefined : out.error }).catch(() => undefined);
     return out;
   }
 
   // ── Delivery ──
 
-  async function deliver(event, { channels = {}, browserOpen = false } = {}) {
+  async function deliver(event, { notify, channels: own = {}, browserOpen = false }) {
     const s = store.secrets();
-    const wantTelegram = !!(s.telegramToken && s.telegramChatId) && channels.telegram !== false;
+    const pref = state.hub.types[notify];
+    const channels = { telegram: own.telegram !== false && pref.telegram, webhook: own.webhook !== false && pref.webhook };
+    const wantTelegram = !!s.telegramToken && chatList().some((c) => c.on) && channels.telegram;
     const wantWebhook = !!(s.webhookUrl && state.webhookEnabled) && channels.webhook !== false && !browserOpen;
     const delivery = {
       telegram: wantTelegram ? "pending" : "off",
@@ -178,7 +265,7 @@ export function createEngine({
       } else {
         const text = eventText(event);
         const [tg, wh] = await Promise.all([
-          wantTelegram ? sendTelegram({ token: s.telegramToken, chatId: s.telegramChatId, text }, fetchImpl) : null,
+          wantTelegram ? toTelegram(text) : null,
           wantWebhook ? sendWebhook(s.webhookUrl, event, fetchImpl) : null,
         ]);
         if (tg) delivery.telegram = tg.ok ? "sent" : "failed";
@@ -238,7 +325,7 @@ export function createEngine({
     const browserOpen = alertsBrowserOpen(t);
     const byId = new Map(state.rules.map((r) => [r.id, r]));
     const fired = [];
-    for (const e of events) fired.push(await deliver({ ...e, kind: "alert" }, { channels: byId.get(e.ruleId)?.channels, browserOpen }));
+    for (const e of events) fired.push(await deliver({ ...e, kind: "alert" }, { notify: "alerts", channels: byId.get(e.ruleId)?.channels, browserOpen }));
 
     let fills = [];
     if (needPaper) {
@@ -257,13 +344,246 @@ export function createEngine({
       if (fills.length) {
         for (const f of fills) {
           const d = describeFill(f);
-          fired.push(await deliver({ id: f.id, kind: "paper", ruleId: `paper:${f.key}`, type: `paper_${f.kind}`, symbol: f.symbol, ts: t, ...d, fill: f }));
+          fired.push(await deliver({ id: f.id, kind: "paper", ruleId: `paper:${f.key}`, type: `paper_${f.kind}`, symbol: f.symbol, ts: t, ...d, fill: f }, { notify: "paper" }));
         }
       }
     }
     runtime.lastEvalAt = t;
     runtime.lastError = chains.size || wanted.size === 0 ? null : runtime.lastError;
     return { ran: true, markets: Object.keys(markets).length, events: events.length, fills: fills.length, fired };
+  }
+
+  // ── Intraday stock scanners ──
+
+  /** Candles of many symbols, four at a time. A symbol that fails is left out. */
+  async function candlesFor(symbols, interval, fromIso) {
+    const out = new Map();
+    const queue = [...symbols];
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let s = queue.shift(); s !== undefined; s = queue.shift()) {
+          const bars = await getCandles(s, interval, fromIso).catch(() => []);
+          if (bars.length) out.set(s, bars);
+        }
+      }),
+    );
+    return out;
+  }
+
+  /**
+   * Scan once after every closed 5-minute candle and send what is new (see scanReport.mjs).
+   * shortcut: reads the whole list each time (about 45 Yahoo calls a minute); follow only the listed
+   * stocks and their sectors if Yahoo starts to refuse.
+   */
+  async function scanTick() {
+    const cfg = state.scanners;
+    if (runtime.scanBusy || disabled || !state.enabled || !(cfg.r1r3 || cfg.fire) || !cfg.symbols.length) return { ran: false, reason: "off" };
+    runtime.scanBusy = true;
+    let today = null;
+    try {
+      const t = now();
+      const win = engineWindow(new Date(t), await getHolidays().catch(() => null));
+      if (!win.open) return { ran: false, reason: win.reason };
+      const day = win.istDate;
+      const minute = istMinute(t);
+      const seen = new Set(cfg.sent.day === day ? cfg.sent.keys : []);
+      const kinds = [cfg.r1r3 && minute > FIRST_15 && "r1r3", cfg.fire && minute > FIRST_HOUR && "fire"].filter((k) => k && !seen.has(`summary:${k}`));
+      const slot = `${day}:${Math.floor((minute - 1) / 5)}`; // a minute after each close, for the feed to catch up
+      if (!kinds.length || runtime.scanSlot === slot) return { ran: false, reason: "waiting" };
+      runtime.scanSlot = slot;
+      today = { day, minute, seen };
+      const symbols = ["NIFTY", ...cfg.symbols];
+      if (runtime.scanDaily?.day !== day) {
+        const from = new Date(t - 60 * 86_400_000).toISOString().slice(0, 10);
+        const map = await candlesFor(symbols, "D", from);
+        if (map.size < symbols.length / 2) throw new Error("daily candles are not available");
+        runtime.scanDaily = { day, map };
+      }
+      const intraday = await candlesFor(symbols, "5", day);
+      if (!intraday.size) throw new Error("5-minute candles are not available");
+      const nowSec = now() / 1000;
+      if (state.scanners !== cfg) return { ran: false, reason: "changed" };
+
+      const scans = kinds.map((scanner) => ({
+        scanner,
+        ...scanDay({ scanner, day, symbols: cfg.symbols, daily: runtime.scanDaily.map, intraday, sectors: cfg.sectors, nowSec, level: cfg.level, require: cfg.require }),
+      }));
+      const options = await optionsFor(scans.flatMap((x) => x.rows), day);
+      const out = []; // [type, title, message, symbol, tone]
+      const notes = { outcomes: [], warnings: [] };
+      /** True once a day per key. */
+      const first = (key) => !seen.has(key) && !!seen.add(key);
+
+      for (const { scanner, rows, checked, over } of scans) {
+        // Started in the middle of the day: what already happened is remembered, not sent.
+        const late = first(`start:${scanner}`) && minute > (scanner === "fire" ? FIRST_HOUR : FIRST_15) + 25;
+        const complete = checked * 2 >= cfg.symbols.length; // delayed candles: wait before saying "no stock"
+        if (complete && minute <= 900 && first(`list:${scanner}`)) out.push(["list", `${SCAN_NAMES[scanner]}: the ${scanner === "fire" ? "10:15" : "09:30"} list`, listText(scanner, rows, options)]);
+        const fresh = rows.filter((r) => r.signalAt !== null && first(`${scanner}:${r.symbol}`) && minute - r.signalAt <= RECENT_MIN);
+        if (fresh.length) out.push(["signals", `${SCAN_NAMES[scanner]}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish"]);
+        for (const n of rows.flatMap(scanNotes)) if (first(n.key) && !late && (n.at === null || minute - n.at <= RECENT_MIN)) notes[n.type].push(n.text);
+        const newest = newestMinute(intraday, day, nowSec);
+        if (over && complete && newest >= 915 && first(`summary:${scanner}`)) out.push(["summary", `${SCAN_NAMES[scanner]}: day complete`, summaryText(rows)]);
+      }
+      if (notes.outcomes.length) out.push(["outcomes", "Follow-up", notes.outcomes.join("\n")]);
+      if (notes.warnings.length) out.push(["warnings", "Early warnings", notes.warnings.slice(0, 25).join("\n")]);
+      for (const [type, title, every, text] of [["watch", "Watchlist", state.hub.watchEvery, watchText], ["trades", "Running trades", state.hub.tradesEvery, tradesText]]) {
+        const at = Math.floor(minute / every) * every;
+        if (at < UPDATES_FROM || at > UPDATES_TO || minute - at > 5 || !first(`${type}:${at}`)) continue;
+        const parts = scans.map((x) => text(x.scanner, x.rows)).filter(Boolean);
+        if (parts.length) out.push([type, `${title} ${clock(at)}`, parts.join("\n\n")]);
+      }
+      const newest = newestMinute(intraday, day, nowSec);
+      if (minute > 600 && minute <= 915 && minute - newest > STALE_MIN) out.push(staleMessage(minute, first, newest ? `The newest candle is from ${clock(newest)}.` : "No candle came today."));
+      saveSeen(day, seen);
+
+      const fired = [];
+      for (const m of out) if (m) fired.push(...(await announce(slot, m)));
+      if (wanted("options")) fired.push(...(await optionLevels(scans.flatMap((x) => x.rows), { slot, day, seen })));
+      runtime.lastScanAt = now();
+      runtime.scanError = null;
+      return { ran: true, fired };
+    } catch (e) {
+      runtime.scanError = String(e?.message || e).slice(0, 160);
+      logger(`[engine] scanner: ${runtime.scanError}`);
+      if (today && today.minute > 600 && today.minute <= 915) {
+        const m = staleMessage(today.minute, (key) => !today.seen.has(key) && !!today.seen.add(key), `Reason: ${runtime.scanError}.`);
+        saveSeen(today.day, today.seen);
+        if (m) await announce(`${today.day}:${today.minute}`, m).catch(() => undefined);
+      }
+      return { ran: false, reason: "error" };
+    } finally {
+      runtime.scanBusy = false;
+    }
+  }
+
+  const wanted = (type) => state.hub.types[type].telegram || state.hub.types[type].webhook;
+
+  function saveSeen(day, seen) {
+    state.scanners.sent = { day, keys: [...seen] };
+    persist();
+  }
+
+  /** At most once an hour. */
+  const staleMessage = (minute, first, why) =>
+    first(`stale:${Math.floor(minute / 60)}`) ? ["health", "Scanner prices have stopped", `${why} Signals cannot be seen until prices come again.`, "", "warning"] : null;
+
+  /** Send one hub message. Signals and follow-ups are logged even with both channels off. */
+  async function announce(slot, [type, title, message, symbol = "", tone = "info"]) {
+    if (!wanted(type) && type !== "signals" && type !== "outcomes") return [];
+    const id = `hub:${type}:${title}:${slot}`;
+    return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone }, { notify: type })];
+  }
+
+  // ── Options of the scanned stocks ──
+
+  /** `scanner:symbol` → its option, chosen once a day from yesterday's contract file. */
+  async function optionsFor(rows, day) {
+    if (runtime.options?.day !== day) runtime.options = { day, map: new Map() };
+    const { map } = runtime.options;
+    if (!state.hub.strikes && !wanted("options")) return new Map();
+    for (const r of rows) {
+      const key = `${r.scanner}:${r.symbol}`;
+      if (map.has(key)) continue;
+      const contracts = await getOptionDay(r.symbol).catch(() => null);
+      if (!contracts) break; // no file: try again with the next scan
+      map.set(key, pickOption(contracts, { symbol: r.symbol, side: r.side, price: r.entry ?? r.last, day }));
+    }
+    return state.hub.strikes ? map : new Map();
+  }
+
+  /** Live option prices above their own R1 or R3 of the previous day. The VWAP is not checked: no source gives it. */
+  async function optionLevels(rows, { slot, day, seen }) {
+    const live = rows.filter((r) => r.status === "signal" || r.status === "watching").sort((a, b) => (a.status === "signal" ? 0 : 1) - (b.status === "signal" ? 0 : 1));
+    const lines = [];
+    let missing = 0;
+    let read = 0;
+    for (const r of live.slice(0, MAX_OPTIONS)) {
+      const o = runtime.options.map.get(`${r.scanner}:${r.symbol}`);
+      if (!o?.levels) continue;
+      const c = await getChain(r.symbol, o.expiry).catch(() => null);
+      const row = c && !c.stale ? c.chain.find((x) => x.strikePrice === o.strike) : null;
+      const ltp = (o.type === "CE" ? row?.ce : row?.pe)?.ltp;
+      if (!(ltp > 0)) {
+        if (++missing >= 3 && read === 0) break; // no live source: do not keep asking
+        continue;
+      }
+      read++;
+      const hit = ltp > o.levels.r3 ? "r3" : ltp > o.levels.r1 ? "r1" : null;
+      const key = `option:${r.scanner}:${r.symbol}:${hit}`;
+      if (!hit || seen.has(key)) continue;
+      seen.add(key);
+      if (hit === "r3") seen.add(`option:${r.scanner}:${r.symbol}:r1`);
+      lines.push(`${optionName(o)} above its ${hit.toUpperCase()} ${price(o.levels[hit])}, last ${price(ltp)}`);
+    }
+    if (missing + read > 0) runtime.optionNote = read === 0 ? "No live option prices. Add Dhan keys or another broker in Broker settings." : null;
+    if (!lines.length) return [];
+    saveSeen(day, seen);
+    return announce(slot, ["options", "Option levels", lines.join("\n")]);
+  }
+
+  // ── The evening message ──
+
+  function addBacktest(body) {
+    const title = typeof body?.title === "string" ? body.title.trim().slice(0, 120) : "";
+    const summary = typeof body?.summary === "string" ? body.summary.trim().slice(0, 300) : "";
+    if (!title || !summary) throw new EngineInputError("title and summary are needed");
+    state.evening.backtests = [...state.evening.backtests, { at: now(), title, summary }].slice(-20);
+    persist();
+    return { waiting: state.evening.backtests.length };
+  }
+
+  /** Once a day, at the chosen time or as soon after it as the proxy runs. */
+  async function eveningTick() {
+    const t = now();
+    const day = istDateOf(t);
+    const { hub, evening } = state;
+    const [h, m] = hub.eveningAt.split(":").map(Number);
+    if (runtime.eveningBusy || disabled || !state.enabled || !wanted("evening") || evening.sentDay === day || istMinute(t) < h * 60 + m) return { ran: false, reason: "waiting" };
+    if (runtime.evening?.day !== day) runtime.evening = { day, tries: 0, nextAt: 0 };
+    if (t < runtime.evening.nextAt) return { ran: false, reason: "waiting" };
+    runtime.eveningBusy = true;
+    try {
+      const parts = [];
+      const weekend = [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
+      const holidays = await getHolidays().catch(() => null);
+      if (hub.rotation && !weekend && !holidays?.includes(day)) {
+        const text = await rotationSection(t, day);
+        if (text) parts.push(text);
+        else if (++runtime.evening.tries < EVENING_TRIES) {
+          runtime.evening.nextAt = t + EVENING_RETRY_MS;
+          return { ran: false, reason: "no prices yet" };
+        }
+      }
+      const tests = hub.backtests ? evening.backtests : [];
+      if (tests.length) parts.push(["Finished backtests:", ...tests.map((b) => `${b.title}: ${b.summary}`)].join("\n"));
+      state.evening = { sentDay: day, backtests: hub.backtests ? evening.backtests.filter((b) => !tests.includes(b)) : [] };
+      persist();
+      const fired = parts.length ? await announce(day, ["evening", "Evening update", parts.join("\n\n")]) : [];
+      return { ran: true, fired };
+    } finally {
+      runtime.eveningBusy = false;
+    }
+  }
+
+  /** Null when today's daily candles are not there: not published yet, or no session today. */
+  async function rotationSection(t, day) {
+    try {
+      const { symbols, sectors } = state.scanners;
+      if (!symbols.length) throw new Error("no stock list yet: save the scanners once");
+      const from = new Date(t - 800 * 86_400_000).toISOString().slice(0, 10);
+      const daily = await candlesFor(["NIFTY", ...symbols], "D", from);
+      const nifty = daily.get("NIFTY") ?? [];
+      daily.delete("NIFTY");
+      if (daily.size < symbols.length / 2) throw new Error("daily candles are not available");
+      const r = rotationChanges(adjustGaps(daily).series, nifty, (s) => sectors[s] ?? "Other");
+      if (r?.day !== day) throw new Error("today's daily candles are not there yet");
+      runtime.eveningError = null;
+      return `Sector rotation:\n${rotationText(r)}`;
+    } catch (e) {
+      runtime.eveningError = String(e?.message || e).slice(0, 160);
+      return null;
+    }
   }
 
   async function tick() {
@@ -285,6 +605,8 @@ export function createEngine({
     runtime.running = true;
     const loop = async () => {
       await tick();
+      void scanTick(); // may take a minute: never holds up alerts and paper stops
+      void eveningTick();
       if (runtime.running) {
         runtime.timer = setTimeout(loop, intervalMs);
         runtime.timer.unref?.();
@@ -329,10 +651,17 @@ export function createEngine({
         pendingFills: state.paper.pending.length,
         browserOpen: paperBrowserOpen(t),
       },
-      telegram: s.telegramToken && s.telegramChatId ? { configured: true, chat: maskChat(s.telegramChatId) } : { configured: false },
+      scanners: {
+        r1r3: state.scanners.r1r3, fire: state.scanners.fire, level: state.scanners.level, require: state.scanners.require,
+        symbols: state.scanners.symbols.length, lastScanAt: runtime.lastScanAt, lastError: runtime.scanError,
+      },
+      hub: { ...state.hub, optionNote: runtime.optionNote, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
+      telegram: s.telegramToken && chatList().length
+        ? { configured: true, chat: chatList().map((c) => maskChat(c.id)).join(", "), chats: chatList().map((c) => ({ label: maskChat(c.id), kind: /^[-@]/.test(c.id) ? "group" : "private", on: c.on })) }
+        : { configured: false },
       webhook: { configured: !!s.webhookUrl, enabled: state.webhookEnabled, host: webhookHost },
     };
   }
 
-  return { syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, tick, start, stop, status, readLog: (q) => log.read(q) };
+  return { syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q) };
 }

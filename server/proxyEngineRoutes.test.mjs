@@ -94,7 +94,7 @@ describe("/api/x/engine on the Node proxy", () => {
     const text = await r.text();
     expect(r.status).toBe(200);
     expect(text).not.toContain(TOKEN.split(":")[1]);
-    expect(JSON.parse(text).data.telegram).toEqual({ configured: true, chat: "…7890" });
+    expect(JSON.parse(text).data.telegram).toMatchObject({ configured: true, chat: "…7890" });
     if (process.platform !== "win32") expect(statSync(join(work, "engine", "secrets.json")).mode & 0o777).toBe(0o600);
     const st = await (await fetch(`${base}/api/x/engine/status`, { headers: ORIGIN })).text();
     expect(st).not.toContain(TOKEN.split(":")[1]);

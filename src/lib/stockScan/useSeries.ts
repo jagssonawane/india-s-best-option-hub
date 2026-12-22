@@ -1,0 +1,34 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { addCalendarDays, istDateString } from "@/lib/options";
+import { DAILY_LOOKBACK_DAYS, loadSeries, type ScanInterval } from "./candles";
+
+export interface SeriesRequest {
+  symbols: readonly string[];
+  interval: ScanInterval;
+  from: string;
+  to?: string;
+  enabled?: boolean;
+  /** Refresh while the market is open (ms). */
+  refetchMs?: number | false;
+}
+
+/** Candles for a list of symbols, with progress. */
+export function useSeries({ symbols, interval, from, to, enabled = true, refetchMs = false }: SeriesRequest) {
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const query = useQuery({
+    queryKey: ["stock-series", interval, from, to ?? "now", symbols.join()],
+    queryFn: ({ signal }) =>
+      loadSeries({ symbols, interval, from, to, signal, onProgress: (done, total) => setProgress({ done, total }) }),
+    enabled: enabled && symbols.length > 0,
+    staleTime: refetchMs ? refetchMs / 2 : 10 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchInterval: refetchMs,
+    refetchOnWindowFocus: false,
+    retry: 0,
+  });
+  return { ...query, progress };
+}
+
+export const useDailySeries = (symbols: readonly string[]) =>
+  useSeries({ symbols, interval: "D", from: addCalendarDays(istDateString(), -DAILY_LOOKBACK_DAYS) });

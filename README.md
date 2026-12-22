@@ -64,13 +64,13 @@ Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 | Area | Pages | What you get |
 |---|---|---|
-| **Markets** | Dashboard · Watchlist · Events Calendar | Indices, India VIX, daily market brief, positioning summary, customisable layout, results and macro events |
+| **Markets** | Dashboard · Watchlist · Events Calendar · Stock Scanner · Intraday Scanner · Sector Rotation | Indices, India VIX, daily market brief, positioning summary, customisable layout, results and macro events, daily stock scans with a backtest, R1 to R3 breakout and Fire and Forget with replay and Telegram alerts, relative rotation graph |
 | **Chain & OI** | Option Chain · OI Analysis · Max Pain & PCR · F&O Screener · Expiry Day · Straddles · Contract | Greeks, key levels, market depth, OI build-up labels (LB / SB / SC / LU), ATM focus, strike range, volume spikes, max pain curve, PCR history, buildup scanner, 0DTE command centre, straddle and strangle charts, per-contract history |
 | **Volatility** | Volatility | IV rank and percentile, smile, term structure, volatility cone, expected move, India VIX analytics, symbol compare |
 | **Positioning** | Gamma Exposure · Options Flow · FII / DII Positioning · Futures & Rollover | GEX profile, call and put walls, gamma flip, DEX / VEX / CEX, derived flow tape, unusual activity, participant-wise OI, futures build-up, basis and carry, VWAP, rollover |
-| **Strategy** | Strategy Builder · Optimizer · Backtester · Calculators | Multi-leg payoff with target-date and IV sliders, lognormal POP, margin and charges estimate, strategy optimizer by view and budget, backtests on past expiries, charges, margin, position size, option price and IV calculators |
+| **Strategy** | Strategy Builder · Optimizer · Backtester · Calculators | Multi-leg payoff with target-date and IV sliders, lognormal POP, margin and charges estimate, strategy optimizer by view and budget, backtests on past expiries, EMA 9/21 cross backtest, charges, margin, position size, option price and IV calculators |
 | **Trade** (beta) | 1Cliq · Orders | Keyboard-first one-click terminal, <kbd>F6</kbd> close all and <kbd>F7</kbd> cancel all, trading lock, and today's Dhan order book with cancel. Paper fills until you turn on Live trading. See [Trading safety](#trading-safety) |
-| **Portfolio** | Positions · Paper Trading · Trade Journal · Alerts | Live P&L and Greeks, paper trading with a real order ticket, tradebook import and analytics, price, IV, PCR and OI alerts |
+| **Portfolio** | Positions · Paper Trading · Trade Journal · Alerts | Live P&L and Greeks, paper trading with a real order ticket, tradebook import and analytics, price, IV, PCR and OI alerts, a notification hub for Telegram and webhooks |
 | **Learn** | Learn · Mr. Chartist ecosystem | Lessons from options basics to dealer gamma, quizzes and simulators, links to every Mr. Chartist product |
 | **Settings** | Broker Settings | 41 Indian brokers in one directory with a capability matrix, encrypted key vault, per-session Log in for brokers that need a PIN and TOTP, data-source health and the Live trading switch. See [docs/BROKERS.md](docs/BROKERS.md) |
 
@@ -566,7 +566,7 @@ flowchart LR
 └── docs/                   Architecture, desktop, design, brokers, data endpoints, screenshots, brand
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_ENDPOINTS.md`](docs/DATA_ENDPOINTS.md) for details, and [`ROADMAP.md`](ROADMAP.md) for what is next.
+See [`docs/FEATURES.md`](docs/FEATURES.md) for every page and its data, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/DATA_ENDPOINTS.md`](docs/DATA_ENDPOINTS.md) for details, and [`ROADMAP.md`](ROADMAP.md) for what is next.
 
 </details>
 

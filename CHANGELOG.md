@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: stock scanners and sector rotation
+
+Features taken over from Tradersplatform, rewritten on Option Hub's own data and design
+([docs/TRADERSPLATFORM-INTEGRATION.md](docs/TRADERSPLATFORM-INTEGRATION.md)).
+
+- Stock scanner: 13 daily scans over the F&O stocks, own scans, and a backtest of any scan.
+- Intraday scanner: R1 to R3 breakout and Fire and Forget, with a replay of past days and optional background
+  alerts on Telegram or a webhook. It never places orders.
+- Notification hub (Alerts, Notifications): switch each Telegram and webhook message on or off, per chat. New messages:
+  morning watchlist, follow-ups at R3 or the stop, timed updates, early warnings, day summary, prices stopped, option
+  levels, and one evening message with sector rotation changes and finished backtests.
+- Sector rotation: relative rotation graph against NIFTY, sector ranking and leaders.
+- Backtester: EMA 9/21 cross, long and short, one side only, or with modelled option prices.
+- Proxy: `/api/yahoo-chart` takes `priority=background`; new engine routes `scanners`, `hub` and `backtests`.
+- New [docs/FEATURES.md](docs/FEATURES.md): every page, its code and its data.
+
 ## Unreleased: live-market fixes
 
 Found by running every page against live Dhan data during market hours.

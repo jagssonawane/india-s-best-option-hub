@@ -4,7 +4,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { proxyGet } from "@/lib/api/proxyClient";
-import { calendarDaysBetween } from "@/lib/options";
+import { reportBacktest } from "@/lib/alerts/serverEngine";
+import { calendarDaysBetween, formatINR } from "@/lib/options";
 import type { BhavcopyFoRow } from "@/lib/types/market";
 import { fetchVixHistory } from "@/lib/volatility/api";
 import {
@@ -132,6 +133,7 @@ export function useBacktestRunner() {
       const { output, mode } = await runBacktest(input, { signal: ac.signal, onProgress: (p) => setState({ status: "running", progress: p }) });
       if (ac.signal.aborted) return;
       setResult({ output, mode, data: note, finishedAt: Date.now(), durationMs: Date.now() - started, settings, input });
+      if (output.source !== "sample") reportBacktest(`${output.symbol} ${output.templateId}`, { trades: output.stats.trades, winRate: output.stats.winRate, result: `net ${formatINR(output.stats.netPnl)}` });
       setState({ status: "idle" });
     } catch (err) {
       if (isAbortError(err) || ac.signal.aborted) return;

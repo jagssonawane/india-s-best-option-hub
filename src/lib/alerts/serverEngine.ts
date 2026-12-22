@@ -18,6 +18,35 @@ import type { AlertRule, ChannelSettings } from "./types";
 
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
 
+export type NotifyType =
+  | "alerts"
+  | "paper"
+  | "signals"
+  | "outcomes"
+  | "list"
+  | "watch"
+  | "trades"
+  | "summary"
+  | "warnings"
+  | "health"
+  | "options"
+  | "evening";
+
+export interface HubSettings {
+  types: Record<NotifyType, { telegram: boolean; webhook: boolean }>;
+  watchEvery: number;
+  tradesEvery: number;
+  strikes: boolean;
+  rotation: boolean;
+  backtests: boolean;
+  eveningAt: string;
+}
+/** Any part of the settings; `chats` switches the saved Telegram chats, in their order. */
+export type HubPatch = Partial<Omit<HubSettings, "types">> & {
+  types?: Partial<Record<NotifyType, { telegram?: boolean; webhook?: boolean }>>;
+  chats?: boolean[];
+};
+
 export interface EngineStatus {
   available: boolean;
   enabled: boolean;
@@ -29,7 +58,11 @@ export interface EngineStatus {
   lastError: string | null;
   alerts: { syncedAt: number | null; rules: number; evaluated: number; browserOnly: number; browserOpen: boolean };
   paper: { syncedAt: number | null; positions: number; orders: number; pendingFills: number; browserOpen: boolean };
-  telegram: { configured: boolean; chat?: string };
+  /** Absent on proxies older than the intraday scanners. */
+  scanners?: { r1r3: boolean; fire: boolean; level: "r1" | "r2"; require: boolean; symbols: number; lastScanAt: number | null; lastError: string | null };
+  /** Absent on proxies older than the notification hub. */
+  hub?: HubSettings & { optionNote: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
+  telegram: { configured: boolean; chat?: string; chats?: Array<{ label: string; kind: "private" | "group"; on: boolean }> };
   webhook: { configured: boolean; enabled: boolean; host: string | null };
 }
 
@@ -38,7 +71,7 @@ export type EngineDelivery = "sent" | "failed" | "off" | "browser" | "pending" |
 export interface EngineLogEntry {
   seq: number;
   id: string;
-  kind: "alert" | "paper" | "test";
+  kind: "alert" | "paper" | "test" | "scan";
   ruleId: string;
   type?: string;
   symbol: string;
@@ -211,6 +244,36 @@ export async function refreshEngineStatus(): Promise<EngineStatus | null> {
   if (r.ok && r.data) setState({ status: r.data });
   else if (r.availability !== "ready") setState({ status: null });
   return r.data;
+}
+
+export interface ScannerAlertSettings {
+  r1r3: boolean;
+  fire: boolean;
+  level: "r1" | "r2";
+  require: boolean;
+  symbols: readonly string[];
+  sectors: Readonly<Record<string, string>>;
+}
+
+/** Choose which intraday stock scanners the engine runs and reports. */
+export async function saveScannerAlerts(body: ScannerAlertSettings): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<EngineStatus>("scanners", { method: "POST", body });
+  if (r.ok && r.data) setState({ status: r.data });
+  return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the scanner settings." };
+}
+
+/** Change part of the notification hub. */
+export async function saveHub(patch: HubPatch): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<EngineStatus>("hub", { method: "POST", body: patch });
+  if (r.ok && r.data) setState({ status: r.data });
+  return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the setting." };
+}
+
+/** Tell the engine a backtest finished, for its evening message. Quiet when there is no engine. */
+export function reportBacktest(title: string, o: { trades: number; winRate: number | null; result: string }): void {
+  if (!proxyWorthTrying()) return;
+  const win = o.winRate !== null && Number.isFinite(o.winRate) ? `, ${Math.round(o.winRate)}% won` : "";
+  void call("backtests", { method: "POST", body: { title, summary: `${o.trades} trade${o.trades === 1 ? "" : "s"}${win}, ${o.result}` } });
 }
 
 /** The rule fields the engine reads (notes stay in the browser). */

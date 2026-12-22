@@ -93,7 +93,7 @@ read a `.env` file; `RECORD_DIR` defaults to `data/snapshots` in the working dir
 | `/api/dhan-proxy` (trading) | Ported (stage 3b, module `src/trading/`), **off by default**: with `Config::trading` false every `TRADE_POST_ENDPOINTS` / `TRADE_GET_ENDPOINTS` endpoint answers `503 { error: "Not available in the native build yet", reason }` after the method rules and never reaches Dhan. On: see below. |
 | `GET /api/test-connection` | Ported (one expiry-list call with the caller's keys; always 200). |
 | `/api/broker-proxy`, `/api/broker-test-connection`, `/api/broker-capabilities`, `/api/broker-session-login` | Not ported → `503 { error: "Not available in the native build yet", reason }` (method rules still apply first, as in Node). |
-| `/api/x/engine/*` (GET `status`, `log`; POST `alerts`, `paper`, `enable`, `telegram`, `telegram/test`) | Not ported → `501 { data: null, code: "ENGINE_NOT_PORTED", error, meta: { source: "engine", stale: true, reason } }` for every method, before the POST rule (the app shows "Background alerts need the desktop/Node proxy"). The parity harness pins this as a known difference. See "Background engine: what a port needs" below. |
+| `/api/x/engine/*` (GET `status`, `log`; POST `alerts`, `paper`, `scanners`, `hub`, `backtests`, `enable`, `telegram`, `telegram/test`) | Not ported → `501 { data: null, code: "ENGINE_NOT_PORTED", error, meta: { source: "engine", stale: true, reason } }` for every method, before the POST rule (the app shows "Background alerts need the desktop/Node proxy"). The parity harness pins this as a known difference. See "Background engine: what a port needs" below. |
 | `/ws` | Ported (see below). |
 
 ### Background engine: what a port needs

@@ -100,7 +100,7 @@ describe("background engine", () => {
   it("never returns the token in status, and keeps it only in the 0600 secrets file", () => {
     const { engine, store } = setup();
     const st = engine.setTelegram({ token: TOKEN, chatId: "-1001234567890" });
-    expect(st.telegram).toEqual({ configured: true, chat: "…7890" });
+    expect(st.telegram).toEqual({ configured: true, chat: "…7890", chats: [{ label: "…7890", kind: "group", on: true }] });
     expect(JSON.stringify(engine.status())).not.toContain(TOKEN.split(":")[1]);
     expect(readFileSync(store.secretsFile, "utf8")).toContain(TOKEN);
     expect(() => engine.setTelegram({ token: "bad", chatId: "1" })).toThrow(/bot token/);
@@ -141,5 +141,136 @@ describe("engine routes", () => {
     expect((await handleEngineRoute(null, { method: "GET", route: "status", params: p })).body.code).toBe("ENGINE_OFF");
     const tg = await handleEngineRoute(engine, { method: "POST", route: "telegram/test", params: p, body: {} });
     expect(tg.body.data).toEqual({ ok: false, error: "Save a bot token and chat id first." });
+  });
+});
+
+const titles = (sent) => sent.map((s) => s.body.text.split(" (")[0]);
+
+describe("scanner alerts", () => {
+  const DAY = "2026-12-17";
+  const t0 = Date.parse(`${DAY}T09:15:00+05:30`) / 1000;
+  const c = (time, close, low = close, high = close) => ({ time, open: close, high, low, close, volume: 10 });
+  const BODY = { r1r3: true, fire: false, level: "r2", require: false, symbols: ["AAA"], sectors: { AAA: "IT" } };
+
+  function scanSetup(over = {}) {
+    const x = setup();
+    const five = [121, 121, 122, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p));
+    const getCandles = vi.fn(async (_s, interval) => (interval === "D" ? [c(t0 - 86400, 100, 90, 110)] : five));
+    const engine = createEngine({
+      store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, getHolidays: async () => [],
+      marketFromChain, quoteFromChain: contractQuote, getCandles, fetchImpl: x.fetchImpl, now: () => x.clock.t, ...over,
+    });
+    engine.setTelegram({ token: TOKEN, chatId: "42" });
+    x.clock.t = (t0 + 21 * 60) * 1000; // 09:36
+    return { ...x, engine, getCandles, five };
+  }
+
+  it("is off until switched on, then sends each signal once, also after a restart", async () => {
+    const { engine, sent, clock, getCandles, make } = scanSetup();
+    expect((await engine.scanTick()).ran).toBe(false);
+    expect(getCandles).not.toHaveBeenCalled();
+    engine.setScanners(BODY);
+    expect((await engine.scanTick()).ran).toBe(true);
+    expect(titles(sent)).toEqual(["R1 to R3 breakout: the 09:30 list", "R1 to R3 breakout: 1 new signal"]);
+    expect(sent[1].body.text).toContain("AAA 124.00 at 09:35");
+    expect(await engine.scanTick()).toMatchObject({ ran: false, reason: "waiting" }); // same candle
+    clock.t += 300_000;
+    await engine.scanTick();
+    expect(titles(sent).filter((t) => t.includes("signal"))).toHaveLength(1);
+    expect(make().status().scanners).toMatchObject({ r1r3: true, symbols: 1 });
+  });
+
+  it("does not send signals that are already old when it starts", async () => {
+    const { engine, sent, clock } = scanSetup();
+    clock.t = (t0 + 90 * 60) * 1000;
+    engine.setScanners(BODY);
+    expect((await engine.scanTick()).ran).toBe(true);
+    expect(titles(sent).filter((t) => /signal|Follow/.test(t))).toEqual([]);
+  });
+
+  it("rejects bad settings", async () => {
+    const { engine } = scanSetup();
+    for (const bad of [null, { ...BODY, level: "r9" }, { ...BODY, symbols: ["../x"] }, { ...BODY, symbols: new Array(251).fill("A") }, { ...BODY, fire: "yes" }]) {
+      const out = await handleEngineRoute(engine, { method: "POST", route: "scanners", params: new URLSearchParams(), body: bad });
+      expect(out.status).toBe(400);
+    }
+  });
+
+  it("follows a signal to R3, sums up the day once, and says when prices stop", async () => {
+    const { engine, sent, clock, getCandles, five } = scanSetup();
+    engine.setScanners(BODY);
+    await engine.scanTick(); // signal at 124; R3 of 110/90/100 is 130
+    five.push(c(t0 + 1200, 131, 125, 131));
+    clock.t += 300_000;
+    await engine.scanTick();
+    expect(sent.at(-1).body.text).toContain("R3 reached: AAA 130.00, +4.8% since the signal at 124.00");
+    for (let i = 5; i < 72; i++) five.push(c(t0 + i * 300, 131));
+    clock.t = (t0 + 361 * 60) * 1000; // 15:16
+    await engine.scanTick();
+    clock.t += 300_000;
+    await engine.scanTick();
+    const days = sent.filter((s) => s.body.text.includes("day complete"));
+    expect(days).toHaveLength(1);
+    expect(days[0].body.text).toContain("1 signal: 1 at target");
+
+    const dead = scanSetup();
+    dead.engine.setScanners(BODY);
+    dead.clock.t = (t0 + 90 * 60) * 1000; // 10:45, newest candle 09:35
+    await dead.engine.scanTick();
+    expect(titles(dead.sent)).toContain("Scanner prices have stopped");
+    expect(getCandles).toHaveBeenCalled();
+  });
+
+  it("sends only the types and chats that are on, and rejects unknown settings", async () => {
+    const { engine, sent, make } = scanSetup();
+    engine.setTelegram({ token: TOKEN, chatId: "42, -1005" });
+    engine.setHub({ chats: [true, false], types: { list: { telegram: false, webhook: false } } });
+    engine.setScanners(BODY);
+    await engine.scanTick();
+    expect(sent.map((s) => s.body.chat_id)).toEqual(["42"]);
+    expect(titles(sent)).toEqual(["R1 to R3 breakout: 1 new signal"]);
+    expect(make().status().hub.types.list.telegram).toBe(false);
+    for (const body of [null, { types: { nope: {} } }, { watchEvery: 7 }, { eveningAt: "09:00" }, { chats: [true] }, { rotation: "yes" }]) {
+      expect((await handleEngineRoute(engine, { method: "POST", route: "hub", params: new URLSearchParams(), body })).status).toBe(400);
+    }
+  });
+
+  it("names the option, and tells once that it is above its own R1", async () => {
+    const { engine, sent, clock, five } = scanSetup({
+      getOptionDay: async () => [{ expiry: "2026-12-29", strike: 125, type: "CE", high: 6, low: 4, close: 5, volume: 9 }],
+      getChain: async (symbol, expiry) => ({ symbol, expiry, spot: 124, stale: false, chain: [{ strikePrice: 125, ce: leg(6.5), pe: leg(1) }] }),
+    });
+    engine.setScanners(BODY);
+    await engine.scanTick();
+    expect(sent.find((s) => s.body.text.includes("new signal")).body.text).toContain("125 CE");
+    expect(sent.at(-1).body.text).toContain("AAA 125 CE above its R1 6.00, last 6.50");
+    five.push(c(t0 + 1200, 125));
+    clock.t += 300_000;
+    await engine.scanTick();
+    expect(sent.filter((s) => s.body.text.includes("Option levels"))).toHaveLength(1);
+  });
+
+  it("sends one evening message with rotation and the finished backtests", async () => {
+    const names = ["A1", "A2", "A3", "B1", "B2", "B3"];
+    const history = (s) => {
+      const out = [];
+      for (let d = 420, p = 100; d >= 0; d--) {
+        const time = t0 - d * 86400;
+        if ([0, 6].includes(new Date(time * 1000).getUTCDay())) continue;
+        p *= 1 + (s[0] === "A" ? 0.001 : s[0] === "B" ? -0.001 : 0);
+        out.push(c(time, p));
+      }
+      return out;
+    };
+    const { engine, sent, clock } = scanSetup({ getCandles: async (s) => history(s) });
+    engine.setScanners({ ...BODY, r1r3: false, symbols: names, sectors: Object.fromEntries(names.map((n) => [n, n[0] === "A" ? "Alpha" : "Beta"])) });
+    engine.addBacktest({ title: "NIFTY EMA cross", summary: "10 trades, net +₹500" });
+    expect((await engine.eveningTick()).ran).toBe(false); // morning
+    clock.t = Date.parse(`${DAY}T18:31:00+05:30`);
+    await engine.eveningTick();
+    clock.t += 600_000;
+    await engine.eveningTick();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.text).toMatch(/Evening update[^]*Strongest: Alpha[^]*NIFTY EMA cross: 10 trades/);
   });
 });

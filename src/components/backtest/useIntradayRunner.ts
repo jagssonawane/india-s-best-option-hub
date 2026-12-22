@@ -3,7 +3,9 @@
  * Nothing is fetched and nothing is generated: with no recording the result says so and is empty.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { reportBacktest } from "@/lib/alerts/serverEngine";
 import { runIntraday, type IntradayConfig, type IntradayOutput } from "@/lib/backtest";
+import { formatINR } from "@/lib/options";
 import { loadIntradaySnapshots } from "@/lib/backtest/intradayData";
 
 export interface IntradayResult {
@@ -42,6 +44,7 @@ export function useIntradayRunner() {
       if (ac.signal.aborted) return;
       const output = runIntraday(settings, load.snapshots);
       setResult({ output, symbolsRecorded: load.symbolsRecorded, settings });
+      reportBacktest(`${output.symbol} intraday`, { trades: output.stats.trades, winRate: output.stats.winRate, result: `net ${formatINR(output.stats.netPnl)}` });
       setState({ status: "idle" });
     } catch (err) {
       if (ac.signal.aborted) return;

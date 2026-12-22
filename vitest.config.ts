@@ -21,6 +21,8 @@ export default defineConfig({
   resolve: { alias },
   test: {
     globals: true,
+    // Nothing listens here: tests must never reach a proxy that happens to run on this machine.
+    env: { VITE_PROXY_URL: "http://127.0.0.1:4999" },
     setupFiles: ["./src/test/setup.ts", "./src/test/pinDate.ts"],
     projects: [
       {

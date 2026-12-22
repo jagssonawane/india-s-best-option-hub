@@ -6,8 +6,11 @@
  *   GET  log?since=&limit=      trigger log page (seq cursor, oldest first)
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
  *   POST paper                  { active, slippagePct, positions, orders, ackFillIds }
+ *   POST scanners               { r1r3, fire, level, require, symbols, sectors }
+ *   POST hub                    part of the notification settings (server/engine/hub.mjs), chats: [on, …]
+ *   POST backtests              { title, summary }   a finished backtest, for the evening message
  *   POST enable                 { enabled }
- *   POST telegram               { token, chatId } | { clear: true }   (token is never echoed)
+ *   POST telegram               { token, chatId: "id, id" } | { clear: true }   (token is never echoed)
  *   POST telegram/test          sends a test message
  *
  * Answers use the /api/x envelope: { data, meta: { source: "engine", asOf } }.
@@ -15,7 +18,7 @@
 import { EngineInputError } from "./rules.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
-export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "enable", "telegram", "telegram/test"]);
+export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test"]);
 export const ENGINE_GET_ROUTES = new Set(["status", "log"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
@@ -43,6 +46,12 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
         return ok(engine.syncAlerts(body), now);
       case "paper":
         return ok(engine.syncPaper(body), now);
+      case "scanners":
+        return ok(engine.setScanners(body), now);
+      case "hub":
+        return ok(engine.setHub(body), now);
+      case "backtests":
+        return ok(engine.addBacktest(body), now);
       case "enable":
         if (typeof body?.enabled !== "boolean") throw new EngineInputError("enabled must be true or false");
         return ok(engine.setEnabled(body.enabled), now);

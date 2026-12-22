@@ -13,8 +13,9 @@ import type { SuggestionMeta } from "@/lib/screener/suggest";
 
 export interface RowActionsProps {
   symbol: string;
-  suggestion: SuggestionMeta | null;
-  onSuggest: () => void;
+  suggestion?: SuggestionMeta | null;
+  /** Without it the menu has no "Suggested structure" item. */
+  onSuggest?: () => void;
 }
 
 /** Per-row action menu: option chain, Strategy Builder, Optimizer and the suggested structure. */
@@ -51,16 +52,20 @@ export function RowActions({ symbol, suggestion, onSuggest }: RowActionsProps) {
             Optimizer
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onSuggest} disabled={!suggestion} className="items-start gap-2">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink" aria-hidden="true" />
-          <span className="flex min-w-0 flex-col">
-            <span>Suggested structure</span>
-            <span className="text-micro text-muted-foreground">
-              {suggestion ? suggestion.title : "No clear signal in this row yet"}
-            </span>
-          </span>
-        </DropdownMenuItem>
+        {onSuggest ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onSuggest} disabled={!suggestion} className="items-start gap-2">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary-ink" aria-hidden="true" />
+              <span className="flex min-w-0 flex-col">
+                <span>Suggested structure</span>
+                <span className="text-micro text-muted-foreground">
+                  {suggestion ? suggestion.title : "No clear signal in this row yet"}
+                </span>
+              </span>
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -122,6 +122,7 @@ export function tradeToBasketLegs(t: Trade, symbol: string): { legs: BasketLeg[]
 
 // ───────────────────────────── Share links ─────────────────────────────
 
+/** Modes a shared link can carry. */
 export type BacktestMode = "daily" | "intraday";
 
 export interface ShareState {

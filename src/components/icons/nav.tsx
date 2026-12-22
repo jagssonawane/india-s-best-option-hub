@@ -242,3 +242,28 @@ export const SettingsIcon = createIcon("SettingsIcon", <>
 export const ArrowIcon = createIcon("ArrowIcon", <>
   <path d="M4.5 12h15M13.5 6l6 6-6 6" />
 </>);
+
+/** Stock scanner: rising candles under a scan line. */
+export const StockScannerIcon = createIcon("StockScannerIcon", <>
+  <path d="M6 9v10M12 6.5V17M18 4.5v10" />
+  <rect x="4.5" y="11.5" width="3" height="5" rx="1" />
+  <rect x="10.5" y="9" width="3" height="5" rx="1" />
+  <rect x="16.5" y="6.5" width="3" height="5" rx="1" />
+  <path d="M3.5 21h17" {...soft} />
+</>);
+
+/** Intraday scanner: price breaking up through a level. */
+export const IntradayScannerIcon = createIcon("IntradayScannerIcon", <>
+  <path d="M3.5 17.5l4-3 3 2 4-6.5 5.5-5" />
+  <path d="M15.5 5H20v4.5" />
+  <path d="M3.5 11h7M3.5 21h17" {...soft} />
+</>);
+
+/** Sector rotation: two arrows around a centre. */
+export const SectorRotationIcon = createIcon("SectorRotationIcon", <>
+  <path d="M4.5 12a7.5 7.5 0 0 1 13-5.1" />
+  <path d="M18 3.5V7h-3.5" />
+  <path d="M19.5 12a7.5 7.5 0 0 1-13 5.1" />
+  <path d="M6 20.5V17h3.5" />
+  <circle cx="12" cy="12" r="1.6" {...soft} />
+</>);

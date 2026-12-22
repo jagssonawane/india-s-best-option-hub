@@ -26,6 +26,12 @@ export function maskChat(chatId) {
   return `…${s.slice(-4)}`;
 }
 
+/** "123, -100456" → ["123", "-100456"], without repeats. */
+export const parseChats = (raw) => {
+  const ids = [...new Set(String(raw ?? "").split(/[\s,]+/).filter(Boolean))];
+  return ids.length ? ids : [""];
+};
+
 export function validateTelegram({ token, chatId }) {
   if (typeof token !== "string" || !TELEGRAM_TOKEN_RE.test(token.trim())) return "That bot token does not look right. It is the long value BotFather gave you, like 123456:ABC…";
   if (typeof chatId !== "string" && typeof chatId !== "number") return "Enter the chat id (a number, or @channelname).";
@@ -52,9 +58,10 @@ export function validateWebhookUrl(raw) {
 
 const isDiscord = (url) => /^https:\/\/(?:[a-z]+\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(url);
 
-/** Plain one-line text of an event, as the browser's webhook "text" field. */
+/** Plain text of an event, as the browser's webhook "text" field. A list gets its title on its own line. */
 export function eventText(e, test = false) {
   const t = new Date(e.ts).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+  if (e.type?.startsWith("scan_")) return `${e.title} (${t} IST)\n${e.message}`;
   return `${test ? "[TEST] " : ""}${e.title}: ${e.message} (${t} IST)`;
 }
 
