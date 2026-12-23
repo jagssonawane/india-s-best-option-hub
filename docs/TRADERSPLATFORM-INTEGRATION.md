@@ -29,8 +29,9 @@ copied; the rest is rewritten for Option Hub, not ported line by line.
 | EMA auto-trader (paper and live) | `live/`, `execution/` | **Not added yet** | – |
 | F&O desk: strikes for each scanned stock, and a watch of each option's own R1 and R3 | `desk/monitor.py`, `pivots/strikes.py` | Added as messages, without the VWAP check and the watchlist page | Alerts, Notifications |
 | Forex and gold | `markets.py`, `integrations/` | Left out: needs an MT5 terminal, a new data source | – |
-| Minute recorder, Postgres | `minutes/`, `timeseries/` | Left out | – |
-| ClickHouse | `timeseries/` | Used only for the daily record of scans, in its own container | NK F&O Screener, Saved days |
+| Minute recorder | `minutes/` | Added for the F&O stocks and indices. Its history was copied once | All scanner pages |
+| Postgres | `timeseries/` | Left out | – |
+| ClickHouse | `timeseries/` | Candles and the daily record of scans, in its own container | All scanner pages |
 | Groww feed | `marketdata/` | Left out: data sources stay as they are | – |
 
 **Not added yet, and why.** The live auto-trader places broker orders by itself, and Option
@@ -45,11 +46,12 @@ Hub's engine deliberately has no order path. It needs its own decision on limits
 | Intraday page | `src/pages/IntradayScanner.tsx` |
 | Background scan and messages | `scanTick` and `eveningTick` in `server/engine/engine.mjs`, texts in `server/engine/scanReport.mjs` |
 | Daily record and its check against a replay | `server/engine/scanRecorder.mjs`, `src/lib/stockScan/recordCheck.ts`, `docker-compose.clickhouse.yml` |
+| Saved candles | `server/engine/candleStore.mjs`, `candleSync.mjs`, `candleSources.mjs`, `scripts/import-candle-history.mjs` |
 | Notification hub | `server/engine/hub.mjs`, `src/components/alerts/NotificationHub.tsx` |
 | Rotation | `server/engine/shared/rotation.mjs`, `src/lib/rotation/`, `src/components/rotation/`, `src/pages/SectorRotation.tsx` |
 | EMA backtest | `src/lib/backtest/emaCross.ts`, `src/components/backtest/EmaBacktest.tsx` |
 
-All of them read Yahoo candles through the existing `/api/yahoo-chart` route. Its new `priority=background`
+They read the candles saved in ClickHouse, and Yahoo through the existing `/api/yahoo-chart` route for the rest. Its new `priority=background`
 parameter lets an open chart go ahead of a scan.
 
 ## Results will differ from Tradersplatform
@@ -59,7 +61,7 @@ parameter lets an open chart go ahead of a scan.
 | Stocks scanned | All of NSE | The built-in F&O list, about 200 stocks |
 | Sectors | NSE sector indices | Equal-weight average of the F&O stocks in each sector |
 | Rotation benchmark | Nifty 500 by default | NIFTY 50 |
-| Intraday candles | Recorded minutes | Yahoo 5-minute candles, last 58 days |
+| Intraday candles | Recorded minutes | Saved 1-minute candles; without a database Yahoo 5-minute candles of the last 58 days |
 | Brokerage on stocks | Groww rates | ₹20 or 0.03% per order, whichever is lower |
 | Rotation shortlist | Pass and fail lists, second benchmark, 52-week range | Score and leaders only |
 | EMA on options | Recorded option prices | Prices modelled with Black-Scholes and the previous India VIX close; indices and intraday only |
@@ -69,13 +71,14 @@ parameter lets an open chart go ahead of a scan.
 | Topic | Tradersplatform | Option Hub |
 |---|---|---|
 | Option levels | 1-minute close above R1 or R3 and the VWAP | Last price above R1 or R3, checked every 5 minutes for up to 15 stocks. No VWAP: no source gives it for options |
+| Start of a scanner | Per bot | Per scanner, from 09:30 and 10:15 |
 | Early warnings | Held for the next update | Sent as they happen |
 | Rotation changes | Also breadth, score jumps and stock shortlists | Quadrant moves, scores crossing 70 or 30, weekly and daily alignment |
 | Choosing the day's bots | Each morning | Stays on until switched off |
 
 ## Known limits
 
-- Live option levels need Dhan keys or another broker. Strikes do not: they come from the last day's NSE file.
+- Live option levels need Zerodha or Dhan keys. Strikes do not: they come from the last day's NSE file.
 - Both apps can use the same Telegram bot. If both run at once, similar messages arrive twice.
 
 - Yahoo does not adjust for demergers and some bonus issues. The daily pages scale the earlier prices when a stock
@@ -83,7 +86,7 @@ parameter lets an open chart go ahead of a scan.
   would be scaled too. The intraday scanner uses the prices as they are, so its levels and 20-day average are wrong
   for such a stock on that day and for some days after.
 - The first scan of a day loads about 200 stocks and takes around half a minute.
-- Yahoo candles are delayed, so an intraday signal arrives after the price moved. Signals more than 20 minutes old
+- Yahoo candles can be delayed, so an intraday signal arrives after the price moved. Signals more than 20 minutes old
   are logged and not sent.
 - Background alerts need the Node proxy. The Rust proxy has no engine. It also ignores
   `priority`, so in the desktop app a chart opened during a scan can wait behind it.

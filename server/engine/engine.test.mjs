@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mergeHub } from "./hub.mjs";
 import { createEngine, BROWSER_IDLE_MS } from "./engine.mjs";
 import { contractQuote, marketFromChain } from "./market.mjs";
 import { handleEngineRoute } from "./routes.mjs";
@@ -222,7 +223,8 @@ describe("scanner alerts", () => {
     five.push(c(t0 + 1200, 131, 125, 131));
     clock.t += 300_000;
     await engine.scanTick();
-    expect(sent.at(-1).body.text).toContain("R3 reached: AAA 130.00, +4.8% since the signal at 124.00");
+    expect(sent.at(-2).body.text).toContain("R3 reached: AAA 130.00, +4.8% since the signal at 124.00");
+    expect(sent.at(-1).body.text).toMatch(/^R1 to R3 breakout: update 09:40[^]*1 running, 0 watching[^]*AAA 131.00/);
     for (let i = 5; i < 72; i++) five.push(c(t0 + i * 300, 131));
     clock.t = (t0 + 361 * 60) * 1000; // 15:16
     await engine.scanTick();
@@ -243,15 +245,78 @@ describe("scanner alerts", () => {
   it("sends only the types and chats that are on, and rejects unknown settings", async () => {
     const { engine, sent, make } = scanSetup();
     engine.setTelegram({ token: TOKEN, chatId: "42, -1005" });
-    engine.setHub({ chats: [true, false], types: { list: { telegram: false, webhook: false } } });
+    engine.setHub({ chats: [true, false], types: { r1r3_list: { telegram: false, webhook: false } } });
     engine.setScanners(BODY);
     await engine.scanTick();
     expect(sent.map((s) => s.body.chat_id)).toEqual(["42"]);
     expect(titles(sent)).toEqual(["R1 to R3 breakout: 1 new signal"]);
-    expect(make().status().hub.types.list.telegram).toBe(false);
-    for (const body of [null, { types: { nope: {} } }, { watchEvery: 7 }, { eveningAt: "09:00" }, { chats: [true] }, { rotation: "yes" }]) {
+    expect(make().status().hub.types.r1r3_list.telegram).toBe(false);
+    for (const body of [null, { types: { nope: {} } }, { scans: { r1r3: { every: 7 } } }, { scans: { r1r3: { startAt: "09:25" } } }, { scans: { fire: { startAt: "09:30" } } }, { scans: { r1r3: { startAt: "09:32" } } }, { scans: { nope: {} } }, { eveningAt: "09:00" }, { chats: [true] }, { rotation: "yes" }]) {
       expect((await handleEngineRoute(engine, { method: "POST", route: "hub", params: new URLSearchParams(), body })).status).toBe(400);
     }
+  });
+
+  it("starts each scanner at its own time and updates as often as asked", async () => {
+    const { engine, sent, clock, five } = scanSetup();
+    for (let i = 4; i < 30; i++) five.push(c(t0 + i * 300, 124));
+    engine.setHub({ scans: { r1r3: { startAt: "09:45", every: 15 } } });
+    engine.setScanners({ ...BODY, fire: true });
+    clock.t = (t0 + 29 * 60) * 1000; // 09:44
+    expect(await engine.scanTick()).toMatchObject({ ran: false, reason: "waiting" });
+    for (let m = 31; m <= 71; m += 5) {
+      clock.t = (t0 + m * 60) * 1000; // 09:46 to 10:26
+      await engine.scanTick();
+    }
+    const own = titles(sent).filter((t) => t.startsWith("R1 to R3"));
+    expect(own.filter((t) => /list|update/.test(t))).toEqual(["R1 to R3 breakout: the 09:45 list", "R1 to R3 breakout: update 10:00", "R1 to R3 breakout: update 10:15"]);
+    expect(titles(sent).filter((t) => t.startsWith("Fire and Forget"))).toEqual(["Fire and Forget: the 10:15 list"]); // not before its first hour
+  });
+
+  it("keeps the choices made before the scanners had their own messages", () => {
+    const off = { telegram: false, webhook: false };
+    const hub = mergeHub({ types: { list: off, watch: off, trades: off, evening: off }, watchEvery: 60, tradesEvery: 30, eveningAt: "19:00" });
+    expect(hub.types).toMatchObject({ r1r3_list: off, fire_list: off, r1r3_update: off, evening: off, fire_signals: { telegram: true, webhook: true } });
+    expect(hub).toMatchObject({ eveningAt: "19:00", scans: { r1r3: { startAt: "09:30", every: 5 }, fire: { startAt: "10:15", every: 5 } } });
+    expect(hub).not.toHaveProperty("watchEvery");
+    expect(mergeHub({ types: { r1r3_list: off, list: { telegram: true, webhook: true } } }).types.r1r3_list).toEqual(off);
+  });
+
+  it("scans stored candles, and downloads only what the database lacks", async () => {
+    const stored = { D: [c(t0 - 86400, 100, 90, 110)], 5: [121, 121, 122, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p)) };
+    const candles = { due: () => false, status: () => ({ configured: true }), live: vi.fn(async () => 1), fill: vi.fn(), read: vi.fn(async (_s, interval) => new Map([["AAA", stored[interval]], ["NIFTY", stored[interval]]])) };
+    const { engine, sent, getCandles, clock } = scanSetup({ candles });
+    engine.setScanners(BODY);
+    await engine.scanTick();
+    expect(candles.live).toHaveBeenCalledTimes(1);
+    expect(getCandles).not.toHaveBeenCalled();
+    expect(titles(sent)).toContain("R1 to R3 breakout: 1 new signal");
+    await engine.candleTick(); // same candle: not read twice
+    expect(candles.live).toHaveBeenCalledTimes(1);
+    stored.D = [c(t0 - 3 * 86400, 100, 90, 110)]; // the job has not run: last session missing
+    const late = scanSetup({ candles });
+    late.engine.setScanners(BODY);
+    await late.engine.scanTick();
+    expect(late.getCandles.mock.calls.map((x) => x[1])).toEqual(["D", "D"]);
+    // Yahoo answers with today's candle and without the last session: asked for again on the next scan.
+    const gap = scanSetup({ candles, getCandles: async () => [c(t0 - 3 * 86400, 100, 90, 110), c(t0, 121)] });
+    gap.engine.setScanners(BODY);
+    await gap.engine.scanTick();
+    const reads = () => candles.read.mock.calls.filter((x) => x[1] === "D").length;
+    const before = reads();
+    stored.D = [c(t0 - 86400, 100, 90, 110)];
+    gap.clock.t += 300_000;
+    await gap.engine.scanTick();
+    expect(reads()).toBe(before + 1);
+    gap.clock.t += 300_000;
+    await gap.engine.scanTick();
+    expect(reads()).toBe(before + 1); // complete now
+    candles.read.mockRejectedValue(new Error("down")); // database stopped: the scan still runs
+    clock.t += 300_000;
+    expect((await engine.scanTick()).ran).toBe(true);
+    const q = new URLSearchParams({ symbols: "AAA", interval: "5", from: DAY, to: DAY });
+    expect((await handleEngineRoute(engine, { method: "GET", route: "candles", params: q })).status).toBe(503);
+    q.set("symbols", "a'b");
+    expect((await handleEngineRoute(engine, { method: "GET", route: "candles", params: q })).status).toBe(400);
   });
 
   it("names the option, and tells once that it is above its own R1", async () => {

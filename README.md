@@ -460,15 +460,22 @@ Ports are bound to `127.0.0.1` only, because the proxy can hold your broker toke
 
 ---
 
-### Optional: save the NK F&O Screener's daily record
+### Optional: keep candles and the NK F&O Screener's daily record
 
-Every background scan can be kept in a ClickHouse database, so a replay of past days can be checked against what the
-screener saw live. It needs Docker.
+With a ClickHouse database Option Hub keeps 1-minute and daily candles of the F&O stocks and indices, so the scanners read
+saved prices and past days can be replayed as far back as the data goes. It also keeps every background scan, to check a
+replay against what the screener saw live. It needs Docker.
 
 1. Copy `.env.example` to `.env` if you have not, set `CLICKHOUSE_URL` and `CLICKHOUSE_USER` as shown there, and choose
    a `CLICKHOUSE_PASSWORD`.
 2. Run `docker compose -f docker-compose.clickhouse.yml up -d`.
 3. Restart Option Hub, and switch the background scan on in the NK F&O Screener page.
+4. If you have older candles as Parquet files, copy them in once:
+   `node --env-file=.env scripts/import-candle-history.mjs <folder with 1min/ and 1D/>`.
+
+Missing days are filled when Option Hub starts, after 09:16 and after 16:00. The sources are Zerodha (with keys), a
+[tradingview-scraper](https://github.com/MrChartist/tradingview-scraper) container on port 8010, and Yahoo Finance.
+Yahoo has 1-minute candles of the last 30 days only, so a longer pause leaves 5-minute candles.
 
 ## Data sources
 

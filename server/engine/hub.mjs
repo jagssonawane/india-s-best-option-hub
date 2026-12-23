@@ -1,27 +1,25 @@
 /** Notification hub: which messages the engine sends, where, and how often. */
 import { EngineInputError } from "./rules.mjs";
 
-/** Every message type. Alerts, paper fills, signals and follow-ups are always kept in the log. */
+/** The two scanners of the NK F&O Screener each have their own messages, start time and update interval. */
+const SCAN_MESSAGES = ["list", "signals", "outcomes", "update", "warnings", "summary"];
+/** Every message type; a scanner's are named "r1r3_list". Alerts, paper fills, signals and follow-ups are always kept in the log. */
 export const NOTIFY_TYPES = [
   "alerts",
   "paper",
-  "signals",
-  "outcomes",
-  "list",
-  "watch",
-  "trades",
-  "summary",
-  "warnings",
+  ...["r1r3", "fire"].flatMap((scanner) => SCAN_MESSAGES.map((m) => `${scanner}_${m}`)),
   "health",
   "options",
   "evening",
 ];
-export const UPDATE_MINUTES = [15, 30, 60];
+export const UPDATE_MINUTES = [5, 15, 30, 60];
+/** The earliest start: the candle each scanner needs first closes then. */
+const EARLIEST = { r1r3: "09:30", fire: "10:15" };
+const LATEST = "15:00";
 
 export const DEFAULT_HUB = Object.freeze({
   types: Object.fromEntries(NOTIFY_TYPES.map((t) => [t, { telegram: true, webhook: true }])),
-  watchEvery: 60,
-  tradesEvery: 30,
+  scans: { r1r3: { startAt: EARLIEST.r1r3, every: 5 }, fire: { startAt: EARLIEST.fire, every: 5 } },
   /** Add the matching option strike to lists and signals. */
   strikes: true,
   /** What the evening message holds. */
@@ -30,11 +28,25 @@ export const DEFAULT_HUB = Object.freeze({
   eveningAt: "18:30",
 });
 
+/** A type saved before the scanners were split, under its old shared name. */
+function olderType(saved, type) {
+  const name = type.split("_")[1];
+  if (name !== "update") return saved?.types?.[name];
+  const { watch, trades } = saved?.types ?? {};
+  return watch && trades
+    ? { telegram: watch.telegram || trades.telegram, webhook: watch.webhook || trades.webhook }
+    : undefined;
+}
+
 export function mergeHub(saved) {
   return {
-    ...DEFAULT_HUB,
-    ...saved,
-    types: Object.fromEntries(NOTIFY_TYPES.map((t) => [t, { ...DEFAULT_HUB.types[t], ...saved?.types?.[t] }])),
+    types: Object.fromEntries(
+      NOTIFY_TYPES.map((t) => [t, { ...DEFAULT_HUB.types[t], ...(saved?.types?.[t] ?? olderType(saved, t)) }]),
+    ),
+    scans: Object.fromEntries(Object.entries(DEFAULT_HUB.scans).map(([k, v]) => [k, { ...v, ...saved?.scans?.[k] }])),
+    ...Object.fromEntries(
+      ["strikes", "rotation", "backtests", "eveningAt"].map((k) => [k, saved?.[k] ?? DEFAULT_HUB[k]]),
+    ),
   };
 }
 
@@ -59,11 +71,22 @@ export function validateHub(body, current) {
     if (typeof body[k] !== "boolean") throw new EngineInputError(`${k} must be true or false`);
     next[k] = body[k];
   }
-  for (const k of ["watchEvery", "tradesEvery"]) {
-    if (body[k] === undefined) continue;
-    if (!UPDATE_MINUTES.includes(body[k]))
-      throw new EngineInputError(`${k} must be one of ${UPDATE_MINUTES.join(", ")}`);
-    next[k] = body[k];
+  if (body.scans !== undefined) {
+    if (!body.scans || typeof body.scans !== "object") throw new EngineInputError("scans must be an object");
+    for (const [scanner, v] of Object.entries(body.scans)) {
+      if (!Object.hasOwn(EARLIEST, scanner)) throw new EngineInputError("scans holds an unknown scanner");
+      if (v?.startAt !== undefined) {
+        const ok = typeof v.startAt === "string" && /^\d{2}:[0-5][05]$/.test(v.startAt);
+        if (!ok || v.startAt < EARLIEST[scanner] || v.startAt > LATEST)
+          throw new EngineInputError(`The start must be from ${EARLIEST[scanner]} to ${LATEST}, in steps of 5 minutes`);
+        next.scans[scanner].startAt = v.startAt;
+      }
+      if (v?.every !== undefined) {
+        if (!UPDATE_MINUTES.includes(v.every))
+          throw new EngineInputError(`every must be one of ${UPDATE_MINUTES.join(", ")}`);
+        next.scans[scanner].every = v.every;
+      }
+    }
   }
   if (body.eveningAt !== undefined) {
     // From 16:00: the day's candles are final by then.

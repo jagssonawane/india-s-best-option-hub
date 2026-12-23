@@ -37,11 +37,29 @@ Alert rules and paper stops/targets synced from the browser are evaluated on the
 using the same pure logic as the browser (`server/engine/shared/alertCore.mjs`, `paperCore.mjs`, imported by
 `src/lib/alerts/evaluate.ts` and `src/lib/paperTrading.ts`). Notifications go to Telegram and the user's webhook.
 When switched on, the NK F&O Screener (`shared/intradayScan.mjs`, also imported by its page)
-run once per closed 5-minute candle, outside the 30 s loop so a slow scan cannot delay a paper stop.
+runs once per closed 5-minute candle, each of its two scanners from its own start time, outside the 30 s loop so a slow scan cannot delay a paper stop.
 After each scan `scanRecorder.mjs` adds the rows to ClickHouse, when `CLICKHOUSE_URL` is set. The tables are append-only:
 `nk_scans` (one row per stock and scan) and `nk_scan_runs` (one per scan, `complete` once the day ended at 15:15). A
 stock's newest row is its result, and its first row with an entry is what was shown live. A database that is down
 never stops a scan: rows wait in memory. The scan goes on up to 30 minutes after the close until the day is complete.
+
+With `CLICKHOUSE_URL` set, candles are kept as well. `candleStore.mjs` holds the tables: `candles_1m` and `candles_1d`
+(saving a candle again replaces it) and `candle_days` (which days of a symbol are complete). 5- and 15-minute candles are
+built from the minutes. `candleSync.mjs` fills them:
+
+- after every closed 5-minute candle, today's new minutes: Zerodha when its session is known, else Yahoo;
+- at start, after 09:16 and after 16:00, daily candles and every incomplete day of the last 58 days. For each day the
+  first source that has all of it is used: Zerodha, TradingView 1-minute, Yahoo 1-minute, TradingView 5-minute, Yahoo
+  5-minute. A day whose high is not that of its daily candle is refused.
+- Yahoo sometimes returns an empty daily candle for the last session. TradingView fills it. A stock that still lacks it is
+  left out of the scan, because its levels would come from an older day.
+- When the daily candles of a source show a split or bonus, all older prices of that stock are put on the new scale.
+
+The scan, sector rotation and the scanner pages read the store. A stock whose last session is missing there is downloaded
+as before, so a stopped database never stops a scan. `candleSources.mjs` holds the sources. TradingView prices are 15
+minutes late and are never used for today's signals.
+Zerodha keys come from `.env`, or from a trusted browser that used them (kept in memory only).
+
 `hub.mjs` decides which message goes to which channel; every message passes through `deliver()`. Once an evening the
 engine sends sector rotation changes and the backtests finished in the browser.
 Routes are listed in `docs/DATA_ENDPOINTS.md`.

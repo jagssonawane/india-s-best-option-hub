@@ -1,10 +1,11 @@
 /**
- * Candles for a whole list of stocks, from the same `/api/yahoo-chart` route the charts use, in the
- * proxy's background lane. Daily candles are kept in this browser's candle store until the next session,
+ * Candles for a whole list of stocks: from the proxy's database, and for stocks it does not have from the
+ * `/api/yahoo-chart` route the charts use, in the proxy's background lane. Daily candles are kept in this browser's candle store until the next session,
  * so opening a scanner again does not download two years of prices again.
  */
 import { proxyFetchJSON, SAMPLE_DATA_MODE, shouldTryProxy } from "@/lib/api/proxyClient";
 import { parseColumnarCandles } from "@/hooks/useChartData";
+import { fetchStoredCandles } from "@/lib/alerts/serverEngine";
 import { getCandleHistory, saveCandleHistory } from "@/lib/localDatabase";
 import {
   addCalendarDays,
@@ -25,7 +26,7 @@ export interface SeriesResult {
   series: SeriesMap;
   /** Symbols without usable candles. */
   failed: string[];
-  source: "yahoo" | "sample";
+  source: "stored" | "yahoo" | "sample";
   asOf: number;
 }
 
@@ -42,7 +43,10 @@ export interface LoadOptions {
 export const DAILY_LOOKBACK_DAYS = 800;
 /** Yahoo serves intraday candles for the last 60 days only. */
 export const INTRADAY_LOOKBACK_DAYS = 58;
+/** Longest replay of stored 5-minute candles at once: more would not fit in the page's memory. */
+export const STORED_SPAN_DAYS = 185;
 const CONCURRENCY = 6;
+const STORED_BATCH = 15;
 /** Per worker: 20 requests a second in all, under the proxy's limit of 25 when it answers from its cache. */
 const MIN_REQUEST_MS = 300;
 const LIVE_CACHE_MS = 15 * 60_000;
@@ -133,13 +137,37 @@ async function fetchOne(symbol: string, o: LoadOptions): Promise<Bar[]> {
   return days;
 }
 
+/** The part of the list the database holds up to the last session asked for. */
+async function loadStored(o: LoadOptions, got: SeriesMap): Promise<void> {
+  const to = o.to ?? istDateString();
+  const needed = [to, o.interval === "D" ? lastFinishedDay() : istDateString()].sort()[0];
+  const last = isTradingDay(needed) ? needed : previousTradingDay(needed);
+  const batches: string[][] = [];
+  for (let i = 0; i < o.symbols.length; i += STORED_BATCH) batches.push(o.symbols.slice(i, i + STORED_BATCH));
+  let off = false;
+  const worker = async () => {
+    for (let batch = batches.shift(); batch && !off; batch = batches.shift()) {
+      const answer = await fetchStoredCandles({ symbols: batch, interval: o.interval, from: o.from, to }, o.signal);
+      off ||= !answer;
+      for (const [symbol, columns] of Object.entries(answer ?? {})) {
+        const bars = parseColumnarCandles(columns);
+        if (bars.length && barDay(bars[bars.length - 1]) >= last) got.set(symbol, bars);
+      }
+      o.onProgress?.(got.size, o.symbols.length);
+    }
+  };
+  await Promise.all(Array.from({ length: 3 }, worker));
+}
+
 /** Load every symbol. Sample candles when the proxy is off; a symbol that fails is listed, not faked. */
 export async function loadSeries(o: LoadOptions): Promise<SeriesResult> {
   const sample = (): SeriesResult => ({ series: sampleSeries(o), failed: [], source: "sample", asOf: Date.now() });
   if (SAMPLE_DATA_MODE || !shouldTryProxy()) return sample();
   const got = new Map<string, Bar[]>();
-  const queue = [...o.symbols];
-  let done = 0;
+  await loadStored(o, got);
+  const stored = got.size;
+  const queue = o.symbols.filter((s) => !got.has(s));
+  let done = stored;
   const worker = async () => {
     for (let symbol = queue.shift(); symbol !== undefined; symbol = queue.shift()) {
       o.signal?.throwIfAborted();
@@ -162,7 +190,12 @@ export async function loadSeries(o: LoadOptions): Promise<SeriesResult> {
   }
   // In the list's order, not the order the answers came in.
   const series: SeriesMap = new Map(o.symbols.flatMap((s) => (got.has(s) ? [[s, got.get(s) as Bar[]]] : [])));
-  return { series, failed: o.symbols.filter((s) => !series.has(s)), source: "yahoo", asOf: Date.now() };
+  return {
+    series,
+    failed: o.symbols.filter((s) => !series.has(s)),
+    source: stored * 2 >= got.size ? "stored" : "yahoo",
+    asOf: Date.now(),
+  };
 }
 
 export { adjustGaps } from "../../../server/engine/shared/rotation.mjs";

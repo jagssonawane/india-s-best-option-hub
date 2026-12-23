@@ -427,8 +427,14 @@ export function scanDay({
   const skipped = [];
   const needed = scanner === "fire" ? FIRST_HOUR : FIRST_15;
   const from = midnight(day);
+  const dailyBefore = new Map([...new Set(["NIFTY", ...symbols])].map((s) => [s, (daily.get(s) ?? []).filter((d) => d.time < from)]));
+  const lastDay = (list) => (list.length ? Math.floor((list[list.length - 1].time + 19_800) / 86_400) : 0);
+  let session = 0;
+  for (const list of dailyBefore.values()) session = Math.max(session, lastDay(list));
   const load = (symbol) => {
-    const before = (daily.get(symbol) ?? []).filter((d) => d.time < from);
+    // Levels of an older day would be wrong without anyone noticing: a stock without the last session is left out.
+    const own = dailyBefore.get(symbol);
+    const before = lastDay(own) === session ? own : [];
     return { before, bars: sessionBars(intraday.get(symbol) ?? [], day, nowSec) };
   };
   for (const symbol of symbols) {

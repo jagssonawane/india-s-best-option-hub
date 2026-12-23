@@ -68,6 +68,11 @@ import { marketSession } from "./server/lib/marketHours.mjs";
 import { createEngine, DEFAULT_INTERVAL_MS as ENGINE_DEFAULT_INTERVAL_MS } from "./server/engine/engine.mjs";
 import { createEngineStore, createTriggerLog } from "./server/engine/store.mjs";
 import { createScanRecorder } from "./server/engine/scanRecorder.mjs";
+import { createCandleStore } from "./server/engine/candleStore.mjs";
+import { RENAMED, createCandleSources } from "./server/engine/candleSources.mjs";
+import { createCandleSync } from "./server/engine/candleSync.mjs";
+import { NSE_HOLIDAYS } from "./server/engine/shared/holidays.mjs";
+import { fetchOptionChain as kiteOptionChain } from "./server/brokers/zerodha.mjs";
 import { contractQuote, marketFromChain } from "./server/engine/market.mjs";
 import { ENGINE_BODY_LIMIT, ENGINE_POST_ROUTES, handleEngineRoute } from "./server/engine/routes.mjs";
 import {
@@ -222,6 +227,7 @@ const queues = {
   // the 250 ms lane let index quotes, F&O quotes and live futures burst past it; Dhan answered 429
   // ("805 Too many requests") and the back-off froze every other Dhan call for a minute.
   dhanQuote: upstreamQueue(1100, { maxDepth: 20, maxWaitMs: 20000, source: "dhan" }),
+  kite: upstreamQueue(1100), // Kite allows one quote request a second
   nse: upstreamQueue(350),
   nseArchive: upstreamQueue(300),
   yahoo: upstreamQueue(150),
@@ -1748,7 +1754,11 @@ function blockNseWww(err) {
   return true;
 }
 
+/** NSE_SITE=off: www.nseindia.com is never called. The files on nsearchives.nseindia.com still are. */
+const nseSiteOff = () => /^\s*(off|0|false|no)\s*$/i.test(process.env.NSE_SITE ?? "");
+
 function assertNseWwwOpen() {
+  if (nseSiteOff()) throw new UpstreamError("nse", 503, "The NSE website is switched off (NSE_SITE=off)");
   if (Date.now() < nseWwwBlockedUntil) {
     const secs = Math.ceil((nseWwwBlockedUntil - Date.now()) / 1000);
     throw new UpstreamError("nse", 403, `NSE website is ${nseWwwBlockReason}. Retrying in ${secs}s`);
@@ -1831,7 +1841,7 @@ async function nseJson(path, { referer = `${NSE_BASE}/option-chain`, timeoutMs =
       return json;
     } catch (e) {
       lastErr = e;
-      if (e?.status === 429 || Date.now() < nseWwwBlockedUntil) break;
+      if (nseSiteOff() || e?.status === 429 || Date.now() < nseWwwBlockedUntil) break;
       // A timeout or refused connection is not fixed by a fresh session: back off at once.
       if (e?.status === 0) {
         blockNseWww(e);
@@ -1971,6 +1981,7 @@ async function handleNSEProxy(params) {
 const YAHOO_SYMBOL_MAP = {
   NIFTY: "^NSEI", BANKNIFTY: "^NSEBANK", FINNIFTY: "NIFTY_FIN_SERVICE.NS", MIDCPNIFTY: "NIFTY_MID_SELECT.NS",
   INDIAVIX: "^INDIAVIX", SENSEX: "^BSESN", BANKEX: "BSE-BANK.BO",
+  ...Object.fromEntries(Object.entries(RENAMED).map(([old, name]) => [old, `${name}.NS`])),
 };
 const YAHOO_INTERVAL = { 1: "1m", 5: "5m", 15: "15m", 25: "30m", 60: "1h", D: "1d" };
 
@@ -1983,6 +1994,25 @@ export function yahooCacheKey(ySym, yInt, fromIso, toIso, nowMs = Date.now()) {
   const todayIst = istNow(new Date(nowMs)).iso;
   const end = toIso && toIso < todayIst ? toIso : "today";
   return `yahoo:${ySym}:${yInt}:${fromIso || "d365"}:${end}`;
+}
+
+async function yahooRequest(ySym, yInt, p1, p2) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?period1=${p1}&period2=${p2}&interval=${yInt}&includePrePost=false`;
+  const res = await upstreamFetch("yahoo", url, { headers: { "User-Agent": UA, Accept: "application/json" } });
+  const raw = await res.json();
+  const result = raw?.chart?.result?.[0];
+  if (!result) throw new UpstreamError("yahoo", 204, "Yahoo returned an empty result");
+  markSuccess("yahoo");
+  return result;
+}
+
+/** Yahoo's columns as candles; a candle without a close is left out. */
+const candlesOf = (time, q) => time.flatMap((t, i) => (q.close?.[i] > 0 ? [{ time: t, open: q.open[i], high: q.high[i], low: q.low[i], close: q.close[i], volume: q.volume?.[i] ?? 0 }] : []));
+
+/** Candles between two times (s) for the candle store, not cached. Today's minutes ask for "focus": signals wait for them. */
+async function yahooRange(symbol, yInt, from, to, priority = "background") {
+  const result = await queues.yahoo.schedule(() => yahooRequest(YAHOO_SYMBOL_MAP[symbol] || `${symbol}.NS`, yInt, from, to), { priority, key: `range:${symbol}:${yInt}:${from}` });
+  return candlesOf(result.timestamp ?? [], result.indicators?.quote?.[0] ?? {});
 }
 
 async function yahooChart(symbol, interval, fromIso, toIso, priority = "focus") {
@@ -1998,12 +2028,7 @@ async function yahooChart(symbol, interval, fromIso, toIso, priority = "focus") 
   // Scans of the whole F&O list run in the background lane, so an open chart never waits for them.
   if (priority === "focus" && inflight.has(key)) queues.yahoo.promote(key);
   return coalesce(key, () => queues.yahoo.schedule(async () => {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ySym)}?period1=${p1}&period2=${p2}&interval=${yInt}&includePrePost=false`;
-    const res = await upstreamFetch("yahoo", url, { headers: { "User-Agent": UA, Accept: "application/json" } });
-    const raw = await res.json();
-    const result = raw?.chart?.result?.[0];
-    if (!result) throw new UpstreamError("yahoo", 204, "Yahoo returned an empty result");
-    markSuccess("yahoo");
+    const result = await yahooRequest(ySym, yInt, p1, p2);
     const q = result.indicators?.quote?.[0] || {};
     const out = {
       status: "success",
@@ -3232,7 +3257,11 @@ export async function handleX(route, params, creds = () => null) {
     case "holidays": {
       const segment = vEnum(params.get("segment"), new Set(["FO", "CM", "CD", "COM"]), "FO", "segment");
       return envelope(`holidays:${segment}`, 12 * 3600000, "nse", async () => {
-        const json = await nseJson("/api/holiday-master?type=trading", { referer: `${NSE_BASE}/resources/exchange-communication-holidays` });
+        const json = await nseJson("/api/holiday-master?type=trading", { referer: `${NSE_BASE}/resources/exchange-communication-holidays` }).catch((e) => {
+          // Shares and derivatives: the list that ships with the app.
+          if (segment !== "FO" && segment !== "CM") throw e;
+          return { [segment]: Object.values(NSE_HOLIDAYS).flat().map((date) => ({ tradingDate: date, weekDay: new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" }) })) };
+        });
         const rows = (json?.[segment] || []).map((h) => ({ date: toIso(h.tradingDate), weekday: h.weekDay || "", description: h.description || "", segment })).filter((h) => h.date);
         if (rows.length === 0) throw new UpstreamError("nse", 204, "NSE returned no holidays");
         return { data: rows.sort((a, b) => (a.date < b.date ? -1 : 1)) };
@@ -4282,7 +4311,7 @@ function healthPayload() {
     },
     upstreams: upstreamHealth,
     // Back-compat flags: sources.dhan = credentials present in .env.
-    sources: { dhan: !!(process.env.DHAN_CLIENT_ID && process.env.DHAN_ACCESS_TOKEN), nse: true, yahoo: true },
+    sources: { dhan: !!(process.env.DHAN_CLIENT_ID && process.env.DHAN_ACCESS_TOKEN), nse: !nseSiteOff(), yahoo: true },
     cache: { entries: cache.size, lastGood: lastGood.size, inflight: inflight.size },
     recorder: recorderStatus(),
     security: { host: HOST, allowedOrigins: [...ALLOWED_ORIGINS] },
@@ -4317,8 +4346,31 @@ function engineChainCreds() {
   return envDhanCreds() || engineCreds;
 }
 
-/** Nearest (or the named) expiry chain for the engine, through chainMulti's caches and queues. */
+// Zerodha for the engine: from .env, else the last keys a trusted browser used (memory only). Kite ends
+// every session at 06:00 IST; refused keys are forgotten until newer ones come.
+let kiteSeen = null;
+let kiteRefused = null;
+function engineKiteCreds() {
+  const env = { apiKey: process.env.ZERODHA_API_KEY, accessToken: process.env.ZERODHA_ACCESS_TOKEN };
+  return [kiteSeen, env].find((c) => c?.apiKey && c.accessToken && c.accessToken !== kiteRefused) ?? null;
+}
+
+async function engineKiteChain(symbol, expiry, creds) {
+  const { data } = await queues.kite.schedule(() => kiteOptionChain(creds, symbol, expiry));
+  const chain = chainRowsFromDhan(data); // both adapters answer in the contract's shape
+  return chain.length ? { symbol, expiry, spot: data.last_price, chain, ts: Date.now(), source: "zerodha", stale: false } : null;
+}
+
+/** Nearest (or the named) expiry chain for the engine: Zerodha, then chainMulti's caches and queues. */
 async function engineChain(symbol, expiry) {
+  const kite = expiry ? engineKiteCreds() : null;
+  if (kite) {
+    const c = await engineKiteChain(symbol, expiry, kite).catch((e) => {
+      if (e?.code === "UPSTREAM_AUTH") kiteRefused = kite.accessToken;
+      return null;
+    });
+    if (c) return c;
+  }
   const creds = engineChainCreds();
   let exp = expiry;
   if (!exp) {
@@ -4361,7 +4413,21 @@ export function getEngine() {
   const cfg = engineConfig();
   if (!cfg.enabled) return null;
   const store = createEngineStore(cfg.dir);
+  const logger = (m) => console.error(m);
+  const db = process.env.CLICKHOUSE_URL ? { url: process.env.CLICKHOUSE_URL, user: process.env.CLICKHOUSE_USER, password: process.env.CLICKHOUSE_PASSWORD } : null;
+  const candles = db && createCandleSync({
+    store: createCandleStore(db),
+    sources: createCandleSources({
+      yahoo: yahooRange,
+      tvUrl: process.env.TV_SCRAPER_URL || undefined,
+      kiteCreds: engineKiteCreds,
+      onKiteRefused: () => { kiteRefused = engineKiteCreds()?.accessToken ?? kiteRefused; },
+    }),
+    getSymbols: () => engineInstance.candleSymbols(),
+    logger,
+  });
   engineInstance = createEngine({
+    candles,
     store,
     log: createTriggerLog(store.logDir, { retentionDays: 30 }),
     getChain: engineChain,
@@ -4381,14 +4447,12 @@ export function getEngine() {
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
     getCandles: async (symbol, interval, fromIso) => {
       const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");
-      return d.timestamp.flatMap((time, i) => (d.close[i] > 0 ? [{ time, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.volume[i] ?? 0 }] : []));
+      return candlesOf(d.timestamp, d);
     },
     getOptionDay: optionDay,
-    recorder: process.env.CLICKHOUSE_URL
-      ? createScanRecorder({ url: process.env.CLICKHOUSE_URL, user: process.env.CLICKHOUSE_USER, password: process.env.CLICKHOUSE_PASSWORD, logger: (m) => console.error(m) })
-      : null,
+    recorder: db && createScanRecorder({ ...db, logger }),
     intervalMs: cfg.intervalMs,
-    logger: (m) => console.error(m),
+    logger,
   });
   return engineInstance;
 }
@@ -4509,6 +4573,7 @@ export const server = http.createServer(async (req, res) => {
           bc = isPortfolio && !origin ? null : creds();
         }
       }
+      if (brokerId === "zerodha" && bc?.apiKey && bc.accessToken && mayUseEnvCreds(req)) kiteSeen = { apiKey: bc.apiKey, accessToken: bc.accessToken };
       if (path === "/api/broker-proxy") {
         const { status, body } = await handleBrokerProxy(brokerId, params, bc, { originless: !origin, loopback: isLoopbackAddress(clientIp(req)) });
         return send(res, status, body);
@@ -4621,7 +4686,7 @@ export function startServer() {
     // report "not alive" when no ticks arrive.
     riskEngine.startRiskEngine();
     // Warm up the NSE session so the first request is fast.
-    getNseSession().catch(() => undefined);
+    if (!nseSiteOff()) getNseSession().catch(() => undefined);
     try {
       const envCreds = resolveDhanCreds("", "");
       if (envCreds) connectDhanWebSocket(envCreds);

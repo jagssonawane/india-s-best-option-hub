@@ -5,9 +5,9 @@
  * its first row with an entry is what the screener showed live, which is what a replay is checked against.
  * `nk_scan_runs` holds one line per scan, so a day without a signal still counts as recorded.
  */
+import { createClickHouse, jsonLines } from "../lib/clickhouse.mjs";
 import { EngineInputError } from "./rules.mjs";
 
-const TIMEOUT_MS = 10_000;
 const MAX_PENDING = 200; // about a day and a half of scans while the database is down
 export const MAX_RECORD_DAYS = 186;
 
@@ -40,7 +40,7 @@ export function scanRows({ at, day, scanner, level, require, checked, complete, 
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const isDay = (s) => typeof s === "string" && ISO.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
+export const isDay = (s) => typeof s === "string" && ISO.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.slice(0, 10) === s;
 
 export function parseRecordQuery(params) {
   const q = Object.fromEntries(["scanner", "level", "require", "from", "to"].map((k) => [k, params.get(k)]));
@@ -52,28 +52,13 @@ export function parseRecordQuery(params) {
   return { ...q, require: q.require === "true" };
 }
 
-export function createScanRecorder({ url, user = "default", password = "", database = "optionhub", fetchImpl = globalThis.fetch, logger = () => undefined }) {
+export function createScanRecorder({ logger = () => undefined, ...db }) {
+  const query = createClickHouse(db);
   let ready = false;
   let pending = [];
   let flushing = null;
   let lastSavedAt = null;
   let error = null;
-
-  async function query(sql, { params = {}, body } = {}) {
-    const u = new URL(url);
-    u.searchParams.set("database", database);
-    for (const [k, v] of Object.entries(params)) u.searchParams.set(`param_${k}`, String(v));
-    if (body !== undefined) u.searchParams.set("query", sql);
-    let res;
-    try {
-      res = await fetchImpl(u, { method: "POST", headers: { "X-ClickHouse-User": user, "X-ClickHouse-Key": password }, body: body ?? sql, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    } catch {
-      throw new Error("The database is not answering. Start its Docker container.");
-    }
-    const text = await res.text();
-    if (!res.ok) throw new Error(`The database refused the request: ${text.slice(0, 160)}`);
-    return text;
-  }
 
   async function prepare() {
     if (ready) return;
@@ -123,7 +108,6 @@ export function createScanRecorder({ url, user = "default", password = "", datab
       const s = settings(q.scanner, q.level, q.require);
       const params = { scanner: q.scanner, level: s.level, held: s.held_back, from: q.from, to: q.to };
       const where = "WHERE scanner = {scanner:String} AND level = {level:String} AND held_back = {held:UInt8} AND day BETWEEN {from:Date} AND {to:Date}";
-      const lines = (text) => text.split("\n").filter(Boolean).map((l) => JSON.parse(l));
       const [days, rows] = await Promise.all([
         query(`SELECT toString(day) AS d, max(complete) AS complete FROM nk_scan_runs ${where} GROUP BY day ORDER BY day DESC FORMAT JSONEachRow`, { params }),
         query(
@@ -135,8 +119,8 @@ export function createScanRecorder({ url, user = "default", password = "", datab
       ]);
       return {
         error: null,
-        days: lines(days).map((x) => ({ day: x.d, complete: Number(x.complete) === 1 })),
-        rows: lines(rows).map((x) => ({ row: JSON.parse(x.latest), first: x.first ? JSON.parse(x.first) : null, seenAt: x.first ? Number(x.seen) * 1000 : null })),
+        days: jsonLines(days).map((x) => ({ day: x.d, complete: Number(x.complete) === 1 })),
+        rows: jsonLines(rows).map((x) => ({ row: JSON.parse(x.latest), first: x.first ? JSON.parse(x.first) : null, seenAt: x.first ? Number(x.seen) * 1000 : null })),
       };
     } catch (e) {
       ready = false;

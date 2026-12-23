@@ -19,7 +19,27 @@ import {
 } from "@/lib/alerts/serverEngine";
 import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF } from "@/lib/screener/universe";
 
-const GROUPS: Array<{ title: string; rows: Array<{ type: NotifyType; label: string; hint: string }> }> = [
+type Row = { type: NotifyType; label: string; hint: string };
+type ScanId = "r1r3" | "fire";
+
+/** The messages of one scanner. The names are the same for both, so the switches are told apart by `title`. */
+const scanGroup = (scan: ScanId, title: string, start: string, goals: string) => ({
+  title,
+  scan,
+  start,
+  rows: (
+    [
+      ["list", "First list", "The stocks that qualify at the start"],
+      ["update", "Regular update", "Running signals and what is closest. Skipped when the list is empty"],
+      ["signals", "New signals", "As they come, checked every 5 minutes"],
+      ["outcomes", "Follow-ups", `${goals}, or signal no longer valid`],
+      ["warnings", "Early warnings", "Near a level, or weakening"],
+      ["summary", "End-of-day summary", "Every signal and its result, after 15:15"],
+    ] as const
+  ).map(([m, label, hint]): Row => ({ type: `${scan}_${m}`, label, hint })),
+});
+
+const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string }> = [
   {
     title: "Alerts and paper trading",
     rows: [
@@ -27,22 +47,14 @@ const GROUPS: Array<{ title: string; rows: Array<{ type: NotifyType; label: stri
       { type: "paper", label: "Paper trades", hint: "Stops, targets and limit fills" },
     ],
   },
+  scanGroup("r1r3", "R1 to R3 breakout", "09:30", "R3 reached, stop hit"),
+  scanGroup("fire", "Fire and Forget", "10:15", "S2 or S3 reached"),
   {
-    title: "NK F&O Screener",
+    title: "Both scanners",
     rows: [
-      { type: "list", label: "Morning watchlist", hint: "After 09:30 for R1 to R3, after 10:15 for Fire and Forget" },
-      { type: "signals", label: "New signals", hint: "Entry, stop and target, as they come" },
-      { type: "outcomes", label: "Follow-ups", hint: "R3, S2 or S3 reached, stop hit, signal no longer valid" },
-      { type: "watch", label: "Watchlist updates", hint: "What is closest to a signal" },
-      { type: "trades", label: "Trade updates", hint: "Signals still running. Skipped when there are none" },
-      { type: "warnings", label: "Early warnings", hint: "Near a level, half way to R3, or weakening" },
-      { type: "summary", label: "End-of-day summary", hint: "Every signal and its result, after 15:15" },
+      { type: "options", label: "Option levels", hint: "The option of a scanned stock trades above its own R1 or R3" },
       { type: "health", label: "Prices stopped", hint: "At most once an hour" },
     ],
-  },
-  {
-    title: "Options of scanned stocks",
-    rows: [{ type: "options", label: "Option levels", hint: "The option trades above its own R1 or R3" }],
   },
   {
     title: "Evening",
@@ -50,7 +62,7 @@ const GROUPS: Array<{ title: string; rows: Array<{ type: NotifyType; label: stri
   },
 ];
 
-const EVERY = ([15, 30, 60] as const).map((m) => ({ value: String(m), label: `${m} min` }));
+const EVERY = ([5, 15, 30, 60] as const).map((m) => ({ value: String(m), label: `${m} min` }));
 
 function Line({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -61,6 +73,41 @@ function Line({ label, hint, children }: { label: ReactNode; hint?: ReactNode; c
       </div>
       <div className="flex shrink-0 items-center gap-4">{children}</div>
     </div>
+  );
+}
+
+/** A time that is saved when the field is left. */
+function TimeField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  min: string;
+  max: string;
+  step?: number;
+  onSave: (time: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      type="time"
+      aria-label={label}
+      min={min}
+      max={max}
+      step={step}
+      className="w-32"
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft && draft !== value) onSave(draft);
+        setDraft(null);
+      }}
+    />
   );
 }
 
@@ -80,7 +127,6 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
   const uid = useId();
   const engine = useEngineState();
   const [busy, setBusy] = useState(false);
-  const [time, setTime] = useState<string | null>(null);
   useEffect(() => void refreshEngineStatus(), []);
 
   const status = engine.status;
@@ -88,7 +134,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
   const blocked = engineUnavailableText(engine.availability);
   if (blocked) return <p className="text-body-sm text-muted-foreground">{blocked}</p>;
   if (!status) return <p className="text-body-sm text-muted-foreground">Loading…</p>;
-  if (!hub || !status.scanners)
+  if (!hub?.scans || !status.scanners)
     return (
       <p className="text-body-sm text-muted-foreground">
         Restart the proxy to use this page: it is older than the app.
@@ -162,20 +208,36 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
 
       {GROUPS.map((g) => (
         <Panel key={g.title} title={g.title}>
-          {g.title === "NK F&O Screener" ? (
-            <Line label="Scanners to run" hint="None of the messages below come without one">
-              {toggle("r1r3", "R1 to R3", scanners.r1r3, (r1r3) => saveScanner({ r1r3 }))}
-              {toggle("fire", "Fire and Forget", scanners.fire, (fire) => saveScanner({ fire }))}
-            </Line>
+          {g.scan && g.start ? (
+            <>
+              <Line label="Run this scanner" hint="Part of the NK F&O Screener. No message below comes without it">
+                {toggle(g.scan, scanners[g.scan] ? "On" : "Off", scanners[g.scan], (on) =>
+                  saveScanner({ [g.scan as ScanId]: on }),
+                )}
+              </Line>
+              <Line
+                label="Start"
+                hint={`IST, from ${g.start}, when ${g.scan === "fire" ? "the first hourly candle" : "the first 15-minute candle"} closes. The first list comes about 2 minutes later`}
+              >
+                <TimeField
+                  label={`${g.title}: start time`}
+                  min={g.start}
+                  max="15:00"
+                  step={300}
+                  value={hub.scans[g.scan].startAt}
+                  onSave={(startAt) => save({ scans: { [g.scan as ScanId]: { startAt } } })}
+                />
+              </Line>
+            </>
           ) : null}
           {g.rows.map(({ type, label, hint }) => (
             <Line key={type} label={label} hint={hint}>
-              {type === "watch" || type === "trades" ? (
+              {g.scan && type === `${g.scan}_update` ? (
                 <Segmented
-                  ariaLabel={`${label}: how often`}
-                  value={String(type === "watch" ? hub.watchEvery : hub.tradesEvery)}
+                  ariaLabel={`${g.title}, ${label}: how often`}
+                  value={String(hub.scans[g.scan].every)}
                   options={EVERY}
-                  onChange={(v) => save(type === "watch" ? { watchEvery: Number(v) } : { tradesEvery: Number(v) })}
+                  onChange={(v) => save({ scans: { [g.scan as ScanId]: { every: Number(v) } } })}
                 />
               ) : null}
               {(["telegram", "webhook"] as const)
@@ -183,7 +245,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                 .map((ch) => (
                   <Switch
                     key={ch}
-                    aria-label={`${label} on ${ch === "telegram" ? "Telegram" : "the webhook"}`}
+                    aria-label={`${g.scan ? `${g.title}, ` : ""}${label} on ${ch === "telegram" ? "Telegram" : "the webhook"}`}
                     title={ch === "telegram" ? "Telegram" : "Webhook"}
                     checked={hub.types[type][ch]}
                     disabled={busy}
@@ -192,7 +254,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                 ))}
             </Line>
           ))}
-          {g.title === "Options of scanned stocks" ? (
+          {g.title === "Both scanners" ? (
             <>
               <Line label="Option strike" hint="Adds the matching call or put to lists and signals">
                 <Switch
@@ -212,18 +274,12 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                 {toggle("backtests", "Finished backtests", hub.backtests, (backtests) => save({ backtests }))}
               </Line>
               <Line label="Time" hint="IST, from 16:00. Sent later if the proxy starts later">
-                <Input
-                  type="time"
-                  aria-label="Evening update time"
+                <TimeField
+                  label="Evening update time"
                   min="16:00"
                   max="23:59"
-                  className="w-32"
-                  value={time ?? hub.eveningAt}
-                  onChange={(e) => setTime(e.target.value)}
-                  onBlur={() => {
-                    if (time && time !== hub.eveningAt) save({ eveningAt: time });
-                    setTime(null);
-                  }}
+                  value={hub.eveningAt}
+                  onSave={(eveningAt) => save({ eveningAt })}
                 />
               </Line>
               {hub.eveningError ? (
@@ -234,7 +290,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
         </Panel>
       ))}
       <p className="text-body-sm text-muted-foreground">
-        Sent by the proxy on this computer, also with the app closed. Prices are delayed. New signals and follow-ups
+        Sent by the proxy on this computer, also with the app closed. Prices can be delayed. New signals and follow-ups
         stay in the background log even when switched off here.
       </p>
     </div>

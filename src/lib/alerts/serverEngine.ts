@@ -15,41 +15,51 @@
 import { useSyncExternalStore } from "react";
 import * as proxyClient from "@/lib/api/proxyClient";
 import type { IntradayRow } from "../../../server/engine/shared/intradayScan.mjs";
+import type { ColumnarCandlesDTO } from "@/lib/types/market";
 import type { AlertRule, ChannelSettings } from "./types";
 
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
 
-export type NotifyType =
-  | "alerts"
-  | "paper"
-  | "signals"
-  | "outcomes"
-  | "list"
-  | "watch"
-  | "trades"
-  | "summary"
-  | "warnings"
-  | "health"
-  | "options"
-  | "evening";
+export type ScanMessage = "list" | "signals" | "outcomes" | "update" | "warnings" | "summary";
+export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening";
 
 export interface HubSettings {
   types: Record<NotifyType, { telegram: boolean; webhook: boolean }>;
-  watchEvery: number;
-  tradesEvery: number;
+  /** When each scanner starts (IST, "09:30") and how often its update comes (minutes). */
+  scans: Record<"r1r3" | "fire", { startAt: string; every: number }>;
   strikes: boolean;
   rotation: boolean;
   backtests: boolean;
   eveningAt: string;
 }
 /** Any part of the settings; `chats` switches the saved Telegram chats, in their order. */
-export type HubPatch = Partial<Omit<HubSettings, "types">> & {
+export type HubPatch = Partial<Omit<HubSettings, "types" | "scans">> & {
+  scans?: Partial<Record<"r1r3" | "fire", { startAt?: string; every?: number }>>;
   types?: Partial<Record<NotifyType, { telegram?: boolean; webhook?: boolean }>>;
   chats?: boolean[];
 };
 
 /** The daily record in ClickHouse. `configured: false` when the proxy has no database. */
 export type ScanRecordStatus = { configured: false } | { configured: true; lastSavedAt: number | null; error: string | null; waiting: number };
+
+/** The candle store in ClickHouse: what it holds and how its daily job went. */
+export type CandleStatus =
+  | { configured: false }
+  | {
+      configured: true;
+      running: boolean;
+      done: number;
+      total: number;
+      lastRunAt: number | null;
+      lastLiveAt: number | null;
+      liveSource: "zerodha" | "yahoo" | null;
+      zerodha: boolean;
+      /** Days of single stocks no source could complete. */
+      open: number;
+      coverage: { symbols: number; days: number; from: string; to: string } | null;
+      error: string | null;
+      note: string | null;
+    };
 
 /** One stock on one recorded day: its last state, and its first signal as the screener saw it live. */
 export interface ScanRecord {
@@ -75,6 +85,8 @@ export interface EngineStatus {
   paper: { syncedAt: number | null; positions: number; orders: number; pendingFills: number; browserOpen: boolean };
   /** Absent on proxies older than the intraday scanners. */
   scanners?: { r1r3: boolean; fire: boolean; level: "r1" | "r2"; require: boolean; symbols: number; lastScanAt: number | null; lastError: string | null; record?: ScanRecordStatus };
+  /** Absent on proxies older than the candle store. */
+  candles?: CandleStatus;
   /** Absent on proxies older than the notification hub. */
   hub?: HubSettings & { optionNote: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
   telegram: { configured: boolean; chat?: string; chats?: Array<{ label: string; kind: "private" | "group"; on: boolean }> };
@@ -283,6 +295,18 @@ export async function fetchScanRecords(q: { scanner: string; level: string; requ
   if (!r.ok || !r.data) throw new Error(r.reason ?? "The proxy did not send the saved days.");
   if (r.data.error) throw new Error(r.data.error);
   return r.data;
+}
+
+/** Stored candles by symbol; one without any is absent. Null when the proxy or its database has none to give. */
+export async function fetchStoredCandles(q: { symbols: readonly string[]; interval: string; from: string; to: string }, signal?: AbortSignal): Promise<Record<string, ColumnarCandlesDTO> | null> {
+  if (sampleMode()) return null;
+  try {
+    const res = await fetch(`${proxyBase()}/api/x/engine/candles?${new URLSearchParams({ ...q, symbols: q.symbols.join() })}`, { credentials: "omit", signal });
+    return res.ok ? ((await res.json()) as { data: { series: Record<string, ColumnarCandlesDTO> } }).data.series : null;
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return null;
+  }
 }
 
 /** Change part of the notification hub. */

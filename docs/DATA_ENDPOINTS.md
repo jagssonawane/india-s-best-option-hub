@@ -304,6 +304,7 @@ Errors use the envelope with `data: null`, a `code` and `meta.reason`. Shown in 
 | `GET /api/dhan-proxy?endpoint=ltp&symbol=` | Index LTP. |
 | `GET /api/dhan-proxy?endpoint=instruments` | Dhan scrip master, parsed (NSE_EQ, NSE_FNO, IDX_I, BSE_FNO). Cache 1 h. |
 | `GET /api/dhan-proxy?endpoint=historical&securityId=&exchangeSegment=&instrument=&interval=&fromDate=&toDate=` | Intraday ranges clamped to 90 days. |
+| `/api/nse-proxy` with `NSE_SITE=off` | www.nseindia.com is never called: saved copies, else 502. The daily files on nsearchives.nseindia.com are still read. |
 | `GET /api/nse-proxy?endpoint=option-chain&symbol=&expiry=` | option-chain-v3 for one expiry, normalised to the legacy `{ records: { expiryDates, data, underlyingValue }, filtered }` shape; legacy endpoint as fallback. Stale copies carry `stale: true, cachedAt`. |
 | `GET /api/nse-proxy?endpoint=indices\|market-status\|equity-derivatives\|market-data-pre-open\|fii-dii` | Raw NSE JSON. |
 | `GET /api/yahoo-chart?symbol=&interval=&fromDate=&toDate=&priority=` | Yahoo candles; dates are IST calendar days. `priority=background` (stock scans) waits behind chart requests; default `focus`. |
@@ -354,10 +355,11 @@ loopback; JSON bodies up to 256 KB. The Rust proxy answers `501 {code: "ENGINE_N
 | `POST /api/x/engine/alerts` | Sync the alert rule set (validated, max 200). Rules the server cannot evaluate are kept as "browser only". |
 | `POST /api/x/engine/paper` | Sync paper positions with SL or target and open LIMIT orders; the reply carries pending server fills to acknowledge. |
 | `POST /api/x/engine/scanners` | NK F&O Screener alerts: `{ r1r3, fire, require, level: "r1"\|"r2", symbols (max 250), sectors }`. |
-| `POST /api/x/engine/hub` | Change part of the notification settings: `{ types: { <type>: { telegram, webhook } }, watchEvery, tradesEvery (15, 30, 60), strikes, rotation, backtests, eveningAt ("16:00" to "23:59"), chats: [on, …] }`. Types: `alerts`, `paper`, `signals`, `outcomes`, `list`, `watch`, `trades`, `summary`, `warnings`, `health`, `options`, `evening`. |
+| `POST /api/x/engine/hub` | Change part of the notification settings: `{ types: { <type>: { telegram, webhook } }, scans: { r1r3\|fire: { startAt ("09:30"\|"10:15" to "15:00"), every (5, 15, 30, 60) } }, strikes, rotation, backtests, eveningAt ("16:00" to "23:59"), chats: [on, …] }`. Types: `alerts`, `paper`, `health`, `options`, `evening`, and for each scanner `r1r3_` or `fire_` with `list`, `signals`, `outcomes`, `update`, `warnings`, `summary`. |
 | `POST /api/x/engine/backtests` | `{ title, summary }`: a finished backtest, kept for the next evening message (last 20). |
 | `GET /api/x/engine/status` | On/off, last sync, rule counts, market state, last check, masked Telegram status. |
 | `GET /api/x/engine/records?scanner=&level=&require=&from=&to=` | Daily record from ClickHouse, 186 days at most: `{ days: [{ day, complete }], rows: [{ row, first, seenAt }], error }`. `first` is the signal as first seen live. |
+| `GET /api/x/engine/candles?symbols=&interval=&from=&to=` | Candles saved in ClickHouse, up to 40 symbols: `{ series: { SBIN: { timestamp, open, high, low, close, volume } } }`. `interval` is `D` (3,000 days at most), `5` or `15` (186 days). `503 NO_DATABASE` without one. |
 | `GET /api/x/engine/log?since=&limit=` | Trigger log (cursor-paged, kept 30 days). |
 | `POST /api/x/engine/enable` | Turn the engine on or off. |
 | `POST /api/x/engine/telegram` | Save or clear the bot token and up to 5 chat ids, comma separated (stored proxy-side, file mode 0600, never echoed). |

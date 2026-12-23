@@ -26,6 +26,7 @@ import {
   refreshEngineStatus,
   saveScannerAlerts,
   useEngineState,
+  type CandleStatus,
 } from "@/lib/alerts/serverEngine";
 import { downloadText } from "@/lib/download";
 import {
@@ -39,7 +40,7 @@ import {
   tradingDayOnOrBefore,
 } from "@/lib/options";
 import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF, dedupeSymbols } from "@/lib/screener/universe";
-import { INTRADAY_LOOKBACK_DAYS, lastFinishedDay, splitByDay } from "@/lib/stockScan/candles";
+import { INTRADAY_LOOKBACK_DAYS, STORED_SPAN_DAYS, lastFinishedDay, splitByDay } from "@/lib/stockScan/candles";
 import { checkAgainstRecord } from "@/lib/stockScan/recordCheck";
 import { useDailySeries, useSeries } from "@/lib/stockScan/useSeries";
 import { cn } from "@/lib/utils";
@@ -156,6 +157,26 @@ function RecordCheckPanel({ check }: { check: ReturnType<typeof checkAgainstReco
   );
 }
 
+/** What the candle database holds, and whether its daily job went well. */
+function CandleNote({ candles: c }: { candles?: CandleStatus }) {
+  if (!c?.configured) return null;
+  const from = c.zerodha ? "Zerodha" : "Yahoo Finance";
+  return (
+    <>
+      <p className="text-body-sm text-muted-foreground">
+        {c.coverage
+          ? `1-minute candles of ${c.coverage.symbols} stocks and indices are saved from ${formatDateIST(c.coverage.from)} to ${formatDateIST(c.coverage.to)}. `
+          : null}
+        {`Today's come from ${from}${c.lastLiveAt ? `, last at ${formatTimeIST(c.lastLiveAt)}` : ""}.`}
+        {c.running ? ` Filling missing days: ${c.done} of ${c.total}.` : null}
+      </p>
+      {c.error || c.note ? (
+        <p className="text-body-sm text-warning">{c.error ? `Saved candles are not up to date: ${c.error}` : c.note}</p>
+      ) : null}
+    </>
+  );
+}
+
 function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean }) {
   const uid = useId();
   const engine = useEngineState();
@@ -248,6 +269,7 @@ function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean 
               {s.record.lastSavedAt ? ` Last saved ${formatTimeIST(s.record.lastSavedAt)}.` : ""}
             </p>
           ) : null}
+          <CandleNote candles={engine.status?.candles} />
           {s?.lastError ? <p className="text-body-sm text-bearish">Last scan failed: {s.lastError}</p> : null}
         </>
       )}
@@ -267,7 +289,11 @@ export default function IntradayScanner() {
   const [chart, setChart] = useState<IntradayRow | null>(null);
   const [limit, setLimit] = useState(PAGE_ROWS);
   const finished = lastFinishedDay();
-  const oldest = addCalendarDays(istDateString(), -INTRADAY_LOOKBACK_DAYS);
+  // Yahoo's 5-minute candles end after two months; stored ones go back to the first day in the database.
+  const candles = useEngineState().status?.candles;
+  const coverage = candles?.configured ? candles.coverage : null;
+  const yahooOldest = addCalendarDays(istDateString(), -INTRADAY_LOOKBACK_DAYS);
+  const oldest = coverage && coverage.from < yahooOldest ? addCalendarDays(coverage.from, 1) : yahooOldest;
   const [range, setRange] = useState({ from: addCalendarDays(finished, -7), to: finished });
   const [asked, setAsked] = useState<{ from: string; to: string } | null>(null);
 
@@ -282,7 +308,7 @@ export default function IntradayScanner() {
   const live = mode === "latest" && day === istDateString() && getMarketSession() === "open";
   const span = mode === "latest" ? { from: day, to: day } : asked;
 
-  const daily = useDailySeries(ALL);
+  const daily = useDailySeries(ALL, mode === "replay" && asked ? addCalendarDays(asked.from, -60) : undefined);
   const intraday = useSeries({
     symbols: ALL,
     interval: "5",
@@ -346,6 +372,7 @@ export default function IntradayScanner() {
   const loading = saved ? !!span && records.isPending : daily.isPending || (!!span && intraday.isPending);
   const badRange =
     !range.from || !range.to || range.from > range.to || (!saved && range.from < oldest) || range.to > istDateString();
+  const tooLong = !badRange && range.to > addCalendarDays(range.from, STORED_SPAN_DAYS);
   const up = scanner === "r1r3";
 
   const exportCsv = () =>
@@ -433,7 +460,7 @@ export default function IntradayScanner() {
             className="flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!badRange) setAsked(range);
+              if (!badRange && !tooLong) setAsked(range);
             }}
           >
             {(["from", "to"] as const).map((k) => (
@@ -452,7 +479,7 @@ export default function IntradayScanner() {
                 />
               </div>
             ))}
-            <Button type="submit" disabled={badRange || intraday.isFetching}>
+            <Button type="submit" disabled={badRange || tooLong || intraday.isFetching}>
               {saved ? null : <Play aria-hidden="true" />} {saved ? "Show" : "Replay"}
             </Button>
           </form>
@@ -482,6 +509,12 @@ export default function IntradayScanner() {
       {mode === "replay" && badRange ? (
         <p className="text-body-sm text-warning" role="status">
           Choose days from {formatDateIST(oldest)} on: 5-minute candles go back no further.
+        </p>
+      ) : null}
+
+      {mode !== "latest" && tooLong ? (
+        <p className="text-body-sm text-warning" role="status">
+          Choose at most {STORED_SPAN_DAYS} days at once.
         </p>
       ) : null}
 

@@ -5,6 +5,7 @@
  *   GET  status                 engine state, masked channel status
  *   GET  log?since=&limit=      trigger log page (seq cursor, oldest first)
  *   GET  records?scanner=&level=&require=&from=&to=   daily record of the NK F&O Screener
+ *   GET  candles?symbols=A,B&interval=D|5|15&from=&to=   stored candles by columns
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
  *   POST paper                  { active, slippagePct, positions, orders, ackFillIds }
  *   POST scanners               { r1r3, fire, level, require, symbols, sectors }
@@ -17,14 +18,29 @@
  * Answers use the /api/x envelope: { data, meta: { source: "engine", asOf } }.
  */
 import { EngineInputError } from "./rules.mjs";
-import { parseRecordQuery } from "./scanRecorder.mjs";
+import { SYMBOL_RE } from "./candleStore.mjs";
+import { MAX_RECORD_DAYS, isDay, parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
 export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test"]);
-export const ENGINE_GET_ROUTES = new Set(["status", "log", "records"]);
+export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
 const fail = (status, code, reason, now) => ({ status, body: { data: null, code, meta: { source: "engine", asOf: now, stale: true, reason } } });
+
+const MAX_CANDLE_SYMBOLS = 40;
+const MAX_DAILY_DAYS = 3000;
+
+function parseCandleQuery(params) {
+  const symbols = [...new Set((params.get("symbols") ?? "").split(",").filter(Boolean))];
+  const [interval, from, to] = ["interval", "from", "to"].map((k) => params.get(k));
+  if (!symbols.length || symbols.length > MAX_CANDLE_SYMBOLS || !symbols.every((s) => SYMBOL_RE.test(s))) throw new EngineInputError(`symbols must be 1 to ${MAX_CANDLE_SYMBOLS} NSE symbols`);
+  if (!["D", "5", "15"].includes(interval)) throw new EngineInputError("interval must be D, 5 or 15");
+  if (!isDay(from) || !isDay(to) || from > to) throw new EngineInputError("from and to must be days, oldest first");
+  const max = interval === "D" ? MAX_DAILY_DAYS : MAX_RECORD_DAYS;
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 >= max) throw new EngineInputError(`At most ${max} days at once`);
+  return { symbols, interval, from, to };
+}
 
 export async function handleEngineRoute(engine, { method, route, params, body, now = Date.now() }) {
   const isPost = ENGINE_POST_ROUTES.has(route);
@@ -46,6 +62,14 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
       }
       case "records":
         return ok(await engine.readRecords(parseRecordQuery(params)), now);
+      case "candles": {
+        const q = parseCandleQuery(params);
+        try {
+          return ok(await engine.readCandles(q), now);
+        } catch (e) {
+          return fail(503, "NO_DATABASE", String(e?.message || e).slice(0, 200), now);
+        }
+      }
       case "alerts":
         return ok(engine.syncAlerts(body), now);
       case "paper":

@@ -33,7 +33,7 @@ The page tables refer to these by name.
 | **Indices** | `useLiveIndices`, `useAllIndices` | `/ws`, `/api/nse-proxy`, `/api/dhan-proxy` | Live ticks, NSE, Dhan, saved copy |
 | **F&O quotes** | `useFnOStocks` | `/api/nse-proxy`, `/api/x/fno-quotes` | NSE, Dhan, saved copy, sample |
 | **Candles** | `useChartData.ts`, `fetchDailyBars` | `/api/dhan-proxy?endpoint=historical`, `/api/yahoo-chart` | Dhan with keys, Yahoo |
-| **Stock candles** | `src/lib/stockScan/candles.ts` | `/api/yahoo-chart?priority=background` | Yahoo |
+| **Stock candles** | `src/lib/stockScan/candles.ts` | `/api/x/engine/candles`, `/api/yahoo-chart?priority=background` | Candles saved in ClickHouse, Yahoo |
 | **Snapshots** | `useSnapshotRecorder`, `src/lib/history/` | `/api/x/snapshots` | Chains this app recorded (IndexedDB and the proxy's recorder) |
 | **Bhavcopy** | feature modules | `/api/x/bhavcopy-fo` | NSE archive, end of day |
 | **Ban list** | `useBanList`, `src/lib/screener/banList.ts` | `/api/x/ban-list`, `/api/x/mwpl` | NSE archive |
@@ -106,7 +106,8 @@ The page tables refer to these by name.
 ## What runs without a page open
 
 The proxy's engine (`server/engine/`) checks synced alerts and paper orders every 30 seconds in market hours, and
-the intraday scanners after every 5-minute candle. Once an evening it sums up sector rotation and finished
+the intraday scanners after every 5-minute candle. With a database it also keeps every 1-minute candle and fills
+missing days. Once an evening it sums up sector rotation and finished
 backtests. It sends messages and never places a broker order. The Rust
 proxy in the desktop app does not have the engine yet.
 

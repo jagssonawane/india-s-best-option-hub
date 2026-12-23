@@ -111,6 +111,12 @@ describe("scanDay", () => {
     expect(at0935.rows[0]).toMatchObject({ status: "signal", entry: 124 });
     expect(scanDay(o).rows[0].status).toBe("target");
   });
+  it("leaves out a stock without the last session's daily candle", () => {
+    const bars = day([...FIRST, [124], [126, 124, 131]]);
+    const older = { ...PREV, time: PREV.time - 86_400 };
+    const r = scanDay({ scanner: "r1r3", day: DAY, symbols: ["X", "OLD"], daily: new Map([["X", [older, PREV]], ["OLD", [older]]]), intraday: new Map([["X", bars], ["OLD", bars]]) });
+    expect(r).toMatchObject({ checked: 1, skipped: ["OLD"] });
+  });
 });
 
 it("charges a ₹10,000 round trip about ₹10 at discount-broker rates", () => {

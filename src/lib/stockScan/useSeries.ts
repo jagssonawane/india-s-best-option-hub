@@ -30,5 +30,8 @@ export function useSeries({ symbols, interval, from, to, enabled = true, refetch
   return { ...query, progress };
 }
 
-export const useDailySeries = (symbols: readonly string[]) =>
-  useSeries({ symbols, interval: "D", from: addCalendarDays(istDateString(), -DAILY_LOOKBACK_DAYS) });
+/** Two years of daily candles, or more when `since` needs them. */
+export function useDailySeries(symbols: readonly string[], since?: string) {
+  const usual = addCalendarDays(istDateString(), -DAILY_LOOKBACK_DAYS);
+  return useSeries({ symbols, interval: "D", from: since && since < usual ? since : usual });
+}

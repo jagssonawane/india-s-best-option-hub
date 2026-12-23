@@ -7,7 +7,9 @@
  *   every 30 s in session (IST, holidays) ─► chains from the proxy's caches   ┘
  *        evaluate rules ─► Telegram / webhook (rate-limited, deduped) ─► trigger log (ndjson, 30 d)
  *        check SL / target / limits (only while the Paper page is closed) ─► pending fills
- *   every closed 5-minute candle ─► NK F&O Screener (when switched on) ─► hub messages, daily record
+ *   every closed 5-minute candle ─► today's 1-minute candles into the database (candleSync.mjs)
+ *                                ─► NK F&O Screener (when switched on) ─► hub messages, daily record
+ *   twice a day ─► daily candles, splits and missing days into the database
  *   once in the evening ─► sector rotation and finished backtests
  *   browser ◄──GET /api/x/engine/log?since= ── what fired while it was closed
  *   browser ◄──POST /api/x/engine/paper (reply) ── pending fills, applied once by id
@@ -22,8 +24,10 @@ import { engineWindow } from "./schedule.mjs";
 import { FIRST_15, FIRST_HOUR, clock, scanDay } from "./shared/intradayScan.mjs";
 import { DEFAULT_SCANNERS, validateScanners } from "./scanners.mjs";
 import { mergeHub, validateHub } from "./hub.mjs";
-import { SCAN_NAMES, listText, optionName, pickOption, price, rotationText, scanNotes, signalText, summaryText, tradesText, watchText } from "./scanReport.mjs";
+import { SCAN_NAMES, listText, optionName, pickOption, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
 import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
+import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
+import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
 import { createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
@@ -34,17 +38,27 @@ export const BROWSER_IDLE_MS = 90_000;
 /** An event older than this was seen too late to act on: remembered, not sent. */
 const RECENT_MIN = 20;
 const STALE_MIN = 25; // Yahoo can run a quarter of an hour late
-const UPDATES_FROM = 600;
-const UPDATES_TO = 900;
 const MAX_OPTIONS = 15;
 /** After the close, late candles may still complete the day. */
 const CLOSE = 930;
 const AFTER_CLOSE_MIN = 30;
 const MAX_CHATS = 5;
+const FILL_RETRY_MS = 15 * 60_000;
 const EVENING_TRIES = 5;
 const EVENING_RETRY_MS = 15 * 60_000;
 
 const istMinute = (ms) => Math.floor((ms + 330 * 60_000) / 60_000) % 1440;
+const minutesOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+const KNOWN_HOLIDAYS = new Set(Object.values(NSE_HOLIDAYS).flat());
+/** Looks for the day itself: a daily list from Yahoo can end with today's candle and still lack the last session. */
+const hasDay = (bars, day) => !!bars?.some((b) => istDateOf(b.time * 1000) === day);
+/** The last session before `day`. */
+function sessionBefore(day) {
+  let d = day;
+  do d = new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  while ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()) || KNOWN_HOLIDAYS.has(d));
+  return d;
+}
 /** End of the newest finished 5-minute candle of `day`, in minutes since IST midnight; 0 without one. */
 function newestMinute(intraday, day, nowSec) {
   const from = Date.parse(`${day}T00:00:00+05:30`) / 1000;
@@ -73,6 +87,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
  * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
+ * @param {ReturnType<import("./candleSync.mjs").createCandleSync>|null} [o.candles] candles kept in the database; `getCandles` fills in for it
  * @param {(symbol: string, interval: "D"|"5", fromIso: string) => Promise<Array<{time,open,high,low,close,volume}>>} [o.getCandles]
  */
 export function createEngine({
@@ -88,6 +103,7 @@ export function createEngine({
   getCandles = async () => [],
   getOptionDay = async () => null,
   recorder = null,
+  candles = null,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   intervalMs = DEFAULT_INTERVAL_MS,
@@ -124,6 +140,8 @@ export function createEngine({
     scanError: null,
     options: null,
     optionNote: null,
+    live: { slot: null, job: null },
+    fillAt: 0,
     evening: null,
     eveningBusy: false,
     eveningError: null,
@@ -375,10 +393,47 @@ export function createEngine({
     return out;
   }
 
+  /** Stored candles first. What the database does not have up to `last` (an IST day) is downloaded. */
+  async function seriesFor(symbols, interval, fromIso, last) {
+    const stored = (await candles?.read(symbols, interval, fromIso, last).catch(() => null)) ?? new Map();
+    const missing = symbols.filter((s) => !hasDay(stored.get(s), last));
+    // Today's minutes of a few stocks can be late: no reason to load them one by one from elsewhere.
+    if (interval !== "D" && missing.length * 2 < symbols.length) return stored;
+    for (const [s, bars] of await candlesFor(missing, interval, fromIso)) stored.set(s, bars);
+    return stored;
+  }
+
+  /** Save today's new minutes, once per closed 5-minute candle; scans of that candle wait for it. */
+  function refreshToday(day, slot) {
+    if (candles && runtime.live.slot !== slot) {
+      const job = candles.live(day).catch((e) => logger(`[engine] today's candles: ${String(e?.message || e).slice(0, 160)}`));
+      runtime.live = { slot, job };
+    }
+    return runtime.live.job;
+  }
+
+  /** The 5-minute slot, a minute after each close for the feed to catch up. */
+  const slotOf = (day, minute) => `${day}:${Math.floor((minute - 1) / 5)}`;
+
+  /** Today's candles are kept also when no scanner runs, and finished days are completed twice a day. */
+  async function candleTick() {
+    if (!candles || disabled || !state.enabled) return;
+    const t = now();
+    if (candles.due() && t >= runtime.fillAt) {
+      runtime.fillAt = t + FILL_RETRY_MS;
+      void candles.fill();
+    }
+    const minute = istMinute(t);
+    const day = istDateOf(t);
+    const weekend = [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
+    if (weekend || KNOWN_HOLIDAYS.has(day) || minute <= 560 || minute > CLOSE + 6) return;
+    await refreshToday(day, slotOf(day, minute));
+  }
+
   /**
    * Scan once after every closed 5-minute candle and send what is new (see scanReport.mjs).
-   * shortcut: reads the whole list each time (about 45 Yahoo calls a minute); follow only the listed
-   * stocks and their sectors if Yahoo starts to refuse.
+   * Each scanner starts at its own time (hub.scans). The candles come from the database, which is
+   * brought up to date first.
    */
   async function scanTick() {
     const cfg = state.scanners;
@@ -393,19 +448,25 @@ export function createEngine({
       if (!win.open) return { ran: false, reason: win.reason };
       const day = win.istDate;
       const seen = new Set(cfg.sent.day === day ? cfg.sent.keys : []);
-      const kinds = [cfg.r1r3 && minute > FIRST_15 && "r1r3", cfg.fire && minute > FIRST_HOUR && "fire"].filter((k) => k && !seen.has(`summary:${k}`));
-      const slot = `${day}:${Math.floor((minute - 1) / 5)}`; // a minute after each close, for the feed to catch up
+      const kinds = ["r1r3", "fire"].filter((k) => cfg[k] && minute > minutesOf(state.hub.scans[k].startAt) && !seen.has(`summary:${k}`));
+      const slot = slotOf(day, minute);
       if (!kinds.length || runtime.scanSlot === slot) return { ran: false, reason: "waiting" };
       runtime.scanSlot = slot;
       today = { day, minute, seen };
       const symbols = ["NIFTY", ...cfg.symbols];
       if (runtime.scanDaily?.day !== day) {
         const from = new Date(t - 60 * 86_400_000).toISOString().slice(0, 10);
-        const map = await candlesFor(symbols, "D", from);
+        const map = await seriesFor(symbols, "D", from, sessionBefore(day));
         if (map.size < symbols.length / 2) throw new Error("daily candles are not available");
         runtime.scanDaily = { day, map };
+      } else {
+        // Stocks whose last session was not there yet: the candle job may have saved it since.
+        const { map } = runtime.scanDaily;
+        const late = symbols.filter((s) => !hasDay(map.get(s), sessionBefore(day)));
+        if (late.length) for (const [s, bars] of await seriesFor(late, "D", new Date(t - 60 * 86_400_000).toISOString().slice(0, 10), sessionBefore(day))) map.set(s, bars);
       }
-      const intraday = await candlesFor(symbols, "5", day);
+      await refreshToday(day, slot);
+      const intraday = await seriesFor(symbols, "5", day, day);
       if (!intraday.size) throw new Error("5-minute candles are not available");
       const nowSec = now() / 1000;
       if (state.scanners !== cfg) return { ran: false, reason: "changed" };
@@ -419,28 +480,33 @@ export function createEngine({
       for (const x of scans) void recorder?.save({ ...x, at: nowSec * 1000, level: cfg.level, require: cfg.require, complete: finished(x) });
       const options = await optionsFor(scans.flatMap((x) => x.rows), day);
       const out = []; // [type, title, message, symbol, tone]
-      const notes = { outcomes: [], warnings: [] };
+      const at = Math.floor((minute - 1) / 5) * 5;
       /** True once a day per key. */
       const first = (key) => !seen.has(key) && !!seen.add(key);
 
       for (const scan of scans) {
         const { scanner, rows, checked } = scan;
+        const name = SCAN_NAMES[scanner];
+        const { startAt, every } = state.hub.scans[scanner];
+        const start = minutesOf(startAt);
+        const notes = { outcomes: [], warnings: [] };
         // Started in the middle of the day: what already happened is remembered, not sent.
         const late = first(`start:${scanner}`) && minute > (scanner === "fire" ? FIRST_HOUR : FIRST_15) + 25;
         const complete = checked * 2 >= cfg.symbols.length; // delayed candles: wait before saying "no stock"
-        if (complete && minute <= 900 && first(`list:${scanner}`)) out.push(["list", `${SCAN_NAMES[scanner]}: the ${scanner === "fire" ? "10:15" : "09:30"} list`, listText(scanner, rows, options)]);
+        const listNow = complete && minute <= 900 && first(`list:${scanner}`);
+        if (listNow) out.push([`${scanner}_list`, `${name}: the ${startAt} list`, listText(scanner, rows, options)]);
         const fresh = rows.filter((r) => r.signalAt !== null && first(`${scanner}:${r.symbol}`) && minute - r.signalAt <= RECENT_MIN);
-        if (fresh.length) out.push(["signals", `${SCAN_NAMES[scanner]}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish"]);
+        if (fresh.length) out.push([`${scanner}_signals`, `${name}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish"]);
         for (const n of rows.flatMap(scanNotes)) if (first(n.key) && !late && (n.at === null || minute - n.at <= RECENT_MIN)) notes[n.type].push(n.text);
-        if (finished(scan) && first(`summary:${scanner}`)) out.push(["summary", `${SCAN_NAMES[scanner]}: day complete`, summaryText(rows)]);
-      }
-      if (notes.outcomes.length) out.push(["outcomes", "Follow-up", notes.outcomes.join("\n")]);
-      if (notes.warnings.length) out.push(["warnings", "Early warnings", notes.warnings.slice(0, 25).join("\n")]);
-      for (const [type, title, every, text] of [["watch", "Watchlist", state.hub.watchEvery, watchText], ["trades", "Running trades", state.hub.tradesEvery, tradesText]]) {
-        const at = Math.floor(minute / every) * every;
-        if (at < UPDATES_FROM || at > UPDATES_TO || minute - at > 5 || !first(`${type}:${at}`)) continue;
-        const parts = scans.map((x) => text(x.scanner, x.rows)).filter(Boolean);
-        if (parts.length) out.push([type, `${title} ${clock(at)}`, parts.join("\n\n")]);
+        if (notes.outcomes.length) out.push([`${scanner}_outcomes`, `${name}: follow-up`, notes.outcomes.join("\n")]);
+        if (notes.warnings.length) out.push([`${scanner}_warnings`, `${name}: early warnings`, notes.warnings.slice(0, 25).join("\n")]);
+        const round = Math.floor((at - start) / every);
+        if (round > 0 && at <= 915 && !scan.over && !listNow && first(`update:${scanner}:${round}`)) {
+          const text = updateText(scanner, rows);
+          const behind = newest && at - newest > 5 ? `\nPrices up to ${clock(newest)}` : "";
+          if (text) out.push([`${scanner}_update`, `${name}: update ${clock(at)}`, text + behind]);
+        }
+        if (finished(scan) && first(`summary:${scanner}`)) out.push([`${scanner}_summary`, `${name}: day complete`, summaryText(rows)]);
       }
       if (minute > 600 && minute <= 915 && minute - newest > STALE_MIN) out.push(staleMessage(minute, first, newest ? `The newest candle is from ${clock(newest)}.` : "No candle came today."));
       saveSeen(day, seen);
@@ -478,7 +544,7 @@ export function createEngine({
 
   /** Send one hub message. Signals and follow-ups are logged even with both channels off. */
   async function announce(slot, [type, title, message, symbol = "", tone = "info"]) {
-    if (!wanted(type) && type !== "signals" && type !== "outcomes") return [];
+    if (!wanted(type) && !/_(signals|outcomes)$/.test(type)) return [];
     const id = `hub:${type}:${title}:${slot}`;
     return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone }, { notify: type })];
   }
@@ -580,7 +646,7 @@ export function createEngine({
       const { symbols, sectors } = state.scanners;
       if (!symbols.length) throw new Error("no stock list yet: save the scanners once");
       const from = new Date(t - 800 * 86_400_000).toISOString().slice(0, 10);
-      const daily = await candlesFor(["NIFTY", ...symbols], "D", from);
+      const daily = await seriesFor(["NIFTY", ...symbols], "D", from, day);
       const nifty = daily.get("NIFTY") ?? [];
       daily.delete("NIFTY");
       if (daily.size < symbols.length / 2) throw new Error("daily candles are not available");
@@ -613,6 +679,7 @@ export function createEngine({
     runtime.running = true;
     const loop = async () => {
       await tick();
+      void candleTick();
       void scanTick(); // may take a minute: never holds up alerts and paper stops
       void eveningTick();
       void recorder?.flush();
@@ -665,6 +732,7 @@ export function createEngine({
         symbols: state.scanners.symbols.length, lastScanAt: runtime.lastScanAt, lastError: runtime.scanError,
         record: recorder?.status() ?? { configured: false },
       },
+      candles: candles?.status() ?? { configured: false },
       hub: { ...state.hub, optionNote: runtime.optionNote, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
       telegram: s.telegramToken && chatList().length
         ? { configured: true, chat: chatList().map((c) => maskChat(c.id)).join(", "), chats: chatList().map((c) => ({ label: maskChat(c.id), kind: /^[-@]/.test(c.id) ? "group" : "private", on: c.on })) }
@@ -673,5 +741,16 @@ export function createEngine({
     };
   }
 
-  return { syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
+  /** Stored candles for the pages, by columns. A symbol without any is absent. */
+  async function readCandles({ symbols, interval, from, to }) {
+    if (!candles) throw new Error("The database is not set up.");
+    const map = await candles.read(symbols, interval, from, to);
+    const column = (bars, k) => bars.map((b) => b[k]);
+    return { series: Object.fromEntries([...map].map(([s, bars]) => [s, { timestamp: column(bars, "time"), open: column(bars, "open"), high: column(bars, "high"), low: column(bars, "low"), close: column(bars, "close"), volume: column(bars, "volume") }])) };
+  }
+
+  /** What the candle store keeps: the scanned stocks and the indices. */
+  const candleSymbols = () => [...new Set([...INDEX_SYMBOLS, ...state.scanners.symbols])];
+
+  return { readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

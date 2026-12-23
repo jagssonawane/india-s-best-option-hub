@@ -112,12 +112,11 @@ export function listText(scanner, rows, options) {
 
 const count = (rows, ...statuses) => rows.filter((r) => statuses.includes(r.status)).length;
 
-export function watchText(scanner, rows) {
+function watchText(scanner, rows) {
   const waiting = rows.filter((r) => r.status === "watching");
   const gap = (r) => (scanner === "r1r3" ? r.levels.r2 / r.last : r.last / r.levels.s1);
   const near = waiting.filter((r) => gap(r) >= 1).sort((a, b) => gap(a) - gap(b));
   return [
-    `${SCAN_NAMES[scanner]}: ${count(rows, "watching", "candidate")} watching, ${count(rows, "signal")} running`,
     ...(near.length ? [`Nearest to ${scanner === "r1r3" ? "R2" : "S1"}:`] : []),
     ...near
       .slice(0, SHOWN)
@@ -128,12 +127,24 @@ export function watchText(scanner, rows) {
   ].join("\n");
 }
 
+/** The regular update of one scanner; "" when nothing is on its list. */
+export function updateText(scanner, rows) {
+  if (!count(rows, "watching", "candidate", "signal")) return "";
+  return [
+    `${count(rows, "signal")} running, ${count(rows, "watching", "candidate")} watching`,
+    tradesText(scanner, rows),
+    watchText(scanner, rows),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** "" when no trade is running. */
-export function tradesText(scanner, rows) {
+function tradesText(scanner, rows) {
   const running = rows.filter((r) => r.status === "signal").sort((a, b) => b.resultPct - a.resultPct);
   if (!running.length) return "";
   return [
-    `${SCAN_NAMES[scanner]}:`,
+    "Running:",
     ...capped(
       running.map(
         (r) =>
