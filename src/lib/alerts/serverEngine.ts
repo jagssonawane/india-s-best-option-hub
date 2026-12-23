@@ -14,6 +14,7 @@
  */
 import { useSyncExternalStore } from "react";
 import * as proxyClient from "@/lib/api/proxyClient";
+import type { IntradayRow } from "../../../server/engine/shared/intradayScan.mjs";
 import type { AlertRule, ChannelSettings } from "./types";
 
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
@@ -47,6 +48,20 @@ export type HubPatch = Partial<Omit<HubSettings, "types">> & {
   chats?: boolean[];
 };
 
+/** The daily record in ClickHouse. `configured: false` when the proxy has no database. */
+export type ScanRecordStatus = { configured: false } | { configured: true; lastSavedAt: number | null; error: string | null; waiting: number };
+
+/** One stock on one recorded day: its last state, and its first signal as the screener saw it live. */
+export interface ScanRecord {
+  row: IntradayRow;
+  first: IntradayRow | null;
+  seenAt: number | null;
+}
+export interface ScanRecords {
+  days: Array<{ day: string; complete: boolean }>;
+  rows: ScanRecord[];
+}
+
 export interface EngineStatus {
   available: boolean;
   enabled: boolean;
@@ -59,7 +74,7 @@ export interface EngineStatus {
   alerts: { syncedAt: number | null; rules: number; evaluated: number; browserOnly: number; browserOpen: boolean };
   paper: { syncedAt: number | null; positions: number; orders: number; pendingFills: number; browserOpen: boolean };
   /** Absent on proxies older than the intraday scanners. */
-  scanners?: { r1r3: boolean; fire: boolean; level: "r1" | "r2"; require: boolean; symbols: number; lastScanAt: number | null; lastError: string | null };
+  scanners?: { r1r3: boolean; fire: boolean; level: "r1" | "r2"; require: boolean; symbols: number; lastScanAt: number | null; lastError: string | null; record?: ScanRecordStatus };
   /** Absent on proxies older than the notification hub. */
   hub?: HubSettings & { optionNote: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
   telegram: { configured: boolean; chat?: string; chats?: Array<{ label: string; kind: "private" | "group"; on: boolean }> };
@@ -260,6 +275,14 @@ export async function saveScannerAlerts(body: ScannerAlertSettings): Promise<{ o
   const r = await call<EngineStatus>("scanners", { method: "POST", body });
   if (r.ok && r.data) setState({ status: r.data });
   return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the scanner settings." };
+}
+
+/** Recorded scans of the NK F&O Screener. Throws a readable reason. */
+export async function fetchScanRecords(q: { scanner: string; level: string; require: boolean; from: string; to: string }): Promise<ScanRecords> {
+  const r = await call<ScanRecords & { error: string | null }>(`records?${new URLSearchParams({ ...q, require: String(q.require) })}`);
+  if (!r.ok || !r.data) throw new Error(r.reason ?? "The proxy did not send the saved days.");
+  if (r.data.error) throw new Error(r.data.error);
+  return r.data;
 }
 
 /** Change part of the notification hub. */

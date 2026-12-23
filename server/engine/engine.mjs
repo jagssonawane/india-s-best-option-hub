@@ -7,7 +7,7 @@
  *   every 30 s in session (IST, holidays) ─► chains from the proxy's caches   ┘
  *        evaluate rules ─► Telegram / webhook (rate-limited, deduped) ─► trigger log (ndjson, 30 d)
  *        check SL / target / limits (only while the Paper page is closed) ─► pending fills
- *   every closed 5-minute candle ─► intraday stock scanners (when switched on) ─► hub messages
+ *   every closed 5-minute candle ─► NK F&O Screener (when switched on) ─► hub messages, daily record
  *   once in the evening ─► sector rotation and finished backtests
  *   browser ◄──GET /api/x/engine/log?since= ── what fired while it was closed
  *   browser ◄──POST /api/x/engine/paper (reply) ── pending fills, applied once by id
@@ -37,6 +37,9 @@ const STALE_MIN = 25; // Yahoo can run a quarter of an hour late
 const UPDATES_FROM = 600;
 const UPDATES_TO = 900;
 const MAX_OPTIONS = 15;
+/** After the close, late candles may still complete the day. */
+const CLOSE = 930;
+const AFTER_CLOSE_MIN = 30;
 const MAX_CHATS = 5;
 const EVENING_TRIES = 5;
 const EVENING_RETRY_MS = 15 * 60_000;
@@ -69,6 +72,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(securityId: string) => null|{ltp,bid?,ask?}} [o.tickFor]
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
+ * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
  * @param {(symbol: string, interval: "D"|"5", fromIso: string) => Promise<Array<{time,open,high,low,close,volume}>>} [o.getCandles]
  */
 export function createEngine({
@@ -83,6 +87,7 @@ export function createEngine({
   spotTick = () => null,
   getCandles = async () => [],
   getOptionDay = async () => null,
+  recorder = null,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   intervalMs = DEFAULT_INTERVAL_MS,
@@ -382,10 +387,11 @@ export function createEngine({
     let today = null;
     try {
       const t = now();
-      const win = engineWindow(new Date(t), await getHolidays().catch(() => null));
+      const minute = istMinute(t);
+      const grace = minute >= CLOSE && minute <= CLOSE + AFTER_CLOSE_MIN ? (AFTER_CLOSE_MIN + 1) * 60_000 : 0;
+      const win = engineWindow(new Date(t - grace), await getHolidays().catch(() => null));
       if (!win.open) return { ran: false, reason: win.reason };
       const day = win.istDate;
-      const minute = istMinute(t);
       const seen = new Set(cfg.sent.day === day ? cfg.sent.keys : []);
       const kinds = [cfg.r1r3 && minute > FIRST_15 && "r1r3", cfg.fire && minute > FIRST_HOUR && "fire"].filter((k) => k && !seen.has(`summary:${k}`));
       const slot = `${day}:${Math.floor((minute - 1) / 5)}`; // a minute after each close, for the feed to catch up
@@ -408,13 +414,17 @@ export function createEngine({
         scanner,
         ...scanDay({ scanner, day, symbols: cfg.symbols, daily: runtime.scanDaily.map, intraday, sectors: cfg.sectors, nowSec, level: cfg.level, require: cfg.require }),
       }));
+      const newest = newestMinute(intraday, day, nowSec);
+      const finished = (x) => x.over && x.checked * 2 >= cfg.symbols.length && newest >= 915;
+      for (const x of scans) void recorder?.save({ ...x, at: nowSec * 1000, level: cfg.level, require: cfg.require, complete: finished(x) });
       const options = await optionsFor(scans.flatMap((x) => x.rows), day);
       const out = []; // [type, title, message, symbol, tone]
       const notes = { outcomes: [], warnings: [] };
       /** True once a day per key. */
       const first = (key) => !seen.has(key) && !!seen.add(key);
 
-      for (const { scanner, rows, checked, over } of scans) {
+      for (const scan of scans) {
+        const { scanner, rows, checked } = scan;
         // Started in the middle of the day: what already happened is remembered, not sent.
         const late = first(`start:${scanner}`) && minute > (scanner === "fire" ? FIRST_HOUR : FIRST_15) + 25;
         const complete = checked * 2 >= cfg.symbols.length; // delayed candles: wait before saying "no stock"
@@ -422,8 +432,7 @@ export function createEngine({
         const fresh = rows.filter((r) => r.signalAt !== null && first(`${scanner}:${r.symbol}`) && minute - r.signalAt <= RECENT_MIN);
         if (fresh.length) out.push(["signals", `${SCAN_NAMES[scanner]}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish"]);
         for (const n of rows.flatMap(scanNotes)) if (first(n.key) && !late && (n.at === null || minute - n.at <= RECENT_MIN)) notes[n.type].push(n.text);
-        const newest = newestMinute(intraday, day, nowSec);
-        if (over && complete && newest >= 915 && first(`summary:${scanner}`)) out.push(["summary", `${SCAN_NAMES[scanner]}: day complete`, summaryText(rows)]);
+        if (finished(scan) && first(`summary:${scanner}`)) out.push(["summary", `${SCAN_NAMES[scanner]}: day complete`, summaryText(rows)]);
       }
       if (notes.outcomes.length) out.push(["outcomes", "Follow-up", notes.outcomes.join("\n")]);
       if (notes.warnings.length) out.push(["warnings", "Early warnings", notes.warnings.slice(0, 25).join("\n")]);
@@ -433,7 +442,6 @@ export function createEngine({
         const parts = scans.map((x) => text(x.scanner, x.rows)).filter(Boolean);
         if (parts.length) out.push([type, `${title} ${clock(at)}`, parts.join("\n\n")]);
       }
-      const newest = newestMinute(intraday, day, nowSec);
       if (minute > 600 && minute <= 915 && minute - newest > STALE_MIN) out.push(staleMessage(minute, first, newest ? `The newest candle is from ${clock(newest)}.` : "No candle came today."));
       saveSeen(day, seen);
 
@@ -607,6 +615,7 @@ export function createEngine({
       await tick();
       void scanTick(); // may take a minute: never holds up alerts and paper stops
       void eveningTick();
+      void recorder?.flush();
       if (runtime.running) {
         runtime.timer = setTimeout(loop, intervalMs);
         runtime.timer.unref?.();
@@ -654,6 +663,7 @@ export function createEngine({
       scanners: {
         r1r3: state.scanners.r1r3, fire: state.scanners.fire, level: state.scanners.level, require: state.scanners.require,
         symbols: state.scanners.symbols.length, lastScanAt: runtime.lastScanAt, lastError: runtime.scanError,
+        record: recorder?.status() ?? { configured: false },
       },
       hub: { ...state.hub, optionNote: runtime.optionNote, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
       telegram: s.telegramToken && chatList().length
@@ -663,5 +673,5 @@ export function createEngine({
     };
   }
 
-  return { syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q) };
+  return { syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

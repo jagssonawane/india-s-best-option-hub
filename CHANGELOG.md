@@ -6,8 +6,10 @@ Features taken over from Tradersplatform, rewritten on Option Hub's own data and
 ([docs/TRADERSPLATFORM-INTEGRATION.md](docs/TRADERSPLATFORM-INTEGRATION.md)).
 
 - Stock scanner: 13 daily scans over the F&O stocks, own scans, and a backtest of any scan.
-- Intraday scanner: R1 to R3 breakout and Fire and Forget, with a replay of past days and optional background
+- NK F&O Screener (first called Intraday scanner): R1 to R3 breakout and Fire and Forget, with a replay of past days and optional background
   alerts on Telegram or a webhook. It never places orders.
+- Daily record of the NK F&O Screener in ClickHouse (optional, `docker-compose.clickhouse.yml`): see saved days, and
+  check a replay against the signals seen live.
 - Notification hub (Alerts, Notifications): switch each Telegram and webhook message on or off, per chat. New messages:
   morning watchlist, follow-ups at R3 or the stop, timed updates, early warnings, day summary, prices stopped, option
   levels, and one evening message with sector rotation changes and finished backtests.

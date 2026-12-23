@@ -22,7 +22,7 @@ const REQUIRED_PATHS = [
   "/flow",
   "/screener",
   "/stock-scanner",
-  "/intraday-scanner",
+  "/nk-fno-screener",
   "/sector-rotation",
   "/participants",
   "/expiry-day",

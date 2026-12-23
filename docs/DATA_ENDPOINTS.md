@@ -353,10 +353,11 @@ loopback; JSON bodies up to 256 KB. The Rust proxy answers `501 {code: "ENGINE_N
 | --- | --- |
 | `POST /api/x/engine/alerts` | Sync the alert rule set (validated, max 200). Rules the server cannot evaluate are kept as "browser only". |
 | `POST /api/x/engine/paper` | Sync paper positions with SL or target and open LIMIT orders; the reply carries pending server fills to acknowledge. |
-| `POST /api/x/engine/scanners` | Intraday scanner alerts: `{ r1r3, fire, require, level: "r1"\|"r2", symbols (max 250), sectors }`. |
+| `POST /api/x/engine/scanners` | NK F&O Screener alerts: `{ r1r3, fire, require, level: "r1"\|"r2", symbols (max 250), sectors }`. |
 | `POST /api/x/engine/hub` | Change part of the notification settings: `{ types: { <type>: { telegram, webhook } }, watchEvery, tradesEvery (15, 30, 60), strikes, rotation, backtests, eveningAt ("16:00" to "23:59"), chats: [on, …] }`. Types: `alerts`, `paper`, `signals`, `outcomes`, `list`, `watch`, `trades`, `summary`, `warnings`, `health`, `options`, `evening`. |
 | `POST /api/x/engine/backtests` | `{ title, summary }`: a finished backtest, kept for the next evening message (last 20). |
 | `GET /api/x/engine/status` | On/off, last sync, rule counts, market state, last check, masked Telegram status. |
+| `GET /api/x/engine/records?scanner=&level=&require=&from=&to=` | Daily record from ClickHouse, 186 days at most: `{ days: [{ day, complete }], rows: [{ row, first, seenAt }], error }`. `first` is the signal as first seen live. |
 | `GET /api/x/engine/log?since=&limit=` | Trigger log (cursor-paged, kept 30 days). |
 | `POST /api/x/engine/enable` | Turn the engine on or off. |
 | `POST /api/x/engine/telegram` | Save or clear the bot token and up to 5 chat ids, comma separated (stored proxy-side, file mode 0600, never echoed). |

@@ -28,7 +28,7 @@ const GROUPS: Array<{ title: string; rows: Array<{ type: NotifyType; label: stri
     ],
   },
   {
-    title: "Intraday scanners",
+    title: "NK F&O Screener",
     rows: [
       { type: "list", label: "Morning watchlist", hint: "After 09:30 for R1 to R3, after 10:15 for Fire and Forget" },
       { type: "signals", label: "New signals", hint: "Entry, stop and target, as they come" },
@@ -162,7 +162,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
 
       {GROUPS.map((g) => (
         <Panel key={g.title} title={g.title}>
-          {g.title === "Intraday scanners" ? (
+          {g.title === "NK F&O Screener" ? (
             <Line label="Scanners to run" hint="None of the messages below come without one">
               {toggle("r1r3", "R1 to R3", scanners.r1r3, (r1r3) => saveScanner({ r1r3 }))}
               {toggle("fire", "Fire and Forget", scanners.fire, (fire) => saveScanner({ fire }))}

@@ -13,10 +13,10 @@ copied; the rest is rewritten for Option Hub, not ported line by line.
 | Stock scanners and own scanners | `scanner/` | Added | Stock scanner |
 | Scanner backtest | `scanner/` | Added | Stock scanner, Backtest tab |
 | Sector rotation monitor | `rotation/` | Added | Sector rotation |
-| R1 to R3 breakout | `pivots/` | Added | Intraday scanner |
-| Fire and Forget | `desk/rules.py` | Added | Intraday scanner |
-| Replay of past days | `replay/` | Added | Intraday scanner, Past days |
-| Telegram message for a new scanner signal | `bots/`, `notifications/` | Added on the existing channel | Intraday scanner, Background alerts |
+| R1 to R3 breakout | `pivots/` | Added | NK F&O Screener |
+| Fire and Forget | `desk/rules.py` | Added | NK F&O Screener |
+| Replay of past days | `replay/` | Added | NK F&O Screener, Past days |
+| Telegram message for a new scanner signal | `bots/`, `notifications/` | Added on the existing channel | NK F&O Screener, Background alerts |
 | Scanner bots: morning list, follow-ups, timed updates, early warnings, day summary, prices stopped | `bots/` | Added | Alerts, Notifications |
 | Messages for rotation changes and finished backtests | `rotation/`, `scheduling/` | Added as one evening message | Alerts, Notifications |
 | MACD support and resistance | `levels/macd_sr.py` | Added | Support and resistance columns of the stock scanner |
@@ -29,7 +29,8 @@ copied; the rest is rewritten for Option Hub, not ported line by line.
 | EMA auto-trader (paper and live) | `live/`, `execution/` | **Not added yet** | – |
 | F&O desk: strikes for each scanned stock, and a watch of each option's own R1 and R3 | `desk/monitor.py`, `pivots/strikes.py` | Added as messages, without the VWAP check and the watchlist page | Alerts, Notifications |
 | Forex and gold | `markets.py`, `integrations/` | Left out: needs an MT5 terminal, a new data source | – |
-| Minute recorder, ClickHouse, Postgres | `minutes/`, `timeseries/` | Left out: Option Hub has no database server | – |
+| Minute recorder, Postgres | `minutes/`, `timeseries/` | Left out | – |
+| ClickHouse | `timeseries/` | Used only for the daily record of scans, in its own container | NK F&O Screener, Saved days |
 | Groww feed | `marketdata/` | Left out: data sources stay as they are | – |
 
 **Not added yet, and why.** The live auto-trader places broker orders by itself, and Option
@@ -43,6 +44,7 @@ Hub's engine deliberately has no order path. It needs its own decision on limits
 | Intraday rules, shared by page and engine | `server/engine/shared/intradayScan.mjs` |
 | Intraday page | `src/pages/IntradayScanner.tsx` |
 | Background scan and messages | `scanTick` and `eveningTick` in `server/engine/engine.mjs`, texts in `server/engine/scanReport.mjs` |
+| Daily record and its check against a replay | `server/engine/scanRecorder.mjs`, `src/lib/stockScan/recordCheck.ts`, `docker-compose.clickhouse.yml` |
 | Notification hub | `server/engine/hub.mjs`, `src/components/alerts/NotificationHub.tsx` |
 | Rotation | `server/engine/shared/rotation.mjs`, `src/lib/rotation/`, `src/components/rotation/`, `src/pages/SectorRotation.tsx` |
 | EMA backtest | `src/lib/backtest/emaCross.ts`, `src/components/backtest/EmaBacktest.tsx` |

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChartCandlestick, Check, Download, Minus, Play, RefreshCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import {
   engineUnavailableText,
+  fetchScanRecords,
   refreshEngineStatus,
   saveScannerAlerts,
   useEngineState,
@@ -29,6 +31,7 @@ import { downloadText } from "@/lib/download";
 import {
   addCalendarDays,
   formatDateIST,
+  formatTimeIST,
   getMarketSession,
   isTradingDay,
   istDateString,
@@ -37,6 +40,7 @@ import {
 } from "@/lib/options";
 import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF, dedupeSymbols } from "@/lib/screener/universe";
 import { INTRADAY_LOOKBACK_DAYS, lastFinishedDay, splitByDay } from "@/lib/stockScan/candles";
+import { checkAgainstRecord } from "@/lib/stockScan/recordCheck";
 import { useDailySeries, useSeries } from "@/lib/stockScan/useSeries";
 import { cn } from "@/lib/utils";
 import {
@@ -99,6 +103,56 @@ function Checks({ row }: { row: IntradayRow }) {
         );
       })}
     </span>
+  );
+}
+
+/** How the replay compares with what the screener recorded live on the same days. */
+function RecordCheckPanel({ check }: { check: ReturnType<typeof checkAgainstRecord> }) {
+  const { days, same, changed, onlyLive, onlyReplay } = check;
+  const live = same + changed.length + onlyLive.length;
+  const names = (rows: IntradayRow[]) => rows.map((r) => `${r.symbol} (${formatDateIST(r.day)})`).join(", ");
+  return (
+    <section className={cn(PANEL, "space-y-2 p-4")} aria-label="Check against the live record">
+      <h2 className="font-display text-headline">Check against the live record</h2>
+      {days === 0 ? (
+        <p className="text-body-sm text-muted-foreground">
+          No day in this range was recorded to the end with these settings, so there is nothing to compare yet.
+        </p>
+      ) : (
+        <>
+          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat
+              label="Same signal"
+              value={live ? `${same} of ${live}` : "No signals"}
+              hint={`${days} recorded day${days === 1 ? "" : "s"}`}
+            />
+            <Stat
+              label="Net, recorded"
+              value={rupees(check.liveNet)}
+              tone={toneOf(check.liveNet)}
+              hint="Signals seen live"
+            />
+            <Stat label="Net, replay" value={rupees(check.replayNet)} tone={toneOf(check.replayNet)} hint="Same days" />
+            <Stat
+              label="Shown after"
+              value={check.delay === null ? num(null) : `${check.delay} min`}
+              hint="Median wait after the signal candle"
+            />
+          </dl>
+          {[
+            ["Other time or price in the replay", changed],
+            ["Seen live, not in the replay", onlyLive],
+            ["In the replay, not seen live", onlyReplay],
+          ].map(([label, rows]) =>
+            (rows as IntradayRow[]).length ? (
+              <p key={label as string} className="text-body-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">{label as string}:</span> {names(rows as IntradayRow[])}
+              </p>
+            ) : null,
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -182,6 +236,18 @@ function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean 
               .
             </p>
           ) : null}
+          {s?.record?.configured === false ? (
+            <p className="text-body-sm text-muted-foreground">
+              Scans are not saved: the database is not set up. The steps are in the README.
+            </p>
+          ) : s?.record?.error ? (
+            <p className="text-body-sm text-warning">Scans are not being saved. {s.record.error}</p>
+          ) : s?.record ? (
+            <p className="text-body-sm text-muted-foreground">
+              Every background scan is saved to the database.
+              {s.record.lastSavedAt ? ` Last saved ${formatTimeIST(s.record.lastSavedAt)}.` : ""}
+            </p>
+          ) : null}
           {s?.lastError ? <p className="text-body-sm text-bearish">Last scan failed: {s.lastError}</p> : null}
         </>
       )}
@@ -190,12 +256,12 @@ function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean 
 }
 
 export default function IntradayScanner() {
-  useDocumentTitle("Intraday scanner");
+  useDocumentTitle("NK F&O Screener");
   const uid = useId();
   const [scanner, setScanner] = useState<Scanner>("r1r3");
   const [level, setLevel] = useState<"r1" | "r2">("r2");
   const [require, setRequire] = useState(false);
-  const [mode, setMode] = useState<"latest" | "replay">("latest");
+  const [mode, setMode] = useState<"latest" | "replay" | "saved">("latest");
   const [pasted, setPasted] = useState("");
   const [filter, setFilter] = useState<"signals" | "all">("all");
   const [chart, setChart] = useState<IntradayRow | null>(null);
@@ -212,6 +278,7 @@ export default function IntradayScanner() {
     return () => window.clearInterval(id);
   }, []);
   const day = latestDay(scanner);
+  const saved = mode === "saved";
   const live = mode === "latest" && day === istDateString() && getMarketSession() === "open";
   const span = mode === "latest" ? { from: day, to: day } : asked;
 
@@ -221,8 +288,15 @@ export default function IntradayScanner() {
     interval: "5",
     from: span?.from ?? day,
     to: span?.to ?? day,
-    enabled: !!span && daily.isSuccess,
+    enabled: !!span && !saved && daily.isSuccess,
     refetchMs: live ? REFRESH_MS : false,
+  });
+
+  const records = useQuery({
+    queryKey: ["nk-records", scanner, level, require, span?.from, span?.to],
+    queryFn: () => fetchScanRecords({ scanner, level, require, from: span?.from ?? day, to: span?.to ?? day }),
+    enabled: !!span && mode !== "latest",
+    retry: 0,
   });
 
   const byDay = useMemo(() => splitByDay(intraday.data?.series ?? new Map()), [intraday.data]);
@@ -257,24 +331,26 @@ export default function IntradayScanner() {
     return out;
   }, [daily.data, intraday.data, byDay, spanFrom, spanTo, scanner, level, require, list]);
 
-  const rows = scans.flatMap((s) => s.rows).reverse();
+  const rows = saved ? (records.data?.rows.map((r) => r.row) ?? []) : scans.flatMap((s) => s.rows).reverse();
+  const days = saved ? (records.data?.days.map((d) => d.day) ?? []) : scans.map((s) => s.day);
+  const unfinished = saved ? (records.data?.days.filter((d) => !d.complete) ?? []) : [];
   const signals = rows.filter((r) => r.entry !== null);
   const shown = filter === "signals" ? signals : rows;
-  useEffect(() => setLimit(PAGE_ROWS), [scans, filter]);
+  useEffect(() => setLimit(PAGE_ROWS), [scans, records.data, filter]);
   const paid = signals.filter((r) => r.money?.net !== null && r.money !== null);
   const net = paid.reduce((a, r) => a + (r.money?.net ?? 0), 0);
   const won = paid.filter((r) => (r.money?.net ?? 0) > 0).length;
   const source = intraday.data?.source ?? daily.data?.source ?? "none";
   const mixed = daily.data && intraday.data && daily.data.source !== intraday.data.source;
-  const sample = source === "sample" || daily.data?.source === "sample";
-  const loading = daily.isPending || (!!span && intraday.isPending);
+  const sample = !saved && (source === "sample" || daily.data?.source === "sample");
+  const loading = saved ? !!span && records.isPending : daily.isPending || (!!span && intraday.isPending);
   const badRange =
-    !range.from || !range.to || range.from > range.to || range.from < oldest || range.to > istDateString();
+    !range.from || !range.to || range.from > range.to || (!saved && range.from < oldest) || range.to > istDateString();
   const up = scanner === "r1r3";
 
   const exportCsv = () =>
     downloadText(
-      `${scanner}_${spanFrom}_${spanTo}${sample ? "_SAMPLE" : ""}.csv`,
+      `${saved ? "saved_" : ""}${scanner}_${spanFrom}_${spanTo}${sample ? "_SAMPLE" : ""}.csv`,
       toCsv(
         [
           "day",
@@ -313,9 +389,13 @@ export default function IntradayScanner() {
     <div className="space-y-3 pb-4">
       <PageHeader
         variant="compact"
-        title="Intraday scanner"
+        title="NK F&O Screener"
         description="Two rule-based scans of the F&O stocks on 5-minute candles: breakouts from R1 or R2 towards R3, and failed strong opens that turn down through S1. See the latest session or replay past days."
-        source={<SourceBadge source={sample ? "sample" : source} asOf={intraday.data?.asOf} loading={loading} />}
+        source={
+          saved ? null : (
+            <SourceBadge source={sample ? "sample" : source} asOf={intraday.data?.asOf} loading={loading} />
+          )
+        }
         actions={
           <Segmented<Scanner>
             ariaLabel="Scanner"
@@ -336,15 +416,19 @@ export default function IntradayScanner() {
           <Segmented
             ariaLabel="Session"
             value={mode}
-            onChange={setMode}
+            onChange={(m) => {
+              setMode(m);
+              setAsked(null);
+            }}
             options={[
               { value: "latest", label: "Latest" },
               { value: "replay", label: "Past days" },
+              { value: "saved", label: "Saved days" },
             ]}
             size="md"
           />
         </div>
-        {mode === "replay" ? (
+        {mode !== "latest" ? (
           <form
             className="flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
@@ -360,8 +444,8 @@ export default function IntradayScanner() {
                 <Input
                   id={`${uid}-${k}`}
                   type="date"
-                  min={oldest}
-                  max={finished}
+                  min={saved ? undefined : oldest}
+                  max={saved ? istDateString() : finished}
                   value={range[k]}
                   onChange={(e) => setRange({ ...range, [k]: e.target.value })}
                   className="w-40"
@@ -369,7 +453,7 @@ export default function IntradayScanner() {
               </div>
             ))}
             <Button type="submit" disabled={badRange || intraday.isFetching}>
-              <Play aria-hidden="true" /> Replay
+              {saved ? null : <Play aria-hidden="true" />} {saved ? "Show" : "Replay"}
             </Button>
           </form>
         ) : null}
@@ -401,29 +485,46 @@ export default function IntradayScanner() {
         </p>
       ) : null}
 
-      {loading ? (
+      {saved && loading ? (
+        <p className="text-body-sm text-muted-foreground" role="status">
+          Loading saved days
+        </p>
+      ) : null}
+      {!saved && loading ? (
         <LoadProgress
           {...(daily.isPending ? daily.progress : intraday.progress)}
           label={daily.isPending ? "Loading daily candles" : "Loading 5-minute candles"}
         />
       ) : null}
-      {daily.isError || intraday.isError ? (
+      {saved && records.isError ? <LoadError error={records.error} onRetry={() => void records.refetch()} /> : null}
+      {saved && records.data && !days.length ? (
+        <p className="text-body-sm text-muted-foreground" role="status">
+          No scans were saved on these days with these settings. Saving needs the background scan switched on below.
+        </p>
+      ) : null}
+      {unfinished.length ? (
+        <p className="text-body-sm text-warning" role="status">
+          Not recorded to the end: {unfinished.map((d) => formatDateIST(d.day)).join(", ")}. Open signals there have no
+          final result.
+        </p>
+      ) : null}
+      {!saved && (daily.isError || intraday.isError) ? (
         <LoadError
           error={daily.error ?? intraday.error}
           onRetry={() => void (daily.isError ? daily : intraday).refetch()}
         />
       ) : null}
-      {mixed ? (
+      {mixed && !saved ? (
         <p role="alert" className="rounded-md bg-wash-warning/60 px-3 py-2 text-body-sm text-warning">
           Part of this scan is sample data because the proxy stopped answering. Refresh before using it.
         </p>
       ) : null}
 
-      {span && scans.length > 0 && !loading ? (
+      {span && days.length > 0 && !loading ? (
         <>
           <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Stat
-              label={scans.length === 1 ? formatDateIST(scans[0].day) : `${scans.length} sessions`}
+              label={days.length === 1 ? formatDateIST(days[0]) : `${days.length} sessions`}
               value={`${signals.length} signal${signals.length === 1 ? "" : "s"}`}
               hint={`${rows.length} on the watchlist`}
             />
@@ -457,8 +558,8 @@ export default function IntradayScanner() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={intraday.isFetching}
-                  onClick={() => void intraday.refetch()}
+                  disabled={saved ? records.isFetching : intraday.isFetching}
+                  onClick={() => void (saved ? records : intraday).refetch()}
                 >
                   <RefreshCw
                     className={cn(intraday.isFetching && "animate-spin motion-reduce:animate-none")}
@@ -515,7 +616,7 @@ export default function IntradayScanner() {
                             <ChartCandlestick className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                           </button>
                         </span>
-                        {scans.length > 1 ? (
+                        {days.length > 1 ? (
                           <span className="block pl-7 text-body-sm text-muted-foreground">{formatDateIST(r.day)}</span>
                         ) : null}
                       </TableCell>
@@ -557,29 +658,39 @@ export default function IntradayScanner() {
               </p>
             ) : null}
           </section>
-          <MissingNote symbols={scans.length === 1 ? scans[0].skipped : (intraday.data?.failed ?? [])} />
+          {mode === "replay" && !sample && !mixed && records.isError ? (
+            <p className="text-body-sm text-muted-foreground">
+              Not checked against the live record. {records.error.message}
+            </p>
+          ) : null}
+          {mode === "replay" && !sample && !mixed && records.data && !list.length ? (
+            <RecordCheckPanel check={checkAgainstRecord(records.data, rows)} />
+          ) : null}
+          <MissingNote symbols={saved ? [] : scans.length === 1 ? scans[0].skipped : (intraday.data?.failed ?? [])} />
         </>
       ) : null}
 
-      <Disclosure section="intraday-list" summary="Scan my own list" bodyClassName={cn(PANEL, "space-y-1.5 p-4")}>
-        <Label htmlFor={`${uid}-list`}>NSE symbols, separated by spaces, commas or new lines</Label>
-        <Textarea
-          id={`${uid}-list`}
-          rows={3}
-          value={pasted}
-          onChange={(e) => setPasted(e.target.value)}
-          placeholder="RELIANCE, TCS, INFY"
-        />
-        <p className="text-body-sm text-muted-foreground">
-          These are followed even when their opening does not meet the first condition. Clear the box to scan every
-          F&amp;O stock.
-        </p>
-        {unknown.length ? (
-          <p className="text-body-sm text-warning" role="status">
-            Not in the F&amp;O list, ignored: {unknown.join(", ")}
+      {saved ? null : (
+        <Disclosure section="intraday-list" summary="Scan my own list" bodyClassName={cn(PANEL, "space-y-1.5 p-4")}>
+          <Label htmlFor={`${uid}-list`}>NSE symbols, separated by spaces, commas or new lines</Label>
+          <Textarea
+            id={`${uid}-list`}
+            rows={3}
+            value={pasted}
+            onChange={(e) => setPasted(e.target.value)}
+            placeholder="RELIANCE, TCS, INFY"
+          />
+          <p className="text-body-sm text-muted-foreground">
+            These are followed even when their opening does not meet the first condition. Clear the box to scan every
+            F&amp;O stock.
           </p>
-        ) : null}
-      </Disclosure>
+          {unknown.length ? (
+            <p className="text-body-sm text-warning" role="status">
+              Not in the F&amp;O list, ignored: {unknown.join(", ")}
+            </p>
+          ) : null}
+        </Disclosure>
+      )}
       <Disclosure
         section="intraday-rules"
         summary="The rules"

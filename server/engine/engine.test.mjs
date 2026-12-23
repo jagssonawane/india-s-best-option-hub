@@ -188,6 +188,25 @@ describe("scanner alerts", () => {
     expect(titles(sent).filter((t) => /signal|Follow/.test(t))).toEqual([]);
   });
 
+  it("records every scan, and completes the day with candles that come after the close", async () => {
+    const save = vi.fn(async () => undefined);
+    const { engine, clock, five } = scanSetup({ recorder: { save, flush: async () => undefined, status: () => ({ configured: true }), read: async () => ({}) } });
+    engine.setScanners(BODY);
+    await engine.scanTick();
+    expect(save.mock.calls[0][0]).toMatchObject({ day: DAY, scanner: "r1r3", level: "r2", complete: false, rows: [{ symbol: "AAA", entry: 124 }] });
+    clock.t = (t0 + 373 * 60) * 1000; // 15:28, the feed is behind
+    await engine.scanTick();
+    expect(save.mock.calls.at(-1)[0].complete).toBe(false);
+    for (let i = 4; i < 72; i++) five.push(c(t0 + i * 300, 124));
+    clock.t = (t0 + 384 * 60) * 1000; // 15:39
+    await engine.scanTick();
+    expect(save.mock.calls.at(-1)[0].complete).toBe(true);
+    const n = save.mock.calls.length;
+    clock.t += 300_000;
+    await engine.scanTick();
+    expect(save).toHaveBeenCalledTimes(n);
+  });
+
   it("rejects bad settings", async () => {
     const { engine } = scanSetup();
     for (const bad of [null, { ...BODY, level: "r9" }, { ...BODY, symbols: ["../x"] }, { ...BODY, symbols: new Array(251).fill("A") }, { ...BODY, fire: "yes" }]) {

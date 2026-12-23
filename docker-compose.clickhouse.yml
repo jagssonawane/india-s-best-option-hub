@@ -1,0 +1,26 @@
+# Database of the NK F&O Screener's daily record. Set CLICKHOUSE_PASSWORD in .env, then:
+#   docker compose -f docker-compose.clickhouse.yml up -d
+name: optionhub-db
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.51.4-alpine
+    container_name: optionhub-clickhouse
+    environment:
+      CLICKHOUSE_DB: optionhub
+      CLICKHOUSE_USER: optionhub
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:8124:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile: 262144
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  clickhouse-data:

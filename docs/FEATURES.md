@@ -48,7 +48,7 @@ The page tables refer to these by name.
 | Watchlist `/watchlist` | Own list of indices and F&O stocks | `pages/Watchlist.tsx` | Indices, F&O quotes, Ban list |
 | Events `/events` | Results, dividends and expiries, with past results-day moves | `components/events`, `lib/events` | `/api/x/event-calendar`, Bhavcopy |
 | Stock scanner `/stock-scanner` | 13 daily scans, own scans, and a backtest of any scan | `lib/stockScan`, `components/stockScan` | Stock candles (daily) |
-| Intraday scanner `/intraday-scanner` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days, own list, background alerts | `server/engine/shared/intradayScan.mjs` (rules), `lib/stockScan` | Stock candles (daily and 5-minute), engine |
+| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, own list, background alerts | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
 | Sector rotation `/sector-rotation` | Relative rotation graph of sectors against NIFTY, ranking, leaders in each sector | `lib/rotation`, `components/rotation` | Stock candles (daily) |
 
 ### Chain and open interest

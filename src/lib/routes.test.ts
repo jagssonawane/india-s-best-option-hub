@@ -34,7 +34,7 @@ describe("ROUTES registry", () => {
   it("covers every existing and planned page", () => {
     const expected = [
       "/", "/option-chain", "/oi-analysis", "/watchlist", "/strategy-builder", "/position-tracker", "/broker-settings",
-      "/optimizer", "/ideas", "/volatility", "/gex", "/max-pain-pcr", "/flow", "/screener", "/stock-scanner", "/intraday-scanner", "/sector-rotation", "/participants", "/expiry-day",
+      "/optimizer", "/ideas", "/volatility", "/gex", "/max-pain-pcr", "/flow", "/screener", "/stock-scanner", "/nk-fno-screener", "/sector-rotation", "/participants", "/expiry-day",
       "/calculators", "/paper-trading", "/learn", "/learn/:slug",
       "/straddles", "/contract/:symbol/:expiry/:strike/:type", "/futures", "/backtest", "/journal", "/alerts", "/events",
       "/ecosystem",
@@ -189,9 +189,10 @@ describe("page loaders", () => {
 describe("label case", () => {
   // Sentence case for titles and sidebar labels: only the first word, acronyms (OI, PCR, F&O, API,
   // FII / DII, NISM…), product names (1Cliq) and proper nouns (Mr. Chartist) start with a capital.
-  const ALLOWED = new Set(["Mr.", "Chartist", "1Cliq", "(NISMExams)"]);
+  const ALLOWED = new Set(["Mr.", "Chartist", "1Cliq", "(NISMExams)", "NK F&O Screener"]);
   const isAcronym = (w: string) => /^[A-Z0-9&/().-]+$/.test(w) && /[A-Z]/.test(w);
   it.each(ROUTES.flatMap((r) => [r.title, r.navLabel]))("%s is sentence case", (label) => {
+    if (ALLOWED.has(label)) return;
     const rest = label.split(/\s+/).slice(1);
     const offenders = rest.filter((w) => /^[A-Z]/.test(w) && !isAcronym(w) && !ALLOWED.has(w));
     expect(offenders).toEqual([]);

@@ -67,6 +67,7 @@ import { RateQueue, parsePriority, expiryRank, chainTtlForRank, chainLastGoodMax
 import { marketSession } from "./server/lib/marketHours.mjs";
 import { createEngine, DEFAULT_INTERVAL_MS as ENGINE_DEFAULT_INTERVAL_MS } from "./server/engine/engine.mjs";
 import { createEngineStore, createTriggerLog } from "./server/engine/store.mjs";
+import { createScanRecorder } from "./server/engine/scanRecorder.mjs";
 import { contractQuote, marketFromChain } from "./server/engine/market.mjs";
 import { ENGINE_BODY_LIMIT, ENGINE_POST_ROUTES, handleEngineRoute } from "./server/engine/routes.mjs";
 import {
@@ -4383,6 +4384,9 @@ export function getEngine() {
       return d.timestamp.flatMap((time, i) => (d.close[i] > 0 ? [{ time, open: d.open[i], high: d.high[i], low: d.low[i], close: d.close[i], volume: d.volume[i] ?? 0 }] : []));
     },
     getOptionDay: optionDay,
+    recorder: process.env.CLICKHOUSE_URL
+      ? createScanRecorder({ url: process.env.CLICKHOUSE_URL, user: process.env.CLICKHOUSE_USER, password: process.env.CLICKHOUSE_PASSWORD, logger: (m) => console.error(m) })
+      : null,
     intervalMs: cfg.intervalMs,
     logger: (m) => console.error(m),
   });

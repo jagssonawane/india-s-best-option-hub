@@ -64,7 +64,7 @@ Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 | Area | Pages | What you get |
 |---|---|---|
-| **Markets** | Dashboard · Watchlist · Events Calendar · Stock Scanner · Intraday Scanner · Sector Rotation | Indices, India VIX, daily market brief, positioning summary, customisable layout, results and macro events, daily stock scans with a backtest, R1 to R3 breakout and Fire and Forget with replay and Telegram alerts, relative rotation graph |
+| **Markets** | Dashboard · Watchlist · Events Calendar · Stock Scanner · NK F&O Screener · Sector Rotation | Indices, India VIX, daily market brief, positioning summary, customisable layout, results and macro events, daily stock scans with a backtest, R1 to R3 breakout and Fire and Forget with replay and Telegram alerts, relative rotation graph |
 | **Chain & OI** | Option Chain · OI Analysis · Max Pain & PCR · F&O Screener · Expiry Day · Straddles · Contract | Greeks, key levels, market depth, OI build-up labels (LB / SB / SC / LU), ATM focus, strike range, volume spikes, max pain curve, PCR history, buildup scanner, 0DTE command centre, straddle and strangle charts, per-contract history |
 | **Volatility** | Volatility | IV rank and percentile, smile, term structure, volatility cone, expected move, India VIX analytics, symbol compare |
 | **Positioning** | Gamma Exposure · Options Flow · FII / DII Positioning · Futures & Rollover | GEX profile, call and put walls, gamma flip, DEX / VEX / CEX, derived flow tape, unusual activity, participant-wise OI, futures build-up, basis and carry, VWAP, rollover |
@@ -459,6 +459,16 @@ docker compose up --build      # open http://localhost:4001
 Ports are bound to `127.0.0.1` only, because the proxy can hold your broker token. Your `.env` file is read at runtime and never copied into the image.
 
 ---
+
+### Optional: save the NK F&O Screener's daily record
+
+Every background scan can be kept in a ClickHouse database, so a replay of past days can be checked against what the
+screener saw live. It needs Docker.
+
+1. Copy `.env.example` to `.env` if you have not, set `CLICKHOUSE_URL` and `CLICKHOUSE_USER` as shown there, and choose
+   a `CLICKHOUSE_PASSWORD`.
+2. Run `docker compose -f docker-compose.clickhouse.yml up -d`.
+3. Restart Option Hub, and switch the background scan on in the NK F&O Screener page.
 
 ## Data sources
 

@@ -4,6 +4,7 @@
  *
  *   GET  status                 engine state, masked channel status
  *   GET  log?since=&limit=      trigger log page (seq cursor, oldest first)
+ *   GET  records?scanner=&level=&require=&from=&to=   daily record of the NK F&O Screener
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
  *   POST paper                  { active, slippagePct, positions, orders, ackFillIds }
  *   POST scanners               { r1r3, fire, level, require, symbols, sectors }
@@ -16,10 +17,11 @@
  * Answers use the /api/x envelope: { data, meta: { source: "engine", asOf } }.
  */
 import { EngineInputError } from "./rules.mjs";
+import { parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
 export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test"]);
-export const ENGINE_GET_ROUTES = new Set(["status", "log"]);
+export const ENGINE_GET_ROUTES = new Set(["status", "log", "records"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
 const fail = (status, code, reason, now) => ({ status, body: { data: null, code, meta: { source: "engine", asOf: now, stale: true, reason } } });
@@ -42,6 +44,8 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
         if (!Number.isFinite(limit) || limit < 1) throw new EngineInputError("limit must be a positive number");
         return ok(await engine.readLog({ since, limit }), now);
       }
+      case "records":
+        return ok(await engine.readRecords(parseRecordQuery(params)), now);
       case "alerts":
         return ok(engine.syncAlerts(body), now);
       case "paper":
