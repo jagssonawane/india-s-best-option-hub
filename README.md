@@ -65,6 +65,8 @@ Release notes: [CHANGELOG.md](CHANGELOG.md).
 | Area | Pages | What you get |
 |---|---|---|
 | **Markets** | Dashboard · Watchlist · Events Calendar · Stock Scanner · NK F&O Screener · Sector Rotation | Indices, India VIX, daily market brief, positioning summary, customisable layout, results and macro events, daily stock scans with a backtest, R1 to R3 breakout and Fire and Forget with replay and Telegram alerts, relative rotation graph |
+| **Swing trading** | Smart Money · Sector Map · Swing Lab (Radar, What It Works In, Leaderboard, Index Journal), with a chart and research pop-up on every stock | Order blocks, fair value gaps and breaks of structure on every F&O stock, 20 sectors against NIFTY with replay, company notes, a swing system and 23 strategies tested on 5 years. Needs Python: `npm run swing:setup` once |
+| **Strategy screener and forex** | Strategy Screener · AI scan · Forex Pairs · Forex Screener | 23 swing strategies on 500 stocks with their record and company figures; 57 pairs from your MetaTrader 5 |
 | **Chain & OI** | Option Chain · OI Analysis · Max Pain & PCR · F&O Screener · Expiry Day · Straddles · Contract | Greeks, key levels, market depth, OI build-up labels (LB / SB / SC / LU), ATM focus, strike range, volume spikes, max pain curve, PCR history, buildup scanner, 0DTE command centre, straddle and strangle charts, per-contract history |
 | **Volatility** | Volatility | IV rank and percentile, smile, term structure, volatility cone, expected move, India VIX analytics, symbol compare |
 | **Positioning** | Gamma Exposure · Options Flow · FII / DII Positioning · Futures & Rollover | GEX profile, call and put walls, gamma flip, DEX / VEX / CEX, derived flow tape, unusual activity, participant-wise OI, futures build-up, basis and carry, VWAP, rollover |
@@ -473,8 +475,9 @@ replay against what the screener saw live. It needs Docker.
 4. If you have older candles as Parquet files, copy them in once:
    `node --env-file=.env scripts/import-candle-history.mjs <folder with 1min/ and 1D/>`.
 
-Missing days are filled when Option Hub starts, after 09:16 and after 16:00. The sources are Zerodha (with keys), a
-[tradingview-scraper](https://github.com/MrChartist/tradingview-scraper) container on port 8010, and Yahoo Finance.
+Missing days are filled when Option Hub starts, after 09:16 and after 16:00. The sources are a
+[tradingview-scraper](https://github.com/MrChartist/tradingview-scraper) container on port 8010, your connected broker, and
+Yahoo Finance, in that order. Live candles use your broker first.
 Yahoo has 1-minute candles of the last 30 days only, so a longer pause leaves 5-minute candles.
 
 ## Data sources
@@ -491,8 +494,10 @@ flowchart LR
 |---|---|---|
 | **Dhan API** | Option chain, Greeks, expiry list, live WebSocket ticks, index quotes when NSE is blocked, 1Cliq orders | Yes (free) |
 | **40 other brokers** | Option chain, quotes and more, per the [capability matrix](docs/BROKERS.md) | Yes (your own keys) |
-| **NSE** | Indices, sectors, advance/decline, F&O stock prices, volumes and OI, option chain fallback, participant-wise OI, bhavcopy | No |
+| **NSE** | Indices, sectors, F&O stock prices and volumes, India VIX history (through its public MCP servers), option chain fallback, participant-wise OI, bhavcopy | No |
+| **Zerodha** | First choice for chart candles; option chain when it is the active broker; index ticks without Dhan keys | Yes (Kite Connect, new access token each day) |
 | **Yahoo Finance** | Historical OHLCV candles for charts | No |
+| **TradingView** | First choice for backtest history that is not saved yet, and backup for live candles, from a local [tradingview-scraper](https://github.com/MrChartist/tradingview-scraper) container, about 15 minutes late | No |
 
 **How the labels work.** The badge on each card tells you where its number came from:
 

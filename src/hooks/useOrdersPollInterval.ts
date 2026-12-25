@@ -15,14 +15,14 @@ const ACTIVE_SESSIONS: ReadonlySet<MarketSession> = new Set<MarketSession>(["pre
 
 /**
  * How often the Orders page re-reads the order book.
- * - `false` (no polling) while the tab is hidden.
+ * - `false` (no polling) while the tab is hidden or the market is closed.
  * - 5 s while any order is working (PENDING, TRANSIT or PART_TRADED) and the market is in session.
- * - 60 s otherwise.
+ * - 60 s in session otherwise.
  */
 export function ordersPollInterval(o: { statuses: ReadonlyArray<string | undefined>; session: MarketSession; hidden: boolean }): number | false {
-  if (o.hidden) return false;
+  if (o.hidden || !ACTIVE_SESSIONS.has(o.session)) return false;
   const working = o.statuses.some((s) => !!s && WORKING_ORDER_STATUSES.has(s));
-  return working && ACTIVE_SESSIONS.has(o.session) ? ORDERS_POLL_FAST_MS : ORDERS_POLL_SLOW_MS;
+  return working ? ORDERS_POLL_FAST_MS : ORDERS_POLL_SLOW_MS;
 }
 
 function subscribeVisibility(cb: () => void): () => void {

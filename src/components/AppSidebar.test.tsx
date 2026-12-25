@@ -91,4 +91,25 @@ describe("AppSidebar customisation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit sidebar" }));
     expect(screen.getByTestId("sidebar-editor")).toBeInTheDocument();
   });
+
+  it("folds a page's parts and sub-pages under it and opens the branch being read", () => {
+    const view = renderSidebar();
+    const link = (name: string) => within(main()).queryByRole("link", { name });
+    // Everything about a stock opens over the page, so these two have no sub-menu.
+    expect(screen.queryByRole("button", { name: "Smart money pages" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sector map pages" })).toBeNull();
+    expect(link("Leaderboard")).toBeNull();
+    const arrow = screen.getByRole("button", { name: "Swing lab pages" });
+    fireEvent.click(arrow);
+    expect(arrow).toHaveAttribute("aria-expanded", "true");
+    expect(link("Leaderboard")).toHaveAttribute("href", "/swing-lab#leaderboard");
+    fireEvent.click(arrow);
+    expect(link("Leaderboard")).toBeNull();
+    view.unmount();
+
+    renderSidebar("/swing-lab/index-journal");
+    expect(link("Index journal")).toHaveAttribute("aria-current", "page");
+    // The parent is not the current page while a sub-page is.
+    expect(link("Swing lab")).not.toHaveAttribute("aria-current");
+  });
 });

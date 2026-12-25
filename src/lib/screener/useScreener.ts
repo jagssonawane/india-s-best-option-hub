@@ -3,6 +3,7 @@
  * merged into ScreenerRow[]. Falls back to clearly labelled sample rows when the live
  * F&O list is unavailable.
  */
+import { whileTrading } from "@/lib/marketData/policy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { proxyFetchJSON, proxyGet } from "@/lib/api/proxyClient";
@@ -48,7 +49,7 @@ export function useOiSpurts() {
       const env = await proxyGet<unknown>("/api/x/oi-spurts", { type: "underlyings" }, { signal });
       return { data: parseOiSpurtsPayload(env.data), meta: env.meta };
     },
-    refetchInterval: () => (isLiveSession() ? 3 * 60000 : 15 * 60000),
+    refetchInterval: whileTrading(3 * 60000),
     staleTime: 60000,
     retry: 1,
   });
@@ -67,7 +68,7 @@ export function useDeals(kind: "bulk" | "block") {
         meta: { source: "sample", asOf: Date.now(), stale: true, reason: env.meta.reason || "Deals feed unavailable" },
       };
     },
-    refetchInterval: 15 * 60000,
+    refetchInterval: whileTrading(15 * 60000),
     staleTime: 5 * 60000,
     retry: 1,
   });

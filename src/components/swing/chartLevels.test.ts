@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import type { Candle, Zone } from "@/lib/swing/api";
+import { breakLines, nearZones, stackTags } from "./chartLevels";
+
+const tag = (y: number) => ({ y, text: String(y), token: "up" });
+
+describe("smart-money levels on the chart", () => {
+  it("keeps the two nearest zones on each side of the price", () => {
+    const zones = [-36, -31, -4.6, -10.8, 3, 9, 6].map((dist_pct) => ({ dist_pct }) as Zone);
+    expect(nearZones(zones).map((z) => z.dist_pct)).toEqual([3, 6, -4.6, -10.8]);
+  });
+  it("draws a break from the swing it broke", () => {
+    const candles = [10, 14, 12, 11, 15].map((high, time) => ({ time, high, low: high - 2, open: high - 1, close: high - 1 }) as Candle);
+    expect(breakLines(candles, [{ time: 4, type: "BOS", dir: "bull", level: 14 }], 6)).toEqual([{ type: "BOS", dir: "bull", level: 14, from: 1, to: 4 }]);
+    expect(breakLines(candles, [{ time: 99, type: "BOS", dir: "bull", level: 14 }], 6)).toEqual([]);
+  });
+  it("never lets two labels touch, keeps their order and stays inside the pane", () => {
+    const out = stackTags([tag(100), tag(102), tag(98), tag(300), tag(2), tag(399), tag(500)], 400, 16);
+    expect(out.map((t) => t.y)).toEqual([2, 98, 100, 102, 300, 399]);
+    out.slice(1).forEach((t, i) => expect(t.at - out[i].at).toBeGreaterThanOrEqual(16));
+    expect(out[0].at).toBe(8);
+    expect(out[5].at).toBe(392);
+    expect(out[2].at).toBe(100);
+    expect(out[4].at).toBe(300);
+  });
+});

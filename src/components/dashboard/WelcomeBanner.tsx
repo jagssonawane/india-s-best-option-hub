@@ -54,7 +54,7 @@ export function WelcomeBanner({ onDismiss }: Props) {
             <span aria-hidden="true"> · </span>
             <CalendarClock className="mb-0.5 inline h-3.5 w-3.5 text-warning" aria-hidden="true" />{" "}
             <Link to="/expiry-day" className="rounded-sm font-medium text-foreground hover:underline focus-visible:shadow-focus focus-visible:outline-none">
-              NIFTY weekly {formatDateIST(ctx.nifty.date).replace(/ \d{4}$/, "")}
+              NIFTY {ctx.nifty.type} {formatDateIST(ctx.nifty.date).replace(/ \d{4}$/, "")}
             </Link>{" "}
             <span className="font-num tabular-nums">({dteLabel(ctx.nifty.date, now)})</span>
           </>

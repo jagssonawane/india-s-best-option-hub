@@ -12,6 +12,7 @@ import { shouldTryProxy } from "@/lib/api/proxyClient";
 import { fetchLiveOptionChain } from "@/lib/marketApi";
 import { fallbackReason, summaryChainRefetchInterval } from "@/lib/marketData/policy";
 import { getLotSize, maxPain, modalStrikeStep, normalizeExpiry } from "@/lib/options";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 export async function loadDashChain(symbol: string): Promise<OptionChainHookData> {
   let reason = "Proxy offline";
@@ -35,7 +36,7 @@ export async function loadDashChain(symbol: string): Promise<OptionChainHookData
         cachedAt: result.cachedAt,
         asOf: result.asOf,
         stale: result.stale,
-        reason: result.stale ? `Last saved ${result.source.toUpperCase()} chain` : undefined,
+        reason: result.stale ? result.reason ?? `Last saved ${sourceDisplayName(result.source)} chain` : undefined,
       };
     } catch (e) {
       const why = fallbackReason(e, "");

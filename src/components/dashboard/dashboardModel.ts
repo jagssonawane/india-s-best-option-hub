@@ -13,6 +13,7 @@ import {
   normalizeExpiry,
   type Exchange,
 } from "@/lib/options";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 // ───────────────────────── Layout ─────────────────────────
 
@@ -475,9 +476,7 @@ export function statusFrom(o: {
   return o.isLive ? "live" : "delayed";
 }
 
-const SOURCE_NAME: Record<string, string> = { dhan: "Dhan", nse: "NSE", bse: "BSE", cache: "Cache", database: "Local DB", sample: "Sample", none: "Offline" };
-
 export function sourceName(source: string | undefined): string | undefined {
   if (!source) return undefined;
-  return SOURCE_NAME[source] ?? source.toUpperCase();
+  return sourceDisplayName(source);
 }

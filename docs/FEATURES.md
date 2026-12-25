@@ -28,17 +28,21 @@ The page tables refer to these by name.
 
 | Name | Hook or module | Proxy route | Upstream, in order |
 |---|---|---|---|
-| **Chain** | `useLiveOptionChain`, `useExpiryList` (`src/hooks/useMarketData.ts`) | `/api/dhan-proxy`, `/api/nse-proxy`, or `/api/broker-proxy` for another active broker | Dhan, then NSE, then sample |
+| **Chain** | `useLiveOptionChain`, `useExpiryList` (`src/hooks/useMarketData.ts`) | `/api/dhan-proxy`, `/api/nse-proxy`, or `/api/broker-proxy` for another active broker | Active broker, Dhan, NSE, NSE's daily F&O file (last close), then sample |
 | **Multi-expiry chain** | `useChainMulti` | `/api/x/chain-multi` | Dhan, then NSE |
 | **Indices** | `useLiveIndices`, `useAllIndices` | `/ws`, `/api/nse-proxy`, `/api/dhan-proxy` | Live ticks, NSE, Dhan, saved copy |
 | **F&O quotes** | `useFnOStocks` | `/api/nse-proxy`, `/api/x/fno-quotes` | NSE, Dhan, saved copy, sample |
-| **Candles** | `useChartData.ts`, `fetchDailyBars` | `/api/dhan-proxy?endpoint=historical`, `/api/yahoo-chart` | Dhan with keys, Yahoo |
+| **Candles** | `useChartData.ts`, `fetchDailyBars` | `/api/source-candles`, `/api/dhan-proxy?endpoint=historical`, `/api/yahoo-chart` | Active broker, Zerodha with keys, Dhan with keys, Yahoo, TradingView scraper. Backtests: saved candles, TradingView scraper, Yahoo |
 | **Stock candles** | `src/lib/stockScan/candles.ts` | `/api/x/engine/candles`, `/api/yahoo-chart?priority=background` | Candles saved in ClickHouse, Yahoo |
 | **Snapshots** | `useSnapshotRecorder`, `src/lib/history/` | `/api/x/snapshots` | Chains this app recorded (IndexedDB and the proxy's recorder) |
 | **Bhavcopy** | feature modules | `/api/x/bhavcopy-fo` | NSE archive, end of day |
 | **Ban list** | `useBanList`, `src/lib/screener/banList.ts` | `/api/x/ban-list`, `/api/x/mwpl` | NSE archive |
 
 ## Pages
+
+Every page has a guided tour behind the Tour button beside its title. The texts are in `src/content/tours.ts`; a test
+fails when a page in `src/lib/routes.ts` has none. A step finds its section by heading, tab label or selector, so renaming
+a heading means renaming the step (`at`).
 
 ### Markets
 
@@ -48,8 +52,32 @@ The page tables refer to these by name.
 | Watchlist `/watchlist` | Own list of indices and F&O stocks | `pages/Watchlist.tsx` | Indices, F&O quotes, Ban list |
 | Events `/events` | Results, dividends and expiries, with past results-day moves | `components/events`, `lib/events` | `/api/x/event-calendar`, Bhavcopy |
 | Stock scanner `/stock-scanner` | 13 daily scans, own scans, and a backtest of any scan | `lib/stockScan`, `components/stockScan` | Stock candles (daily) |
-| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, own list, background alerts | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
+| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, own list, background alerts, chart pictures on Telegram | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `server/engine/chartPicture.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
 | Sector rotation `/sector-rotation` | Relative rotation graph of sectors against NIFTY, ranking, leaders in each sector | `lib/rotation`, `components/rotation` | Stock candles (daily) |
+
+### Swing trading
+
+Taken over from Market Lab. Every number comes from its own Python calculations in `services/market-lab`, through
+`/api/swing/*`; the pages (`components/swing`, `lib/swing`) only draw them. They need the swing engine running
+(`npm run dev` starts it) and show how to start it when it is off.
+
+| Page | What it does | Data (`/api/swing/…`) |
+|---|---|---|
+| Smart money `/smart-money` | 218 F&O stocks and three indices: move since the open, spread, ranking, sectors, breaks of structure, order blocks, liquidity; every 4 s | `sm/live` |
+| ↳ Chart pop-up `?chart=SYMBOL`, over any swing page | 1m to 1D candles with order blocks, gaps, structure, liquidity, VWAP; trades of 23 swing strategies and 7 exits as risk/reward boxes; research note (results, value, peers, drivers, score); last candle every 3 s | `sm/chart`, `sm/quote`, `lab/trades`, `research` |
+| Sector map `/sector-map` | 20 NSE sectors against NIFTY today, 1 week, 1 and 3 months; replay of the day from 5-minute index candles, themes, rank changes, news | `horizon`, `tick`, Yahoo |
+| ↳ Sector, same page `?name=Energy` | Its stocks as a web around the index, by industry group; every stock in a table; breadth, rank, P/E, movers, news | `sector`, `tick` |
+| ↳ Stock, same page `?symbol=TCS` | Against sector, peers and NIFTY; delivery, volume, 52-week place, news; star adds to the Watchlist | `stock`, `tick` |
+| Swing lab `/swing-lab` | The swing system's yearly results, equity curve with cash periods, rules, today's market filter; stocks in radar, compared with live prices every minute of market hours (above the trigger is unconfirmed until the close); kinds of stock it works in; strategy leaderboard | `lab/swing` |
+| ↳ Index journal `/swing-lab/index-journal` | Paper trades of the intraday index system | `lab/journal` |
+| Strategy screener `/strategy-screener` | Stocks where a swing strategy fired, risk against past record, company figures, AI scan and AI review | `/api/desk/screen`, `company`, `ai/scan`, `ai/review` |
+| Sector performance `/sector-performance` | Sectors and industries over 9 periods, own returns or against NIFTY, by market value or equal weight, with their companies | `/api/desk/sectors` |
+| Forex pairs `/forex` | Currency strength; 57 pairs with search, favourites, trend, range, spread; smart-money chart with every strategy's performance in rupees | `/api/desk/fx/screen`, `fx/chart`, `fx/pair`, `fx/bridge`, `fx/sync` |
+| Forex screener `/forex-screener` | Strength meter, top gainers and losers, currency heatmap, strategy signals on 15m, 1H and 4H candles, ICT/SMC buy setups | `/api/desk/fx/market`, `fx/screen`, `fx/trades`, `ict` |
+| Forex backtester `/forex-backtest` | One strategy on saved candles with lots, spread, stop and target in pips, buy, sell or both; dollars and pips | `/api/desk/backtest` |
+| Forex calendar `/forex-calendar` | Major and medium events of the week in IST | `/api/x/forex-calendar` |
+| Strategies `/strategies` | The rules of every strategy; create your own | `/api/desk/strategies` |
+| Telegram bots `/telegram` | Up to 5 bots with their chats; each alert and Publish button chooses one | `/api/x/engine/telegram`, `telegram/publish` |
 
 ### Chain and open interest
 
@@ -92,6 +120,9 @@ The page tables refer to these by name.
 | Positions `/position-tracker` | Live P&L, Greeks and stress tests | `components/positions`, `lib/brokerPortfolio` | Broker portfolio, Chain, Candles |
 | Paper trading `/paper-trading` | Paper ledger with stops, targets, trailing and brackets | `lib/paperTrading.ts`, `server/engine/shared/paperCore.mjs` | Chain, `/ws`, engine |
 | Journal `/journal` | Tradebook import and statistics | `lib/journal` | Imported files, paper trades |
+| Portfolio `/portfolio` | Several share portfolios: holdings, tax term, capital gains tax, harvesting, alerts | `lib/portfolio`, `components/portfolio`, `server/engine/holdings.mjs`, `stockAlerts.mjs` | Imported files, broker holdings and trades, company tables; kept in the browser (`mc_portfolios_v1`) |
+| Portfolio reports `/portfolio-reports` | Eight standard tables with CSV | `lib/portfolio/reports.ts` | Portfolio |
+| Stock journal `/stock-journal` | Notes, rules and mistakes of share trades and their results | `lib/portfolio/journal.ts` | Portfolio; notes in the browser (`mc_stock_journal_v1`) |
 | Alerts `/alerts` | Price, IV, PCR and OI alerts; notification hub for every Telegram and webhook message | `lib/alerts`, `server/engine` | Chain, Ban list, `/api/x/oi-spurts`, engine |
 
 ### Learn and settings
@@ -101,6 +132,7 @@ The page tables refer to these by name.
 | Learn `/learn`, `/learn/:slug` | Lessons, quizzes and simulators | `components/learn` | Built in |
 | Ecosystem `/ecosystem` | Links to other Mr. Chartist products | `lib/brand` | Built in |
 | Broker settings `/broker-settings` | Keys, brokers, source health, recorder, Live trading switch | `lib/brokerConfig` | `/health`, `/api/broker-capabilities`, `/api/x/recorder/config` |
+| Service health `/service-health` | Running or down, and since when, for every service behind the app; checked every 15 minutes | `server/lib/serviceHealth.mjs` | `/api/x/service-health` |
 | Personalise `/personalise` | Accent, density, motion, start page, backup | `lib/preferences` | Browser storage |
 
 ## What runs without a page open

@@ -11,6 +11,9 @@ import type { ExpiryDate, OptionData, OptionLegData } from "@/lib/mockData";
 /** Where a value came from. "cache" = proxy last-good copy, "sample" = generated, never live. */
 export type DataSource = "dhan" | "nse" | "bse" | "yahoo" | "cache" | "sample";
 
+/** An option chain can also come from any connected broker, named by its id ("zerodha", "upstox", …). */
+export type ChainSource = DataSource | (string & Record<never, never>);
+
 /** Provenance attached to every hook result. */
 export interface SourceMeta {
   source: DataSource | "database" | "none";
@@ -52,7 +55,9 @@ export interface LiveOptionChainResult extends ParsedOptionChain {
   expiries: ExpiryDate[];
   /** ISO yyyy-mm-dd of the expiry this chain belongs to ("" when unknown). */
   expiry: string;
-  source: "dhan" | "nse";
+  source: ChainSource;
+  /** What a stale chain is, when "last saved copy" does not describe it. */
+  reason?: string;
   /** True when the proxy served a last-good copy (market closed or upstream failure). */
   afterHours: boolean;
   stale: boolean;
@@ -296,7 +301,7 @@ export interface ProxyHealthDTO {
     cachedTicks?: number;
     lastDisconnectCode?: number | null;
   };
-  /** Back-compat flags: sources.dhan is true when the proxy has Dhan credentials in .env. */
+  /** Back-compat flags: sources.dhan and sources.zerodha are true when the proxy has those credentials in .env. */
   sources?: Record<string, boolean>;
   /** Per-upstream last success / failure. */
   upstreams?: Record<string, HealthSourceDTO>;
@@ -338,6 +343,13 @@ export interface VixHistoryRow {
   open?: number;
   high?: number;
   low?: number;
+}
+
+/** One symbol of /api/x/lot-sizes; `month` reads "DEC-26". */
+export interface LotSizeRow {
+  symbol: string;
+  lotSize: number;
+  byMonth: Array<{ month: string; lotSize: number }>;
 }
 
 export interface BhavcopyFoRow {

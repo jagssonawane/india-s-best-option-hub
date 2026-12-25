@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { SessionMode } from "./useExpirySession";
 import { PageModeContext } from "./pageMode";
 import { touchHitArea } from "@/components/ui/touch-target";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 export function Panel({
   title,
@@ -89,7 +90,7 @@ export function ModeBadge({ mode, asOf, reason, source, section = false }: { mod
       <TooltipContent className="max-w-[280px] text-body-sm">
         <p className="font-semibold">{MODE_TEXT[mode]}</p>
         {asOf ? <p className="text-muted-foreground">As of {formatTimeIST(asOf, { seconds: true })}</p> : null}
-        {mode === "live" ? <p className="mt-1 text-muted-foreground">Live chain{source ? ` (${source.toUpperCase()})` : ""}, plus snapshots kept while this page is open.</p> : null}
+        {mode === "live" ? <p className="mt-1 text-muted-foreground">Live chain{source ? ` (${sourceDisplayName(source)})` : ""}, plus snapshots kept while this page is open.</p> : null}
         {mode === "recorded" ? <p className="mt-1 text-muted-foreground">Market closed or feed delayed. Showing snapshots recorded in this browser.</p> : null}
         {mode === "sample" ? <p className="mt-1 text-muted-foreground">Simulated session for illustration. Not market data.</p> : null}
         {mode === "empty" ? <p className="mt-1 text-muted-foreground">No snapshots were recorded in this browser for this session. History fills while the page is open in market hours.</p> : null}

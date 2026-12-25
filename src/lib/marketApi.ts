@@ -6,8 +6,9 @@
  */
 import type { ExpiryDate, IndexData } from "./mockData";
 import { getActiveBroker, getBrokerInfo } from "./brokerConfig";
-import { calendarDaysBetween, formatDateIST, getDividendYield, istDateString, normalizeExpiry, solveChainGreeks } from "@/lib/options";
+import { calendarDaysBetween, formatDateIST, getDividendYield, getLotSize, istDateString, normalizeExpiry, solveChainGreeks } from "@/lib/options";
 import { markOIChangeUnknown } from "@/lib/oiUtils";
+import { bhavcopyChains } from "@/lib/volatility/history";
 import {
   PROXY_BASE,
   dhanHeaders,
@@ -19,9 +20,11 @@ import {
   type ProxyEnvelope,
 } from "@/lib/api/proxyClient";
 import type {
+  BhavcopyFoRow,
   ChainMultiDTO,
   ColumnarCandlesDTO,
   DhanExpiryListDTO,
+  LotSizeRow,
   DhanOptionChainDTO,
   DhanOptionLegDTO,
   InstrumentMasterDTO,
@@ -129,13 +132,13 @@ export function encodeCredsHeader(values: Record<string, string>): string {
 }
 
 /** The active broker when it is an integrated non-Dhan broker (its data goes through /api/broker-proxy). */
-function activeOtherBroker(): { brokerId: string; values: Record<string, string> } | null {
+export function activeOtherBroker(): { brokerId: string; values: Record<string, string> } | null {
   const active = getActiveBroker();
   if (!active || active.brokerId === "dhan") return null;
   return getBrokerInfo(active.brokerId)?.integrated ? active : null;
 }
 
-async function fetchBrokerProxy<T>(broker: { brokerId: string; values: Record<string, string> }, endpoint: string, params: Record<string, string>): Promise<T> {
+export async function fetchBrokerProxy<T>(broker: { brokerId: string; values: Record<string, string> }, endpoint: string, params: Record<string, string>): Promise<T> {
   // proxyFetchJSON only attaches x-dhan-* headers; the broker's own keys travel in x-broker-credentials.
   if (!shouldTryProxy()) throw new Error("Proxy unreachable");
   const qp = new URLSearchParams({ broker: broker.brokerId, endpoint, ...params });
@@ -433,6 +436,51 @@ async function fetchNSEChain(symbol: string, expiry?: string): Promise<LiveOptio
   };
 }
 
+/**
+ * The listed strikes of a stock or NSE index with their closing prices and OI, from NSE's daily F&O
+ * file. Needs no keys. It is the last session's picture, so it is always marked stale.
+ */
+async function fetchDailyFile(symbol: string) {
+  const [{ data, meta }, lots] = await Promise.all([
+    proxyGet<BhavcopyFoRow[]>("/api/x/bhavcopy-fo", { symbol }, { timeoutMs: 60_000 }),
+    proxyGet<LotSizeRow[]>("/api/x/lot-sizes"),
+  ]);
+  const today = istDateString();
+  const listed = bhavcopyChains(data, symbol).filter((c) => c.expiry >= today);
+  // The proxy stamps the file 18:30 IST; its prices are from the 15:30 close.
+  const asOf = meta.asOf - 3 * 3_600_000;
+  const row = lots.data?.find((l) => l.symbol === symbol);
+  const solve = (day: (typeof listed)[number]): OptionDataExt[] => {
+    // The file counts OI in shares but volume in contracts; the app wants shares. No known lot: no volume.
+    const month = `${new Date(day.expiry).toLocaleString("en-US", { month: "short", timeZone: "UTC" }).toUpperCase()}-${day.expiry.slice(2, 4)}`; // "DEC-26"
+    const lot = row?.byMonth.find((m) => m.month === month)?.lotSize ?? row?.lotSize ?? getLotSize(symbol, day.expiry) ?? 0;
+    for (const l of day.chain.flatMap((r) => [r.ce, r.pe])) l.volume *= lot;
+    return solveChainGreeks(day.chain, { spot: day.underlying, expiry: day.expiry, q: getDividendYield(symbol), now: new Date(asOf) });
+  };
+  return { listed, asOf, solve, reason: `Closing prices of ${formatDateIST(asOf)} from NSE's daily F&O file` };
+}
+
+async function fetchDailyFileChain(symbol: string, expiry?: string): Promise<LiveOptionChainResult | null> {
+  const { listed, asOf, solve, reason } = await fetchDailyFile(symbol);
+  const wanted = expiry ? normalizeExpiry(expiry) || expiry : "";
+  const day = listed.find((c) => c.expiry === wanted) ?? listed[0];
+  if (!day) return null;
+  return {
+    chain: solve(day),
+    spotPrice: day.underlying,
+    totalCEOI: day.chain.reduce((s, r) => s + r.ce.oi, 0),
+    totalPEOI: day.chain.reduce((s, r) => s + r.pe.oi, 0),
+    expiries: toExpiryDates(listed.map((c) => c.expiry)),
+    expiry: day.expiry,
+    source: "nse",
+    afterHours: true,
+    stale: true,
+    cachedAt: null,
+    asOf,
+    reason,
+  };
+}
+
 /** Option chain from the active non-Dhan broker. Every broker module normalises to Dhan's shape. */
 async function fetchOtherBrokerChain(
   broker: { brokerId: string; values: Record<string, string> },
@@ -457,8 +505,7 @@ async function fetchOtherBrokerChain(
     ...parsed,
     expiries,
     expiry: normalizeExpiry(raw.expiry ?? expiry ?? "") || expiries[0]?.value || "",
-    // The chain parser and the UI only distinguish Dhan-shaped data from NSE data.
-    source: "dhan",
+    source: broker.brokerId,
     afterHours: !!raw.afterHours,
     stale,
     cachedAt: raw.cachedAt ?? null,
@@ -470,8 +517,8 @@ async function fetchOtherBrokerChain(
  * Live option chain. An active, integrated non-Dhan broker is tried first (that is the point of
  * connecting your own broker). Dhan is accepted only when it returns a non-empty chain. Stale
  * (last-good / after-hours) copies from the broker, Dhan and NSE are kept as fallbacks, and the
- * newest of them is returned (still marked stale) when no source answers fresh. Throws when every
- * source fails.
+ * newest of them is returned (still marked stale) when no source answers fresh. With no copy either,
+ * NSE's daily file gives the listed strikes at their closing prices. Throws when every source fails.
  */
 /**
  * Queue lane on the proxy's Dhan option-chain queue (1 request per 3 s): "focus" for the chain the
@@ -508,6 +555,8 @@ export async function fetchLiveOptionChain(symbol: string, expiry?: string, opts
   }
   const newest = newestStaleChain([broker, dhan, nse]);
   if (newest) return newest;
+  const daily = await fetchDailyFileChain(sym, expiry);
+  if (daily) return daily;
   throw nseError instanceof Error ? nseError : new Error(`No option chain available for ${sym}`);
 }
 
@@ -598,7 +647,16 @@ export async function fetchChainMulti(
     const q = getDividendYield(data.symbol || symbol);
     data.expiries = data.expiries.map((e) => ({ ...e, chain: solveChainGreeks(e.chain, { spot: data.spot, expiry: e.expiry, q }) }));
   }
-  return { data, meta: env.meta };
+  if (data) return { data, meta: env.meta };
+  // No live chain: the closing prices, like fetchLiveOptionChain. The proxy also stops at 8 expiries.
+  const sym = symbol.toUpperCase();
+  const daily = await fetchDailyFile(sym).catch(() => null);
+  const wanted = daily?.listed.filter((c, i) => (exp === "all" ? i < 8 : !exp || exp === "next3" ? i < 3 : exp.split(",").includes(c.expiry))) ?? [];
+  if (!daily || !wanted.length || signal?.aborted) return { data, meta: env.meta };
+  return {
+    data: { symbol: sym, spot: wanted[0].underlying, expiries: wanted.map((c) => ({ expiry: c.expiry, chain: daily.solve(c) })) },
+    meta: { source: "nse", asOf: daily.asOf, stale: true, reason: daily.reason },
+  };
 }
 
 // ── Indices, status, F&O lists ──

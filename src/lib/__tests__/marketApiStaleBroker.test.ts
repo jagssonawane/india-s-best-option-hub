@@ -8,7 +8,7 @@ vi.mock("@/lib/brokerConfig", async (orig) => ({
   getDhanCredentials: () => null,
 }));
 
-import { fetchLiveOptionChain } from "@/lib/marketApi";
+import { fetchChainMulti, fetchLiveOptionChain } from "@/lib/marketApi";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 
@@ -55,6 +55,7 @@ describe("fetchLiveOptionChain keeps a stale broker chain as a fallback", () => 
       }),
     );
     const r = await fetchLiveOptionChain("NIFTY");
+    expect(r.source).toBe("zerodha");
     expect(r.stale).toBe(true);
     expect(r.afterHours).toBe(true);
     expect(r.cachedAt).toBe(BROKER_CACHED_AT);
@@ -92,6 +93,34 @@ describe("fetchLiveOptionChain keeps a stale broker chain as a fallback", () => 
     expect(r.cachedAt).toBe(BROKER_CACHED_AT);
     expect(r.stale).toBe(true);
     expect(r.afterHours).toBe(true);
+  });
+
+  it("uses the listed strikes of NSE's daily file when no source has a chain", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-23T11:00:00Z"), toFake: ["Date"] });
+    const row = (expiry: string, strike: number, type: string, close: number, oi: number, volume = 3) => ({ symbol: "RELIANCE", expiry, strike, type, close, settle: close, oi, chgOi: 500, volume, underlyingClose: 1235 });
+    const data = [
+      row("2026-12-22", 1230, "CE", 5, 500), // expired
+      ...[1200, 1220, 1230, 1240, 1260].flatMap((k, i) => [row("2026-12-29", k, "CE", 40 - 8 * i, 1000 + 500 * i), row("2026-12-29", k, "PE", 5 + 8 * i, 1500)]),
+      row("2027-01-25", 1240, "CE", 30, 500),
+      row("2026-12-29", 0, "FUT", 1236, 24_000_000),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/api/x/bhavcopy-fo") ? json({ data, meta: { source: "nse", asOf: Date.parse("2026-12-22T18:30:00+05:30"), stale: false } }) : url.includes("/api/x/lot-sizes") ? json({ data: [{ symbol: "RELIANCE", lotSize: 500, byMonth: [{ month: "DEC-26", lotSize: 250 }] }], meta: { source: "nse", asOf: 1, stale: false } }) : json({ error: "down" }, 502))));
+    try {
+      const r = await fetchLiveOptionChain("RELIANCE");
+      expect(r.chain.map((c) => c.strikePrice)).toEqual([1200, 1220, 1230, 1240, 1260]);
+      expect(r).toMatchObject({ source: "nse", stale: true, expiry: "2026-12-29", spotPrice: 1235, asOf: Date.parse("2026-12-22T15:30:00+05:30") });
+      expect(r.expiries.map((e) => e.value)).toEqual(["2026-12-29", "2027-01-25"]);
+      expect(r.chain[0].ce).toMatchObject({ ltp: 40, oi: 1000, volume: 750 }); // 3 contracts of the December lot
+      expect(r.reason).toContain("22 Dec 2026");
+      expect((await fetchLiveOptionChain("RELIANCE", "2027-01-25")).chain).toHaveLength(1);
+      const multi = await fetchChainMulti("RELIANCE", "next3");
+      expect(multi.data).toMatchObject({ symbol: "RELIANCE", spot: 1235 });
+      expect(multi.data?.expiries.map((e) => e.expiry)).toEqual(["2026-12-29", "2027-01-25"]);
+      expect(multi.meta).toMatchObject({ source: "nse", stale: true, reason: expect.stringContaining("22 Dec 2026") });
+      expect((await fetchChainMulti("RELIANCE", ["2027-01-25"])).data?.expiries).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("still throws when every source fails", async () => {

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Info, type LucideIcon } from "lucide-react";
+import { TourButton } from "@/components/tour/TourButton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { touchHitArea } from "@/components/ui/touch-target";
 import { ROUTE_GROUPS } from "@/lib/routes";
@@ -54,6 +55,8 @@ export interface PageHeaderProps {
    * line with a smaller h1, an ⓘ popover holding the description, the source tag and the actions.
    */
   variant?: "full" | "compact";
+  /** Which guided tour the Tour button starts, when the page has more than one view. Default: the page's own. */
+  tour?: string;
   className?: string;
 }
 
@@ -139,7 +142,7 @@ function AboutPopover({ title, children }: { title: string; children: ReactNode 
  * actions, so the table, chart or builder below starts high on the screen. The toolbar fades the
  * title in once this scrolls away, as with the full header.
  */
-function CompactHeader({ title, description, actions, source, quote, className }: PageHeaderProps) {
+function CompactHeader({ title, description, actions, source, quote, tour, className }: PageHeaderProps) {
   return (
     <header
       data-page-header=""
@@ -154,6 +157,7 @@ function CompactHeader({ title, description, actions, source, quote, className }
             </h1>
             {description ? <AboutPopover title={title}>{description}</AboutPopover> : null}
           </div>
+          <TourButton tour={tour} />
           {source ? (
             <div data-page-source="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-body-sm">
               {source}
@@ -185,10 +189,11 @@ export function PageHeader({
   source,
   quote,
   variant = "full",
+  tour,
   className,
 }: PageHeaderProps) {
   if (variant === "compact") {
-    return <CompactHeader title={title} description={description} actions={actions} source={source} quote={quote} className={className} />;
+    return <CompactHeader title={title} description={description} actions={actions} source={source} quote={quote} tour={tour} className={className} />;
   }
   const context = eyebrow && !SECTION_NAMES.has(eyebrow) ? eyebrow : null;
   return (
@@ -211,6 +216,7 @@ export function PageHeader({
             {Icon && showIcon ? <Icon className="h-5 w-5 shrink-0 text-primary-ink" strokeWidth={1.75} aria-hidden="true" /> : null}
             <span className="min-w-0 break-words">{title}</span>
           </h1>
+          <TourButton tour={tour} className="max-sm:self-start" />
           {source ? <div className="flex flex-wrap items-center gap-2 text-body-sm">{source}</div> : null}
         </div>
         {quote ? <QuoteLine quote={quote} /> : null}

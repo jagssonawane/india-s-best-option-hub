@@ -28,7 +28,7 @@ import { getMarketSession, type MarketSession } from "@/lib/options/time";
 import { useDocumentHidden } from "./useOrdersPollInterval";
 
 export const BROKER_POLL_MS = 15_000;
-const IN_SESSION: ReadonlySet<MarketSession> = new Set<MarketSession>(["pre-open", "open", "closing"]);
+const IN_SESSION: ReadonlySet<MarketSession> = new Set<MarketSession>(["pre-open", "open"]);
 
 /** The poll interval: 15 s in session with the tab visible, else none. */
 export function brokerPollInterval(o: { session: MarketSession; hidden: boolean; noCredentials: boolean }): number | false {

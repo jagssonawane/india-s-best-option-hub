@@ -1,0 +1,298 @@
+"""python -m pytest -q  (no network, no MetaTrader, no AI key needed)"""
+import json
+import sys
+import types
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import ai
+import backtest
+import fx
+import ict
+import market
+import rules
+import screen
+import sectors
+
+
+def stock(sym, strat=None, **k):
+    return {"sym": sym, "turnover_cr": 100, "rsi": 50, "signals": [{"strat": strat}] if strat else [], **k}
+
+
+def plan(**k):
+    return ai.Plan(**{"strategies": [], "match": "any", "rules": [], "sort": "rsi", "descending": True, "explanation": "", "not_covered": [], **k})
+
+
+def test_plan_filters_sorts_and_counts_each_step():
+    rows = [stock("A", "Bull flag", rsi=30), stock("B", "Bull flag", rsi=60), stock("C", rsi=70), stock("D", "Bull flag", rsi=None)]
+    got, steps, _ = ai.apply(plan(strategies=["Bull flag"], rules=[ai.Rule(field="rsi", op="<=", value=65)]), rows)
+    assert [r["sym"] for r in got] == ["B", "A"]            # C has no setup, D has no RSI
+    assert [s["left"] for s in steps] == [4, 3, 2]
+
+
+def test_company_rules_leave_out_stocks_without_figures_and_say_so():
+    rows = [stock("A"), stock("B"), stock("C")]
+    figures = lambda syms: {"A": {"de": 0.2}, "B": {"de": 3}, "C": None}
+    got, _, notes = ai.apply(plan(rules=[ai.Rule(field="de", op="<=", value=0.5)]), rows, figures)
+    assert [r["sym"] for r in got] == ["A"] and "1 of 3" in notes[0]
+
+
+def test_a_plan_cannot_name_an_unknown_strategy_or_field():
+    with pytest.raises(ValueError):
+        plan(strategies=["Buy everything"])
+    with pytest.raises(ValueError):
+        ai.Rule(field="__class__", op=">=", value=1)
+
+
+def test_a_sentence_with_a_number_of_its_own_is_dropped():
+    known = ai._numbers('{"P/E": 111.3, "win": 61.5, "price": 146949.0}')
+    assert ai.grounded("P/E 111.3 and a 62% win rate; market cap ₹1,46,949", known)
+    assert not ai.grounded("Could reach ₹3,500", known)
+
+
+def series(closes, spread=10):
+    i = pd.date_range("2026-01-05", periods=len(closes), freq="1h", tz="EET")
+    c = np.array(closes, float)
+    o = np.r_[c[0], c[:-1]]
+    return pd.DataFrame({"open": o, "high": np.maximum(o, c) + 0.0001, "low": np.minimum(o, c) - 0.0001, "close": c, "volume": 1, "spread": spread}, index=i)
+
+
+def run(monkeypatch, closes, at=70, stop=1.09, **k):
+    d = series(closes, **k)
+    n = len(d)
+    f = {"n": n, "dup": np.ones(n, bool), **{a: d[b].values for a, b in (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))}}
+    sig = np.zeros(n, bool)
+    sig[at] = True
+    monkeypatch.setitem(fx.STRATS, "test", lambda g: (sig if g is f else np.zeros(n, bool), np.full(n, stop)))
+    return fx.trades(d, f, f | {}, "test", 0.00001)
+
+
+def test_forex_trade_reaches_two_r_less_the_spread(monkeypatch):
+    t, = run(monkeypatch, [1.1] * 75 + [1.13] * 20)
+    assert t["status"] == "CLOSED" and t["R"] == pytest.approx(2 - 0.0001 / 0.01) and t["target"] == pytest.approx(1.12)
+
+
+def test_forex_stop_costs_one_r_and_the_spread(monkeypatch):
+    t, = run(monkeypatch, [1.1] * 72 + [1.07] * 20)
+    assert t["R"] == pytest.approx(-1.01) and t["p_out"] == pytest.approx(1.09)
+
+
+def test_forex_sides_and_own_distances(monkeypatch):
+    up = [1.1] * 75 + [1.13] * 20
+    d = series(up)
+    n = len(d)
+    f = {"n": n, "dup": np.ones(n, bool), **{a: d[b].values for a, b in (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))}}
+    fm = {"n": n, "dup": np.ones(n, bool), "o": -f["o"], "h": -f["l"], "l": -f["h"], "c": -f["c"]}
+    monkeypatch.setitem(fx.STRATS, "test", lambda g: (np.arange(n) == 70, np.full(n, -9.0)))
+    go = lambda **k: fx.trades(d, f, fm, "test", 0.00001, **k)
+    buy, = go(only=1, spread=0.0002, sl=0.0050, tp=0.0100)
+    sell, = go(only=-1, spread=0.0002, sl=0.0050, tp=0.0100)
+    assert buy["target"] == pytest.approx(1.11) and buy["R"] == pytest.approx((0.0100 - 0.0002) / 0.0050)
+    assert sell["stop"] == pytest.approx(1.105) and sell["R"] < -1
+    monkeypatch.setattr(fx, "meta", lambda: None)
+    t, = backtest.in_money([{**buy, "sym": "EURUSD"}], 0.5)
+    assert t["pips"] == pytest.approx(98) and t["usd"] == pytest.approx(490)      # half a lot is 5 dollars a pip
+    monkeypatch.setattr(fx, "load", lambda sym, tf: series([150.0] * 5) if sym == "USDJPY" else None)
+    t, = backtest.in_money([{**buy, "sym": "EURJPY", "p_in": 160.0, "stop": 159.5, "R": 1.0}], 1)
+    assert t["pips"] == pytest.approx(50) and t["usd"] == pytest.approx(0.5 * 100_000 / 150)
+    assert backtest.report([[{**t, "sym": "EURJPY"}]])["cash"]["net"] == round(t["usd"], 2)
+
+
+def test_forex_signal_on_the_last_candle_waits_and_a_tiny_stop_is_no_trade(monkeypatch):
+    assert run(monkeypatch, [1.1] * 80, at=79)[0]["status"] == "SIGNAL"
+    assert run(monkeypatch, [1.1] * 80, stop=1.0999) == []
+
+
+def test_currency_strength_counts_both_sides():
+    rows = [{"group": "Major", "base": "EUR", "quote": "USD", "d1": 1.0}, {"group": "Major", "base": "USD", "quote": "JPY", "d1": 0.5}, {"group": "Metal", "base": "XAU", "quote": "USD", "d1": 9}]
+    assert fx.strength(rows, "d1") == {"EUR": 1.0, "USD": -0.25, "JPY": -0.5}
+
+
+def test_sync_never_starts_a_closed_metatrader(monkeypatch):
+    monkeypatch.setattr(fx, "terminal_open", lambda: False)
+    monkeypatch.setattr(fx, "PY", fx.HERE / "pairs.json")
+    monkeypatch.setattr(fx, "WINE", str(fx.HERE / "pairs.json"))
+    monkeypatch.setattr(fx, "_sync", lambda: pytest.fail("started"))
+    assert fx.sync()["problem"] == "mt5-closed"
+
+
+def copier(monkeypatch, tmp_path, lines, **k):
+    """fx._sync with a plain Python script in MetaTrader's place."""
+    (tmp_path / "mt5_sync.py").write_text(lines)
+    monkeypatch.setattr(fx, "HERE", tmp_path)
+    monkeypatch.setattr(fx, "WINE", sys.executable)
+    monkeypatch.setattr(fx, "PY", "-u")
+    monkeypatch.setattr(fx, "SYNC", {"running": True, "problem": None, "done": 0, "total": 0})
+    for a, b in k.items():
+        monkeypatch.setattr(fx, a, b)
+    fx._sync()
+    return fx.SYNC
+
+
+def test_sync_counts_pairs_and_passes_on_the_reason_it_failed(monkeypatch, tmp_path):
+    assert copier(monkeypatch, tmp_path, "print('1/3'); print('2/3')") == {"running": False, "problem": None, "done": 2, "total": 3}
+    assert copier(monkeypatch, tmp_path, "import sys; sys.exit('MetaTrader did not answer')")["problem"] == "MetaTrader did not answer"
+
+
+def test_sync_runs_as_long_as_pairs_arrive_and_stops_when_they_do_not(monkeypatch, tmp_path):
+    got = copier(monkeypatch, tmp_path, "import time\nfor i in range(6): print(f'{i}/6'); time.sleep(0.5)", STALLED=2)
+    assert got["done"] == 5 and got["problem"] is None
+    got = copier(monkeypatch, tmp_path, "import time; print('1/6'); time.sleep(30)", STALLED=1)
+    assert got["done"] == 1 and "stopped sending" in got["problem"]
+
+
+def test_an_open_chart_copies_its_own_pair_and_waits_after_no_answer(monkeypatch, tmp_path):
+    (tmp_path / "meta.json").write_text(json.dumps({"synced": 1, "server": "Demo", "pairs": {"EURUSD": {"broker": "EURUSD.x", "digits": 5}}}))
+    script = "import sys, json\nfor line in iter(sys.stdin.readline, ''):\n    open(sys.argv[2] + '/asked', 'a').write(line)\n    print('ok')"
+    (tmp_path / "mt5_sync.py").write_text(script)
+    for a, b in {"HERE": tmp_path, "ROOT": tmp_path, "WINE": sys.executable, "PY": tmp_path / "meta.json", "LIVE": {"proc": None, "timer": None, "retry": 0}, "terminal_open": lambda: True}.items():
+        monkeypatch.setattr(fx, a, b)
+    # WINE runs PY with the script as argument; here Python runs the script itself.
+    real = fx.subprocess.Popen
+    monkeypatch.setattr(fx.subprocess, "Popen", lambda cmd, **k: real([cmd[0], "-u", *cmd[2:]], **k))
+    assert fx.fresh("GBPUSD", "1m") == "not-synced"
+    assert fx.fresh("EURUSD", "1m") is None and fx.fresh("EURUSD", "5m") is None
+    proc = fx.LIVE["proc"]
+    assert [json.loads(x) for x in (tmp_path / "asked").read_text().splitlines()] == [["EURUSD", "EURUSD.x", "1m"], ["EURUSD", "EURUSD.x", "5m"]]
+    fx._idle()
+    assert proc.poll() == 0 and fx.LIVE["proc"] is None
+    (tmp_path / "mt5_sync.py").write_text("import sys; sys.exit('no')")
+    assert fx.fresh("EURUSD", "1m") == "mt5-no-answer" and fx.LIVE["retry"] > 0
+    monkeypatch.setattr(fx.subprocess, "Popen", lambda *a, **k: pytest.fail("asked again at once"))
+    assert fx.fresh("EURUSD", "1m") == "mt5-no-answer"
+    monkeypatch.setattr(fx, "terminal_open", lambda: False)
+    assert fx.fresh("EURUSD", "1m") == "mt5-closed"
+
+
+def test_every_pair_is_saved_as_it_arrives(monkeypatch, tmp_path):
+    bar = {"time": 1, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "tick_volume": 1, "spread": 1}
+    def rates(name, *_):
+        if name == "EURGBP":
+            raise KeyboardInterrupt                                # the copy is stopped at the second pair
+        return [bar]
+    ns = types.SimpleNamespace
+    mt5 = ns(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, initialize=lambda timeout: True, shutdown=lambda: None, symbol_select=lambda n, _: n != "USDTRY",
+             copy_rates_from_pos=rates, account_info=lambda: ns(server="Demo"), symbol_info=lambda n: ns(digits=5, trade_contract_size=100000, point=0.00001, spread=1))
+    monkeypatch.setitem(sys.modules, "MetaTrader5", mt5)
+    monkeypatch.delitem(sys.modules, "mt5_sync", raising=False)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    import mt5_sync
+    pairs = tmp_path / "pairs.json"
+    pairs.write_text(json.dumps([{"sym": s, "group": g, "broker": [s]} for s, g in (("USDTRY", "Exotic"), ("EURGBP", "Cross"), ("EURUSD", "Major"))]))
+    with pytest.raises(KeyboardInterrupt):
+        mt5_sync.main(str(pairs), str(tmp_path))
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    assert list(meta["pairs"]) == ["EURUSD"] and meta["absent"] == ["USDTRY"] and (tmp_path / "60m" / "EURUSD.csv").exists()
+
+
+def test_ai_status_names_the_model_and_never_the_key(monkeypatch):
+    monkeypatch.setattr(ai, "settings", lambda: {"session_title_model": "groq:some/model", "GROQ_API_KEY": "secret"})
+    monkeypatch.delenv("DESK_AI_MODEL", raising=False)
+    monkeypatch.setattr(ai, "listed", lambda url, key: ["some/model"])
+    assert ai.status() == {"model": "some/model", "url": "https://api.groq.com", "problem": None}
+    monkeypatch.setattr(ai, "listed", lambda url, key: ["another"])
+    assert "no longer offers" in ai.status()["problem"]
+    monkeypatch.setattr(ai, "settings", lambda: {})
+    assert ai.status() == {"model": None, "url": None, "problem": "ai-not-configured"}
+
+
+def test_company_figures_come_from_clickhouse_and_the_rest_from_stockdb(monkeypatch):
+    import company
+
+    class Reply:
+        __enter__ = lambda s: s
+        __exit__ = lambda *a: None
+        read = lambda s: json.dumps(["AAA", 20.128, 10, 0.5, 5, None, 16, 3, 1.2, 44, 110, 90, 130]).encode()
+
+    asked = []
+    monkeypatch.setenv("CLICKHOUSE_URL", "http://db")
+    monkeypatch.setattr(company.urllib.request, "urlopen", lambda req, timeout: asked.append(req.data.decode()) or Reply())
+    monkeypatch.setattr(company, "from_stockdb", lambda s: {"roe": 1})
+    got = company.many(["AAA", "BBB", "X' OR 1"])
+    assert "'AAA','BBB')" in asked[0] and "OR 1" not in asked[0]
+    assert got["AAA"] == {"roe": 20.13, "margin": 10, "de": 0.5, "sales_growth": 5, "profit_growth": None, "fpe": 16, "pb": 3, "div_yield": 1.2, "analysts": {"n": 44, "mean": 110, "low": 90, "high": 130}}
+    assert got["BBB"] == {"roe": 1}
+    monkeypatch.delenv("CLICKHOUSE_URL")
+    assert company.one("AAA") == {"roe": 1}
+
+
+def test_company_columns_match_the_fields():
+    import company
+    assert len(company.COLUMNS.split(", ")) == len(company.FIELDS) + 4
+
+
+# ---- own strategies, market, backtest, ICT, sectors
+
+OWN = {"name": "My cross", "market": "fx", "conditions": [{"left": "c", "op": "cross_up", "right": "ema20"}, {"left": "rsi", "op": ">", "right": 50}], "stop": {"kind": "low", "x": 3}}
+
+
+def test_own_strategies_are_checked_saved_and_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(rules, "FILE", tmp_path / "s.json")
+    for bad in ({**OWN, "name": "BOS"}, {**OWN, "conditions": []}, {**OWN, "conditions": [{"left": "c", "op": ">", "right": 5}]}, {**OWN, "conditions": [{"left": "rsi", "op": ">", "right": "c"}]},
+                {**OWN, "conditions": [{"left": "__class__", "op": ">", "right": 5}]}, {**OWN, "stop": {"kind": "low", "x": 4}}, {**OWN, "stop": {"kind": "atr", "x": float("nan")}}):
+        with pytest.raises(RuntimeError):
+            rules.save(bad)
+    s = rules.save(OWN)
+    rules.save({**OWN, "id": s["id"], "name": "Renamed"})
+    assert [x["name"] for x in rules.own()] == ["Renamed"] and "Renamed" in rules.strategies("fx") and "Renamed" not in rules.strategies("swing")
+    assert rules.words(rules.own()[0]) == "Close crosses above EMA 20 and RSI 14 is above 50. Stop under the low of 3 candles."
+    rules.remove(s["id"])
+    assert rules.own() == []
+
+
+def test_an_own_strategy_fires_on_the_cross_with_its_stop_under_the_lows():
+    f = {"n": 4, "c": np.array([1.0, 1, 3, 4]), "ema20": np.array([2.0, 2, 2, 2]), "rsi": np.array([60.0, 60, 60, 60]), "l": np.array([0.9, 0.8, 2.5, 3.5]), "atr": np.ones(4)}
+    sig, stop = rules.compile_(OWN)(f)
+    assert sig.tolist() == [False, False, True, False] and stop[2] == pytest.approx(0.7)
+
+
+def test_every_built_in_strategy_has_its_logic_in_words():
+    assert [s["name"] for s in rules.listing()["strategies"] if not s["id"] and len(s["logic"]) < 30] == []
+
+
+def test_a_currency_is_strong_when_it_gains_as_base_and_as_quote():
+    rows = [{"base": "EUR", "quote": "USD", "v": 2}, {"base": "USD", "quote": "JPY", "v": -1}, {"base": "USD", "quote": "MXN", "v": 50}]
+    assert market.average(rows, lambda r: r["v"]) == {"USD": -1.5, "EUR": 2, "JPY": 1}
+
+
+def test_a_move_is_measured_against_earlier_moves_only():
+    c = np.r_[np.tile([100.0, 101], 40), 110]
+    chg, z = market.moves(c, 1, 60)
+    assert chg == pytest.approx(110 / 101 * 100 - 100) and z > 5
+
+
+def test_backtest_report_orders_the_worst_fall_by_the_day_trades_closed():
+    t = lambda sym, i, o, r: {"sym": sym, "side": 1, "status": "CLOSED", "t_in": i, "t_out": o, "p_in": 1, "stop": 0.5, "target": 2, "R": r}
+    r = backtest.report([[t("AAA", 1, 90 * 86400, -1)] + [t("AAA", 2 + i, (3 + i) * 86400, 1) for i in range(20)], []])
+    assert r["summary"]["totR"] == 19 and r["summary"]["dd"] == 1 and r["curve"][-1][1] == 19 and [m for m, _ in r["months"]] == ["1970-01", "1970-04"]
+
+
+def test_sweep_needs_a_close_back_above_the_low_and_an_uptrend():
+    n = 5
+    f = {"n": n, "o": np.full(n, 10.0), "h": np.full(n, 11.0), "l": np.array([9.0, 9, 9, 9, 7]), "c": np.array([10.0, 10, 10, 10, 10.5]), "atr": np.ones(n), "day": np.zeros(n, int), "body": np.full(n, 0.5), "rng": np.full(n, 2.0),
+         "swl": np.full(n, 8.0), "swh": np.full(n, 20.0)}
+    assert ict.fired(f, True) == (["Liquidity sweep"], pytest.approx(6.9))
+    assert ict.fired(f, False) is None
+
+
+def test_baskets_weigh_by_value_at_the_start_and_yearly_returns_are_per_year():
+    y = pd.Series([1.0, 1.0], index=pd.to_datetime(["2026-01-01", "2026-12-01"]))
+    row = lambda g, m: {"mcap": m, "year": y, "growth": {k: g for k in sectors.PERIODS}}
+    rows = [row(2.0, 200), row(1.0, 100)]                  # both were worth 100 at the start
+    assert sectors.basket(rows, True)["m1"] == 50 and sectors.basket(rows, False)["m1"] == 50
+    assert sectors.basket([row(4.0, 1)], False)["y2"] == 100 and sectors.basket([row(4.0, 1)], False)["y1"] == 300
+    young = {**row(2.0, 200), "growth": {k: None for k in sectors.PERIODS}}
+    assert sectors.basket([young, young, row(2.0, 1)], True)["y5"] is None          # one of three is not a sector
+
+
+def test_own_swing_strategy_is_screened(monkeypatch):
+    mine = {"name": "Mine", "market": "swing", "conditions": [{"left": "c", "op": ">", "right": "o"}], "stop": {"kind": "bars", "x": 1}}
+    monkeypatch.setattr(rules, "own", lambda: [mine, {**mine, "name": "Forex one", "market": "fx"}])
+    own = screen._own()
+    assert list(own) == ["Mine"]
+    n = 10
+    f = {"n": n, "o": np.full(n, 100.0), "c": np.full(n, 101.0), "h": np.full(n, 102.0), "l": np.full(n, 99.0), "atr": np.full(n, 1.0)}
+    monkeypatch.setattr(screen.S, "STRATS", {})
+    assert [(s["strat"], s["kind"], s["past"]) for s in screen.signals(f, {}, "X", own)] == [("Mine", "own", None)]

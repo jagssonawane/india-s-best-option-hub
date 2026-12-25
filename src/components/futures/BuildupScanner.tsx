@@ -86,7 +86,7 @@ export function BuildupScanner({ rows, onSelect }: BuildupScannerProps) {
         <ScrollRegion label="Build-up scanner table">
           <table className="w-full min-w-[560px] border-collapse text-body">
             <caption className="sr-only">
-              Near-month stock futures by build-up. Select a symbol to open its futures.
+              Stock futures by build-up: near-month price, open interest of all expiries. Select a symbol to open its futures.
             </caption>
             <thead>
               <tr className="border-b border-separator-strong text-label text-muted-foreground">

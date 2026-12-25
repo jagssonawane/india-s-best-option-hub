@@ -145,6 +145,8 @@ export interface FuturesView {
   totalOi: number;
   totalChgOi: number;
   totalOiChgPct: number | null;
+  /** Near price against the OI of all expiries: before expiry the near month empties by rolling, which is no unwinding. */
+  buildup: Buildup | null;
   /** Share of futures OI in the next and far months, percent. */
   rolloverPct: number | null;
   rollCost: RollCost | null;
@@ -221,6 +223,7 @@ export function buildFuturesView(day: FuturesDay, prev?: FuturesDay | null): Fut
   const prevTotal = totalOi - totalChgOi;
   const near = series[0];
   const next = series[1];
+  const totalOiChgPct = prevTotal > 0 ? round((totalChgOi / prevTotal) * 100, 2) : null;
   return {
     symbol: day.symbol,
     date: day.date,
@@ -228,7 +231,8 @@ export function buildFuturesView(day: FuturesDay, prev?: FuturesDay | null): Fut
     series,
     totalOi,
     totalChgOi,
-    totalOiChgPct: prevTotal > 0 ? round((totalChgOi / prevTotal) * 100, 2) : null,
+    totalOiChgPct,
+    buildup: near && near.priceChgPct !== null && totalOiChgPct !== null ? classifyBuildup(near.priceChgPct, totalOiChgPct, BUILDUP_EPS_PCT) : null,
     rolloverPct: rolloverPct(series.map((s) => s.oi)),
     rollCost: near && next ? rollCost(near.price, next.price, near.expiry, next.expiry) : null,
     tradingDte: near ? Math.max(0, tradingDaysBetween(day.date, near.expiry)) : null,

@@ -358,7 +358,7 @@ describe("daily market brief", () => {
     expect(eventsLine({ ...base, now: SAT }).value).toBe("Weekend");
     const mon = eventsLine(base);
     expect(mon.value).toBe("No expiry");
-    expect(mon.detail).toMatch(/Next NIFTY weekly expiry 27 Oct/);
+    expect(mon.detail).toMatch(/Next NIFTY monthly expiry 27 Oct/);
   });
 
   it("builds seven linked lines and a one-sentence headline", () => {

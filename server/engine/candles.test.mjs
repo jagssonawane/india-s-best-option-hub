@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCandleSources, tvPath } from "./candleSources.mjs";
+import { TV_MAX_CANDLES, createCandleSources, tvPath } from "./candleSources.mjs";
 import { splitOf } from "./candleStore.mjs";
 import { createCandleSync, pickDays, runKey } from "./candleSync.mjs";
 
@@ -34,7 +34,7 @@ describe("candle job helpers", () => {
   });
 
   it("writes symbols the way TradingView does", () => {
-    expect([tvPath("M&M"), tvPath("BAJAJ-AUTO"), tvPath("SENSEX"), tvPath("LTIM")]).toEqual(["NSE/M_M", "NSE/BAJAJ_AUTO", "BSE/SENSEX", "NSE/LTM"]);
+    expect([tvPath("M&M"), tvPath("BAJAJ-AUTO"), tvPath("SENSEX"), tvPath("LTIM")]).toEqual(["NSE/M%26M", "NSE/BAJAJ_AUTO", "BSE/SENSEX", "NSE/LTM"]);
   });
 });
 
@@ -56,7 +56,7 @@ function setup({ at = "2026-12-04T16:05", tv = async () => [], yahoo, zerodha = 
   const daily = ["2026-10-30", ...days].map((d) => ({ ...session(d)[0] }));
   const sources = {
     hasZerodha: () => !!zerodha,
-    zerodha: zerodha ?? (async () => []),
+    brokers: () => (zerodha ? [{ id: "zerodha", load: zerodha }] : []),
     tradingview: vi.fn(tv),
     yahoo: vi.fn(async (s, interval, from, to) => (interval === "1d" ? daily : yahoo ? yahoo(interval, from, to) : [])),
   };
@@ -93,14 +93,22 @@ describe("candle job", () => {
     expect(sync.status().note).toBeNull(); // too few refusals to call it off
   });
 
-  it("asks TradingView for a daily candle Yahoo leaves empty", async () => {
-    const { sync, store, sources } = setup({ tv: async (_s, interval) => (interval === "1d" ? [session("2026-12-02")[0], { ...session("2026-12-04")[0], high: 101 }] : []) });
-    const yahoo = sources.yahoo.getMockImplementation();
-    sources.yahoo.mockImplementation(async (s, ...a) => (await yahoo(s, ...a)).slice(0, s === "AAA" ? -1 : undefined));
+  it("takes daily candles from TradingView, and from the others only what it lacks", async () => {
+    const all = ["2026-11-02", "2026-12-01", "2026-12-02", "2026-12-04"].map((d) => ({ ...session(d)[0], high: 101 }));
+    const { sync, store, sources } = setup({ tv: async (s, interval) => (interval === "1d" ? all.slice(0, s === "AAA" ? -1 : undefined) : []) });
     await sync.fill();
-    expect(sources.tradingview.mock.calls.filter(([, i]) => i === "1d").map(([s]) => s)).toEqual(["AAA"]);
-    const saved = store.saveDaily.mock.calls[0][0].find((x) => x.symbol === "AAA").bars;
-    expect(saved.at(-1)).toMatchObject({ day: "2026-12-04", high: 101 });
+    expect(sources.yahoo.mock.calls.filter(([, i]) => i === "1d").map(([s]) => s)).toEqual(["AAA"]);
+    const saved = store.saveDaily.mock.calls[0][0].find((x) => x.symbol === "AAA");
+    expect(saved.source).toBe("tradingview");
+    expect(saved.bars.slice(-2)).toMatchObject([{ day: "2026-12-02", high: 101 }, { day: "2026-12-04", high: 100 }]);
+  });
+
+  it("fills finished days from TradingView before a connected broker", async () => {
+    const days = ["2026-12-01", "2026-12-02", "2026-12-04"];
+    const zerodha = vi.fn(async (_s, interval) => (interval === "1m" ? days.flatMap((d) => session(d)) : []));
+    const { sync, store } = setup({ zerodha, tv: async (_s, interval) => (interval === "1m" ? session("2026-12-04") : []) });
+    await sync.fill();
+    expect(store.saveMinutes.mock.calls.map(([[e]]) => [e.source, e.days.length])).toEqual([["tradingview", 1], ["zerodha", 2]]);
   });
 
   it("puts old prices on the scale after a split, each table by its own prices", async () => {
@@ -109,7 +117,28 @@ describe("candle job", () => {
     expect(store.rescale.mock.calls).toEqual([["candles_1d", "AAA", { factor: 0.5, until: "2026-11-02" }]]);
   });
 
-  it("reads today's finished minutes, Zerodha before Yahoo", async () => {
+  it("does not go back to the old scale when TradingView has not adjusted for a split", async () => {
+    // BOSCHLTD, 24 Dec 2026: 54,735 then 2,815. Yahoo's series, here at 20, has no gap.
+    const tv = async (_s, interval) => (interval === "1d" ? ["2026-10-30", "2026-11-02", "2026-12-01"].map((d, i) => ({ ...session(d)[0], ...(i < 2 ? { open: 2000, high: 2000, low: 2000, close: 2000 } : {}) })) : []);
+    const { sync, store, sources } = setup({ tv });
+    await sync.fill();
+    expect(store.rescale).not.toHaveBeenCalled();
+    expect(store.saveDaily.mock.calls[0][0].map((g) => g.source)).toEqual(["yahoo", "yahoo"]);
+    sources.yahoo.mockResolvedValue([]); // nobody to compare with: nothing is written
+    store.saveDaily.mockClear();
+    await sync.fill();
+    expect(store.saveDaily.mock.calls).toEqual([[[]]]);
+  });
+
+  it("does not load an evening again after a restart when it is saved", async () => {
+    const { sync, store, sources } = setup({ at: "2026-12-04T18:00" });
+    store.lastDays = async () => new Map([["AAA", "2026-12-04"], ["NIFTY", "2026-12-04"]]);
+    await sync.fill();
+    expect(sync.status().error).toBeNull();
+    expect(sources.tradingview.mock.calls.filter(([, interval]) => interval === "1d")).toEqual([]);
+  });
+
+  it("reads today's finished minutes: a broker, then Yahoo, then TradingView", async () => {
     const at = "2026-12-04T09:21";
     const y = setup({ at, yahoo: () => session("2026-12-04") });
     expect(await y.sync.live("2026-12-04")).toBe(2);
@@ -119,6 +148,11 @@ describe("candle job", () => {
     await z.sync.live("2026-12-04");
     expect(z.sync.status().liveSource).toBe("zerodha");
     expect(z.sources.yahoo).not.toHaveBeenCalled();
+    expect(z.sources.tradingview).not.toHaveBeenCalled();
+    expect(y.sources.tradingview).not.toHaveBeenCalled();
+    const t = setup({ at, tv: async () => session("2026-12-04") });
+    await t.sync.live("2026-12-04");
+    expect(t.sync.status().liveSource).toBe("tradingview");
     await expect(setup({ at }).sync.live("2026-12-04")).rejects.toThrow(/no source/);
   });
 });
@@ -129,10 +163,94 @@ describe("candle sources", () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: [good, { ...good, open: 0 }] })));
     const s = createCandleSources({ yahoo: async () => [], fetchImpl });
     expect(await s.tradingview("M&M", "1m", 99_999)).toEqual([{ time: 1_796_000_040, open: 1, high: 2, low: 1, close: 2, volume: 3 }]);
-    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8010/api/ohlcv/NSE/M_M?timeframe=1m&candles=5000");
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8010/api/ohlcv/NSE/M%26M?timeframe=1m&candles=5000");
     const off = createCandleSources({ yahoo: async () => [], fetchImpl: async () => { throw new TypeError("refused"); } });
     await expect(off.tradingview("SBIN", "1m", 1)).rejects.toMatchObject({ offline: true });
     const bad = createCandleSources({ yahoo: async () => [], fetchImpl: async () => new Response("{}", { status: 500 }) });
     await expect(bad.tradingview("SBIN", "1m", 1)).rejects.toThrow(/HTTP 500/);
+  });
+
+  it("asks TradingView one at a time with a pause, and pauses all requests after an error", async () => {
+    let [open, most, status] = [0, 0, 200];
+    const wait = vi.fn(async () => undefined);
+    const fetchImpl = vi.fn(async () => {
+      most = Math.max(most, ++open);
+      await Promise.resolve();
+      open -= 1;
+      return new Response(JSON.stringify({ data: [] }), { status });
+    });
+    const s = createCandleSources({ yahoo: async () => [], fetchImpl, wait });
+    const ask = (n) => Promise.allSettled(Array.from({ length: n }, () => s.tradingview("SBIN", "1d", 1)));
+    await ask(4);
+    expect(most).toBe(1);
+    const gaps = wait.mock.calls.slice(0, 3).map(([ms]) => ms);
+    expect(gaps.every((ms) => ms >= 3000 && ms <= 9000)).toBe(true);
+    expect(new Set(gaps).size).toBeGreaterThan(1); // not the same pause every time
+    status = 403;
+    const refused = await ask(50);
+    expect(fetchImpl).toHaveBeenCalledTimes(4 + 1);
+    expect(refused[49].reason).toMatchObject({ offline: true });
+    const clock = vi.spyOn(Date, "now");
+    const later = (min) => clock.mockReturnValue(start + min * 60_000);
+    const start = Date.now();
+    later(6); // the pause is over, but not for the symbol that failed
+    await ask(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
+    await expect(s.tradingview("INFY", "1d", 1)).rejects.toThrow(/HTTP 403/);
+    later(12); // the second pause is twice as long
+    await expect(s.tradingview("TCS", "1d", 1)).rejects.toMatchObject({ offline: true });
+    later(17);
+    status = 200;
+    await expect(s.tradingview("TCS", "1d", 1)).resolves.toEqual([]);
+    clock.mockRestore();
+  });
+});
+
+describe("other brokers", () => {
+  const broker = (fetchHistorical) => ({ id: "upstox", creds: { t: "x" }, adapter: { fetchHistorical, fetchInstruments: vi.fn(async () => ({ data: [
+    { underlying: "SBIN", instrumentType: "OPTSTK", exchange: "NFO", token: "9" },
+    { underlying: "SBIN", instrumentType: "EQ", exchange: "BSE", token: "8" },
+    { underlying: "SBIN", instrumentType: "EQ", exchange: "NSE", token: "7" },
+  ] })) } });
+
+  it("loads the stock itself after Zerodha's place, and drops a refused session", async () => {
+    const bar = { time: 1_796_000_040, open: 1, high: 2, low: 1, close: 2, volume: 3 };
+    const b = broker(vi.fn(async () => ({ data: [bar] })));
+    const refused = vi.fn();
+    const s = createCandleSources({ yahoo: async () => [], otherBrokers: () => [b], onBrokerRefused: refused, wait: async () => undefined });
+    const [first] = s.brokers();
+    expect(first.id).toBe("upstox");
+    expect(await first.load("SBIN", "1m", ist("2026-12-04T09:15") / 1000, ist("2026-12-04T09:20") / 1000)).toEqual([bar]);
+    expect(b.adapter.fetchHistorical.mock.calls[0]).toEqual([b.creds, { instrument: { token: "7", exchange: "NSE" }, interval: "1m", from: "2026-12-04 09:15", to: "2026-12-04 09:20" }]);
+    await expect(first.load("NOPE", "1m", 0, 1)).rejects.toThrow(/no NOPE/);
+    expect(refused).not.toHaveBeenCalled();
+    b.adapter.fetchHistorical.mockRejectedValue(Object.assign(new Error("expired"), { code: "UPSTREAM_AUTH" }));
+    await expect(first.load("SBIN", "1m", 0, 1)).rejects.toThrow("expired");
+    expect(refused).toHaveBeenCalledWith(b);
+    expect(b.adapter.fetchInstruments).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a broker's own refusal text", () => {
+  it("ends a Dhan session on DH-901 instead of asking again for every stock", async () => {
+    const { normaliseError } = await import("../brokers/dhanContract.mjs");
+    const { BrokerError } = await import("../brokers/contract.mjs");
+    const refused = vi.fn();
+    const b = { id: "dhan", creds: {}, adapter: { normaliseError, fetchInstruments: async () => ({ data: [{ underlying: "SBIN", instrumentType: "EQ", exchange: "NSE", token: "7" }] }), fetchHistorical: async () => { throw new BrokerError('Dhan API error [401]: {"errorCode":"DH-901"}'); } } };
+    const s = createCandleSources({ yahoo: async () => [], otherBrokers: () => [b], onBrokerRefused: refused, wait: async () => undefined });
+    await expect(s.brokers()[0].load("SBIN", "1m", 0, 1)).rejects.toThrow("DH-901");
+    expect(refused).toHaveBeenCalledWith(b);
+  });
+});
+
+describe("TradingView candle count", () => {
+  it("covers the asked days and stays under the scraper's limit for every chart timeframe", async () => {
+    const { tvCandleCount } = await import("../../proxy-server.mjs");
+    const now = 1_798_020_000;
+    for (const [interval, days] of [["1", 5], ["5", 15], ["15", 30], ["60", 89], ["D", 365]]) {
+      const n = tvCandleCount(interval, now - days * 86_400, now);
+      expect(n).toBeGreaterThanOrEqual(interval === "D" ? days : (days * 375) / Number(interval));
+      expect(n).toBeLessThanOrEqual(TV_MAX_CANDLES);
+    }
   });
 });

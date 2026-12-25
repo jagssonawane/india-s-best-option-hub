@@ -29,7 +29,9 @@ import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
 import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
 import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
-import { createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
+import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
+import { chartOf, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
+import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
 export const DEFAULT_INTERVAL_MS = 30_000;
 /** A browser that has not synced for this long is treated as closed. */
@@ -43,6 +45,11 @@ const MAX_OPTIONS = 15;
 const CLOSE = 930;
 const AFTER_CLOSE_MIN = 30;
 const MAX_CHATS = 5;
+const MAX_BOTS = 5;
+const ICT_EVERY_MS = 5 * 60_000;
+/** Older candles than this are history, not a setup: forex 1-hour candles, and daily ones over a long weekend. */
+const ICT_MAX_AGE_SEC = { fx: 3 * 3600, swing: 4 * 86_400 };
+const ICT_NAMES = { fx: "Forex", swing: "Swing stocks" };
 const FILL_RETRY_MS = 15 * 60_000;
 const EVENING_TRIES = 5;
 const EVENING_RETRY_MS = 15 * 60_000;
@@ -86,8 +93,10 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(securityId: string) => null|{ltp,bid?,ask?}} [o.tickFor]
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
+ * @param {(market: "fx"|"swing") => Promise<{busy?: boolean, checked?: number, setups?: Array<object>}>} [o.getIct] smart-money buy setups on the last closed candle
  * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
  * @param {ReturnType<import("./candleSync.mjs").createCandleSync>|null} [o.candles] candles kept in the database; `getCandles` fills in for it
+ * @param {(charts: Array<object>) => Promise<Uint8Array[]>} [o.drawCharts] one picture per chart of chartPicture.mjs
  * @param {(symbol: string, interval: "D"|"5", fromIso: string) => Promise<Array<{time,open,high,low,close,volume}>>} [o.getCandles]
  */
 export function createEngine({
@@ -102,8 +111,11 @@ export function createEngine({
   spotTick = () => null,
   getCandles = async () => [],
   getOptionDay = async () => null,
+  getIct = null,
+  readHoldings = async () => { throw new Error("The database is not set up."); },
   recorder = null,
   candles = null,
+  drawCharts = drawWithBrowser,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   intervalMs = DEFAULT_INTERVAL_MS,
@@ -121,6 +133,9 @@ export function createEngine({
     scanners: { ...DEFAULT_SCANNERS, ...saved.scanners },
     hub: mergeHub(saved.hub),
     evening: { sentDay: null, backtests: [], ...saved.evening },
+    ict: Array.isArray(saved.ict) ? saved.ict : [],
+    stockAlerts: Array.isArray(saved.stockAlerts) ? saved.stockAlerts : [],
+    stockHits: saved.stockHits ?? {},
   };
   const runtime = {
     memory: {},
@@ -140,11 +155,14 @@ export function createEngine({
     scanError: null,
     options: null,
     optionNote: null,
+    pictureError: null,
     live: { slot: null, job: null },
     fillAt: 0,
     evening: null,
     eveningBusy: false,
     eveningError: null,
+    ict: { busy: false, nextAt: 0, fx: null, swing: null },
+    stocks: { busy: false, slot: null, prev: null, checkedAt: null, error: null },
   };
   const gate = createNotifyGate();
 
@@ -152,7 +170,7 @@ export function createEngine({
     try {
       store.saveState({
         enabled: state.enabled, webhookEnabled: state.webhookEnabled, rules: state.rules, browserOnly: state.browserOnly,
-        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt, scanners: state.scanners, hub: state.hub, evening: state.evening,
+        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt, scanners: state.scanners, hub: state.hub, evening: state.evening, ict: state.ict, stockAlerts: state.stockAlerts, stockHits: state.stockHits,
       });
     } catch (e) {
       runtime.lastError = `Could not save engine state: ${String(e?.message || e).slice(0, 120)}`;
@@ -213,26 +231,45 @@ export function createEngine({
 
   function setHub(body) {
     const hub = validateHub(body, state.hub);
+    const ids = botList().map((b) => b.id);
+    if (Object.entries(body.types ?? {}).some(([, v]) => v?.bot && !ids.includes(v.bot))) throw new EngineInputError("That bot is not saved any more.");
     if (body.chats !== undefined) {
       const chats = chatList();
+      let i = 0;
       if (!Array.isArray(body.chats) || body.chats.length !== chats.length || !body.chats.every((x) => typeof x === "boolean")) throw new EngineInputError("chats must hold one true or false per chat");
-      store.setSecrets({ telegramChats: chats.map((c, i) => ({ id: c.id, on: body.chats[i] })) });
+      saveBots(botList().map((b) => ({ ...b, chats: b.chats.map((c) => ({ id: c.id, on: body.chats[i++] })) })));
     }
     state.hub = hub;
     persist();
     return status();
   }
 
-  /** Saved chats, newest format or the single chat id of older versions. */
-  function chatList() {
+  /** The Telegram bots, newest format or the single bot of older versions. */
+  function botList() {
     const s = store.secrets();
-    return Array.isArray(s.telegramChats) ? s.telegramChats : s.telegramChatId ? [{ id: s.telegramChatId, on: true }] : [];
+    if (Array.isArray(s.telegramBots)) return s.telegramBots;
+    if (!s.telegramToken) return [];
+    const chats = Array.isArray(s.telegramChats) ? s.telegramChats : s.telegramChatId ? [{ id: s.telegramChatId, on: true }] : [];
+    return chats.length ? [{ id: "main", name: "Main bot", token: s.telegramToken, chats }] : [];
   }
+  const saveBots = (bots) => store.setSecrets({ telegramBots: bots.length ? bots : null, telegramToken: null, telegramChatId: null, telegramChats: null });
+  const chatList = () => botList().flatMap((b) => b.chats);
+  /** The chats a message goes to: those switched on, of one bot or ("") of every bot. */
+  const targets = (bot) => botList().filter((b) => !bot || b.id === bot).flatMap((b) => b.chats.filter((c) => c.on).map((c) => ({ token: b.token, chatId: c.id })));
 
-  /** One text to every chat that is switched on. */
-  async function toTelegram(text) {
-    const { telegramToken: token } = store.secrets();
-    const results = await Promise.all(chatList().filter((c) => c.on).map((c) => sendTelegram({ token, chatId: c.id, text }, fetchImpl)));
+  /** One text to every chat that is switched on, under `photos` when there are any. A chat that gets no photo gets the text. */
+  async function toTelegram(text, bot = "", photos = []) {
+    const results = await Promise.all(
+      targets(bot).map(async (t) => {
+        if (photos.length) {
+          const fits = text.length <= CAPTION_MAX;
+          const out = await sendTelegramPhotos({ ...t, photos, caption: fits ? text : "" }, fetchImpl);
+          if (!out.ok) runtime.pictureError = out.error; // cleared when the next pictures are drawn
+          if (out.ok && fits) return out;
+        }
+        return sendTelegram({ ...t, text }, fetchImpl);
+      }),
+    );
     return results.find((r) => !r.ok) ?? { ok: results.length > 0, ...(results.length ? {} : { error: "Every chat is switched off." }) };
   }
 
@@ -245,35 +282,61 @@ export function createEngine({
   }
 
   function setTelegram(body) {
+    const bots = botList();
     if (body?.clear === true) {
-      store.setSecrets({ telegramToken: null, telegramChatId: null, telegramChats: null });
+      const gone = body.id;
+      saveBots(gone ? bots.filter((b) => b.id !== gone) : []);
+      // Its messages must not move to another bot, whose chat may be public.
+      for (const pref of Object.values(state.hub.types)) if (pref.bot && (!gone || pref.bot === gone)) Object.assign(pref, { bot: "", telegram: false });
+      persist();
       return status();
     }
-    const token = typeof body?.token === "string" ? body.token.trim() : "";
-    const chatId = body?.chatId === undefined || body?.chatId === null ? "" : String(body.chatId).trim();
-    const ids = parseChats(chatId);
-    const problem = ids.length > MAX_CHATS ? `At most ${MAX_CHATS} chats.` : ids.map((id) => validateTelegram({ token, chatId: id })).find(Boolean);
+    const adding = body?.id === "new";
+    const old = adding ? null : bots.find((b) => b.id === (body?.id ?? bots[0]?.id));
+    if (body?.id !== undefined && !adding && !old) throw new EngineInputError("That bot is not saved any more.");
+    if (!old && bots.length >= MAX_BOTS) throw new EngineInputError(`At most ${MAX_BOTS} bots.`);
+    const token = (typeof body?.token === "string" ? body.token.trim() : "") || (body?.id !== undefined && old?.token) || "";
+    const name = (typeof body?.name === "string" ? body.name.trim() : "") || old?.name || (bots.length ? `Bot ${bots.length + 1}` : "Main bot");
+    if (name.length > 30) throw new EngineInputError("The name can have 30 letters.");
+    const typed = body?.chatId === undefined || body?.chatId === null ? "" : String(body.chatId).trim();
+    const chats = !typed && body?.id !== undefined && old ? old.chats : parseChats(typed).map((id) => ({ id, on: true }));
+    const problem = chats.length > MAX_CHATS ? `At most ${MAX_CHATS} chats.` : chats.map((c) => validateTelegram({ token, chatId: c.id })).find(Boolean);
     if (problem) throw new EngineInputError(problem);
-    store.setSecrets({ telegramToken: token, telegramChatId: null, telegramChats: ids.map((id) => ({ id, on: true })) });
+    const bot = { id: old?.id ?? (bots.length ? `b${now().toString(36)}` : "main"), name, token, chats };
+    saveBots(old ? bots.map((b) => (b === old ? bot : b)) : [...bots, bot]);
     return status();
   }
 
-  async function testTelegram() {
-    if (!store.secrets().telegramToken || !chatList().length) return { ok: false, error: "Save a bot token and chat id first." };
+  async function testTelegram(bot = "") {
+    if (!botList().some((b) => !bot || b.id === bot)) return { ok: false, error: "Save a bot token and chat id first." };
     const t = now();
     const event = { ts: t, title: "Option Hub test", message: "Background alerts are connected. Alerts will arrive here while the app is closed.", kind: "test" };
-    const out = await toTelegram(eventText(event, true));
+    const out = await toTelegram(eventText(event, true), bot);
     await log.append({ id: `test:${t}`, kind: "test", ruleId: "test", symbol: "", ts: t, title: event.title, message: event.message, tone: "info", delivery: { telegram: out.ok ? "sent" : "failed" }, error: out.ok ? undefined : out.error }).catch(() => undefined);
+    return out;
+  }
+
+  /** Send what the user chose on a page to one bot, or with "" to all of them, right away. */
+  async function publish(body) {
+    const [bot, title, text] = ["bot", "title", "text"].map((k) => (typeof body?.[k] === "string" ? body[k].trim() : ""));
+    if (!title || title.length > 120 || !text || text.length > 3500) throw new EngineInputError("Write a title and a text of up to 3,500 letters.");
+    if (bot && !botList().some((b) => b.id === bot)) throw new EngineInputError("That bot is not saved any more.");
+    if (!targets(bot).length) return { ok: false, error: botList().length ? "Every chat of this bot is switched off." : "Add a Telegram bot in Settings first." };
+    const t = now();
+    // The same text twice within a minute is a double click.
+    if (gate.admit(`publish:${t}`, `publish:${bot}:${title}:${text}`, t) !== "ok") return { ok: false, error: "This was just sent, or too many messages went out. Wait a minute." };
+    const out = await toTelegram(`${title}\n${text}`, bot);
+    await log.append({ id: `publish:${t}`, kind: "publish", ruleId: "publish", symbol: "", ts: t, title, message: text, tone: "info", delivery: { telegram: out.ok ? "sent" : "failed" }, error: out.ok ? undefined : out.error }).catch(() => undefined);
     return out;
   }
 
   // ── Delivery ──
 
-  async function deliver(event, { notify, channels: own = {}, browserOpen = false }) {
+  async function deliver(event, { notify, channels: own = {}, browserOpen = false, pictures = async () => [] }) {
     const s = store.secrets();
     const pref = state.hub.types[notify];
     const channels = { telegram: own.telegram !== false && pref.telegram, webhook: own.webhook !== false && pref.webhook };
-    const wantTelegram = !!s.telegramToken && chatList().some((c) => c.on) && channels.telegram;
+    const wantTelegram = targets(pref.bot).length > 0 && channels.telegram;
     const wantWebhook = !!(s.webhookUrl && state.webhookEnabled) && channels.webhook !== false && !browserOpen;
     const delivery = {
       telegram: wantTelegram ? "pending" : "off",
@@ -288,7 +351,7 @@ export function createEngine({
       } else {
         const text = eventText(event);
         const [tg, wh] = await Promise.all([
-          wantTelegram ? toTelegram(text) : null,
+          wantTelegram ? pictures().then((photos) => toTelegram(text, pref.bot, photos)) : null,
           wantWebhook ? sendWebhook(s.webhookUrl, event, fetchImpl) : null,
         ]);
         if (tg) delivery.telegram = tg.ok ? "sent" : "failed";
@@ -479,7 +542,7 @@ export function createEngine({
       const finished = (x) => x.over && x.checked * 2 >= cfg.symbols.length && newest >= 915;
       for (const x of scans) void recorder?.save({ ...x, at: nowSec * 1000, level: cfg.level, require: cfg.require, complete: finished(x) });
       const options = await optionsFor(scans.flatMap((x) => x.rows), day);
-      const out = []; // [type, title, message, symbol, tone]
+      const out = []; // [type, title, message, symbol, tone, charts]
       const at = Math.floor((minute - 1) / 5) * 5;
       /** True once a day per key. */
       const first = (key) => !seen.has(key) && !!seen.add(key);
@@ -490,15 +553,21 @@ export function createEngine({
         const { startAt, every } = state.hub.scans[scanner];
         const start = minutesOf(startAt);
         const notes = { outcomes: [], warnings: [] };
+        const results = new Map(); // symbol → { row, detail }, for the pictures
         // Started in the middle of the day: what already happened is remembered, not sent.
         const late = first(`start:${scanner}`) && minute > (scanner === "fire" ? FIRST_HOUR : FIRST_15) + 25;
         const complete = checked * 2 >= cfg.symbols.length; // delayed candles: wait before saying "no stock"
         const listNow = complete && minute <= 900 && first(`list:${scanner}`);
         if (listNow) out.push([`${scanner}_list`, `${name}: the ${startAt} list`, listText(scanner, rows, options)]);
         const fresh = rows.filter((r) => r.signalAt !== null && first(`${scanner}:${r.symbol}`) && minute - r.signalAt <= RECENT_MIN);
-        if (fresh.length) out.push([`${scanner}_signals`, `${name}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish"]);
-        for (const n of rows.flatMap(scanNotes)) if (first(n.key) && !late && (n.at === null || minute - n.at <= RECENT_MIN)) notes[n.type].push(n.text);
-        if (notes.outcomes.length) out.push([`${scanner}_outcomes`, `${name}: follow-up`, notes.outcomes.join("\n")]);
+        if (fresh.length) out.push([`${scanner}_signals`, `${name}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish", fresh.map((row) => ({ row, detail: signalText([row], options) }))]);
+        for (const row of rows)
+          for (const n of scanNotes(row)) {
+            if (!first(n.key) || late || (n.at !== null && minute - n.at > RECENT_MIN)) continue;
+            notes[n.type].push(n.text);
+            if (n.type === "outcomes" && row.entry !== null) results.set(row.symbol, { row, detail: n.text });
+          }
+        if (notes.outcomes.length) out.push([`${scanner}_outcomes`, `${name}: follow-up`, notes.outcomes.join("\n"), "", "info", [...results.values()]]);
         if (notes.warnings.length) out.push([`${scanner}_warnings`, `${name}: early warnings`, notes.warnings.slice(0, 25).join("\n")]);
         const round = Math.floor((at - start) / every);
         if (round > 0 && at <= 915 && !scan.over && !listNow && first(`update:${scanner}:${round}`)) {
@@ -512,7 +581,7 @@ export function createEngine({
       saveSeen(day, seen);
 
       const fired = [];
-      for (const m of out) if (m) fired.push(...(await announce(slot, m)));
+      for (const m of out) if (m) fired.push(...(await announce(slot, m, (charts) => picturesOf(charts, { day, nowSec, intraday }))));
       if (wanted("options")) fired.push(...(await optionLevels(scans.flatMap((x) => x.rows), { slot, day, seen })));
       runtime.lastScanAt = now();
       runtime.scanError = null;
@@ -543,10 +612,34 @@ export function createEngine({
     first(`stale:${Math.floor(minute / 60)}`) ? ["health", "Scanner prices have stopped", `${why} Signals cannot be seen until prices come again.`, "", "warning"] : null;
 
   /** Send one hub message. Signals and follow-ups are logged even with both channels off. */
-  async function announce(slot, [type, title, message, symbol = "", tone = "info"]) {
+  async function announce(slot, [type, title, message, symbol = "", tone = "info", charts = []], draw = async () => []) {
     if (!wanted(type) && !/_(signals|outcomes)$/.test(type)) return [];
     const id = `hub:${type}:${title}:${slot}`;
-    return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone }, { notify: type })];
+    return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone }, { notify: type, pictures: () => draw(charts) })];
+  }
+
+  /** Pictures of the first ten charts; none when the switch is off or they cannot be drawn, so the text always goes out. */
+  async function picturesOf(charts, { day, nowSec, intraday }) {
+    if (!state.hub.pictures || !charts.length) return [];
+    try {
+      const shown = charts.slice(0, ALBUM_MAX);
+      const symbols = shown.map((x) => x.row.symbol);
+      // A few earlier days for context, from the database only.
+      const stored = await candles?.read(symbols, "5", istDateOf(now() - 5 * 86_400_000), day).catch(() => null);
+      const photos = await drawCharts(
+        shown.map(({ row, detail }) => {
+          const today = intraday.get(row.symbol);
+          const older = (stored?.get(row.symbol) ?? []).filter((b) => b.time < today[0].time);
+          return chartOf(row, { detail, bars: [...older, ...today], day, nowSec });
+        }),
+      );
+      runtime.pictureError = null;
+      return photos;
+    } catch (e) {
+      runtime.pictureError = String(e?.message || e).split("\n")[0].slice(0, 160);
+      logger(`[engine] chart pictures: ${runtime.pictureError}`);
+      return [];
+    }
   }
 
   // ── Options of the scanned stocks ──
@@ -660,6 +753,88 @@ export function createEngine({
     }
   }
 
+  /** Every 5 minutes: one message per market with the pairs or stocks that just gave a smart-money buy setup. */
+  async function ictTick() {
+    const t = now();
+    if (!getIct || runtime.ict.busy || disabled || !state.enabled || t < runtime.ict.nextAt) return { ran: false, reason: "waiting" };
+    runtime.ict.busy = true;
+    runtime.ict.nextAt = t + ICT_EVERY_MS;
+    const fired = [];
+    try {
+      const weekend = [0, 6].includes(new Date(t).getUTCDay());
+      for (const market of ["fx", "swing"]) {
+        if (!wanted(`ict_${market}`) || (market === "fx" && weekend)) continue;
+        try {
+          const got = await getIct(market);
+          if (got.busy) continue; // candles are being copied: next time
+          runtime.ict[market] = { at: t, checked: got.checked, setups: got.setups.length, error: null };
+          const fresh = got.setups.filter((x) => t / 1000 - x.at < ICT_MAX_AGE_SEC[market] && !state.ict.includes(`${market}:${x.sym}:${x.at}`));
+          if (!fresh.length) continue;
+          state.ict = [...state.ict, ...fresh.map((x) => `${market}:${x.sym}:${x.at}`)].slice(-1000);
+          persist();
+          const lines = fresh.slice(0, 20).map((x) => `${x.sym}: ${x.concepts.join(" + ")}\nBuy ${x.entry.toFixed(x.digits)}, stop ${x.stop.toFixed(x.digits)}, target ${x.target.toFixed(x.digits)}`);
+          if (fresh.length > 20) lines.push(`and ${fresh.length - 20} more`);
+          fired.push(...(await announce(String(t), [`ict_${market}`, `${ICT_NAMES[market]}: ${fresh.length} ICT/SMC buy setup${fresh.length === 1 ? "" : "s"}`, lines.join("\n"), fresh[0].sym, "bullish"])));
+        } catch (e) {
+          runtime.ict[market] = { ...runtime.ict[market], at: t, error: String(e?.message || e).slice(0, 160) };
+        }
+      }
+      return { ran: true, fired };
+    } finally {
+      runtime.ict.busy = false;
+    }
+  }
+
+  // ── Alerts on portfolio stocks ──
+
+  function setStockAlerts(body) {
+    const alerts = validateStockAlerts(body?.alerts);
+    const before = new Map(state.stockAlerts.map((a) => [a.id, `${a.symbol}${a.kind}${a.value}`]));
+    state.stockHits = Object.fromEntries(alerts.filter((a) => state.stockHits[a.id] && before.get(a.id) === `${a.symbol}${a.kind}${a.value}`).map((a) => [a.id, state.stockHits[a.id]]));
+    state.stockAlerts = alerts;
+    runtime.stocks.slot = null;
+    persist();
+    return status();
+  }
+
+  async function stockTick() {
+    const on = state.stockAlerts.filter((a) => a.enabled);
+    if (runtime.stocks.busy || disabled || !state.enabled || !on.length) return { ran: false, reason: "off" };
+    runtime.stocks.busy = true;
+    try {
+      const t = now();
+      const win = engineWindow(new Date(t), await getHolidays().catch(() => null));
+      const [day, minute] = [win.istDate, istMinute(t)];
+      if (!win.open || runtime.stocks.slot === slotOf(day, minute)) return { ran: false, reason: "waiting" };
+      runtime.stocks.slot = slotOf(day, minute);
+      const symbols = [...new Set(on.filter((a) => a.kind !== "date").map((a) => a.symbol))];
+      const last = sessionBefore(day);
+      if (runtime.stocks.prev?.day !== day) runtime.stocks.prev = { day, map: new Map() };
+      const prev = runtime.stocks.prev.map;
+      const unknown = symbols.filter((s) => !prev.has(s));
+      if (unknown.length) for (const [s, bars] of await seriesFor(unknown, "D", istDateOf(t - 15 * 86_400_000), last)) prev.set(s, bars.filter((b) => istDateOf(b.time * 1000) <= last).at(-1)?.close ?? null);
+      const quotes = new Map();
+      for (const [s, bars] of symbols.length ? await seriesFor(symbols, "5", day, day) : []) {
+        const bar = bars.at(-1);
+        if (bar && istDateOf(bar.time * 1000) === day) quotes.set(s, { ltp: bar.close, prev: prev.get(s) ?? null });
+      }
+      const { fired, hits } = evaluateStockAlerts(state.stockAlerts, quotes, state.stockHits, day);
+      state.stockHits = hits;
+      runtime.stocks.checkedAt = t;
+      const missing = symbols.filter((s) => !quotes.has(s));
+      runtime.stocks.error = missing.length ? `No price today for ${missing.slice(0, 5).join(", ")}` : null;
+      persist();
+      const out = [];
+      for (const { alert, text, tone } of fired) out.push(await deliver({ id: `stock:${alert.id}:${t}`, kind: "alert", ruleId: `stock:${alert.id}`, type: `stock_${alert.kind}`, symbol: alert.symbol, ts: t, title: `Portfolio: ${alert.symbol}`, message: text, tone }, { notify: "portfolio" }));
+      return { ran: true, fired: out };
+    } catch (e) {
+      runtime.stocks.error = String(e?.message || e).slice(0, 160);
+      return { ran: false, reason: "error" };
+    } finally {
+      runtime.stocks.busy = false;
+    }
+  }
+
   async function tick() {
     if (runtime.busy) return { ran: false, reason: "busy" };
     runtime.busy = true;
@@ -682,6 +857,8 @@ export function createEngine({
       void candleTick();
       void scanTick(); // may take a minute: never holds up alerts and paper stops
       void eveningTick();
+      void stockTick();
+      void ictTick(); // the desk service may calculate for half a minute
       void recorder?.flush();
       if (runtime.running) {
         runtime.timer = setTimeout(loop, intervalMs);
@@ -698,6 +875,8 @@ export function createEngine({
     if (runtime.timer) clearTimeout(runtime.timer);
     runtime.timer = null;
   }
+
+  const shownChat = (c) => ({ label: maskChat(c.id), kind: /^[-@]/.test(c.id) ? "group" : "private", on: c.on });
 
   function status() {
     const s = store.secrets();
@@ -733,9 +912,11 @@ export function createEngine({
         record: recorder?.status() ?? { configured: false },
       },
       candles: candles?.status() ?? { configured: false },
-      hub: { ...state.hub, optionNote: runtime.optionNote, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
-      telegram: s.telegramToken && chatList().length
-        ? { configured: true, chat: chatList().map((c) => maskChat(c.id)).join(", "), chats: chatList().map((c) => ({ label: maskChat(c.id), kind: /^[-@]/.test(c.id) ? "group" : "private", on: c.on })) }
+      hub: { ...state.hub, optionNote: runtime.optionNote, pictureError: runtime.pictureError, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
+      ict: { fx: runtime.ict.fx, swing: runtime.ict.swing },
+      stocks: { alerts: state.stockAlerts, hits: state.stockHits, checkedAt: runtime.stocks.checkedAt, error: runtime.stocks.error },
+      telegram: chatList().length
+        ? { configured: true, chat: chatList().map((c) => maskChat(c.id)).join(", "), chats: chatList().map(shownChat), bots: botList().map((b) => ({ id: b.id, name: b.name, botId: b.token.split(":")[0], chats: b.chats.map(shownChat) })) }
         : { configured: false },
       webhook: { configured: !!s.webhookUrl, enabled: state.webhookEnabled, host: webhookHost },
     };
@@ -752,5 +933,5 @@ export function createEngine({
   /** What the candle store keeps: the scanned stocks and the indices. */
   const candleSymbols = () => [...new Set([...INDEX_SYMBOLS, ...state.scanners.symbols])];
 
-  return { readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
+  return { readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, publish, ictTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

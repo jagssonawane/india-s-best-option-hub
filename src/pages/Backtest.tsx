@@ -25,6 +25,7 @@ import { BACKTEST_PRESETS } from "@/components/backtest/presets";
 import { useBacktestRunner, type RunResult, type RunnerState } from "@/components/backtest/useBacktestRunner";
 import { useIntradayRunner, type IntradayState } from "@/components/backtest/useIntradayRunner";
 import { Segmented } from "@/components/strategy/Segmented";
+import { RulesBacktest } from "@/components/backtest/RulesBacktest";
 import { EmaBacktest } from "@/components/backtest/EmaBacktest";
 import { useDefaultChargesBroker } from "@/hooks/useDefaultChargesBroker";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -46,6 +47,8 @@ import { formatDateIST, formatNumberIN, getBrokerPreset } from "@/lib/options";
 
 const PREFS_KEY = "mc_backtest_v1";
 const INTRADAY_KEY = "mc_backtest_intraday_v1";
+const VIEWS = ["daily", "intraday", "ema", "fx", "swing"] as const;
+type View = (typeof VIEWS)[number];
 const MODE_KEY = "mc_backtest_mode_v1";
 
 function readJson(key: string): unknown {
@@ -328,9 +331,10 @@ export default function Backtest() {
   const [defaultBroker, chooseBroker] = useDefaultChargesBroker();
   const [searchParams, setSearchParams] = useSearchParams();
   const shared = useMemo(() => decodeShareState(searchParams.get(SHARE_PARAM)), [searchParams]);
-  const [view, setView] = useState<BacktestMode | "ema">(() => {
+  const [view, setView] = useState<View>(() => {
+    const asked = searchParams.get("mode");
     const saved = readJson(MODE_KEY);
-    return shared?.mode ?? (saved === "intraday" || saved === "ema" ? saved : "daily");
+    return shared?.mode ?? VIEWS.find((v) => v === asked) ?? VIEWS.find((v) => v === saved) ?? "daily";
   });
   const mode: BacktestMode = view === "intraday" ? "intraday" : "daily";
   const [settings, setSettings] = useState<BacktestSettings>(() => {
@@ -459,7 +463,7 @@ export default function Backtest() {
         : "Results";
 
   const modeSwitch = (
-    <Segmented<BacktestMode | "ema">
+    <Segmented<View>
       ariaLabel="Backtest type"
       value={view}
       onChange={setView}
@@ -467,11 +471,14 @@ export default function Backtest() {
         { value: "daily", label: "Daily (EOD)", title: "Multi-day rules on end-of-day closes" },
         { value: "intraday", label: "Intraday", title: "Minute rules on recorded chain snapshots" },
         { value: "ema", label: "EMA cross", title: "EMA 9/21 crossover on index and stock candles" },
+        { value: "fx", label: "Forex", title: "Strategies on your MetaTrader candles" },
+        { value: "swing", label: "Swing", title: "Strategies on stocks held for days or weeks" },
       ]}
       size="md"
       className="min-w-0 flex-1 sm:flex-none"
     />
   );
+  if (view === "fx" || view === "swing") return <RulesBacktest key={view} market={view} modeSwitch={modeSwitch} />;
   if (view === "ema") return <EmaBacktest modeSwitch={modeSwitch} />;
 
   return (

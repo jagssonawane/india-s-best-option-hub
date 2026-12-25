@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createNotifyGate, maskChat, redact, sendTelegram, sendWebhook, validateTelegram } from "./notify.mjs";
+import { createNotifyGate, maskChat, redact, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram } from "./notify.mjs";
 
 const TOKEN = "123456789:AAH-very_secret_token_value_0123456789xyz";
 const CHAT = "-1001234567890";
@@ -24,6 +24,16 @@ describe("Telegram sender", () => {
     expect(out).toEqual({ ok: true });
     expect(f.calls[0].url).toBe(`https://api.telegram.org/bot${TOKEN}/sendMessage`);
     expect(JSON.parse(f.calls[0].init.body)).toMatchObject({ chat_id: CHAT, text: "NIFTY crossed above 25,000" });
+  });
+
+  it("sends several pictures as one album with one caption", async () => {
+    const f = mockFetch(() => json(200, { ok: true, result: [] }));
+    const photos = [new Uint8Array([1]), new Uint8Array([2, 3])];
+    expect(await sendTelegramPhotos({ token: TOKEN, chatId: CHAT, photos, caption: "Two" }, f)).toEqual({ ok: true });
+    expect(f.calls[0].url).toMatch(/\/sendMediaGroup$/);
+    const form = f.calls[0].init.body;
+    expect(JSON.parse(form.get("media"))).toEqual([{ type: "photo", media: "attach://p0", caption: "Two" }, { type: "photo", media: "attach://p1" }]);
+    expect(form.get("p1").size).toBe(2);
   });
 
   it("explains API errors without ever exposing the token", async () => {

@@ -15,6 +15,7 @@ import { DataStatus } from "./DataState";
 import { useDensityClasses } from "./density";
 import { useNow } from "./useNow";
 import { useScrollFocusable } from "@/hooks/useScrollFocusable";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 const dayMonth = (iso: string) => (iso ? formatDateIST(iso).replace(/ \d{4}$/, "") : "—");
 const weekday = (iso: string) => (iso ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${iso}T00:00:00Z`).getUTCDay()] : "");
@@ -37,8 +38,8 @@ export function GiftNiftyExpiry() {
   );
   const mcx = useMemo(() => buildMcxExpiryRows(now), [now]);
   const anyDerived = rows.some((r) => r.basis === "derived");
-  // The expiry list falls back from Dhan to the NSE option chain: name whichever answered.
-  const liveSource = [...new Set([nifty.data, bnf.data].filter((x) => x?.isLive).map((x) => (x?.source === "dhan" ? "Dhan" : "NSE")))].join(" / ") || "NSE";
+  // The expiry list falls back from the broker to the NSE option chain: name whichever answered.
+  const liveSource = [...new Set([nifty.data, bnf.data].flatMap((x) => (x?.isLive ? [sourceDisplayName(x.source)] : [])))].join(" / ") || "NSE";
 
   return (
     <div className={cn("grid lg:grid-cols-5", d.gap)}>

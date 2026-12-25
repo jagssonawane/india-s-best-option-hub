@@ -1,0 +1,347 @@
+/** The desk service (services/desk) as the proxy passes it on: stock screen, AI scan and review, forex. */
+import { useQuery } from "@tanstack/react-query";
+import { PROXY_BASE, proxyGet } from "@/lib/api/proxyClient";
+import type { Candle, LabChart, LabMeta, Trade } from "@/lib/swing/api";
+
+export interface Past {
+  n: number;
+  win: number;
+  avg: number;
+  worst: number;
+  pf: number | null;
+}
+export interface Setup {
+  strat: string;
+  kind: "trend" | "mr" | "own";
+  /** Sessions since it fired; 0 is the last close. */
+  ago: number;
+  entry: number;
+  stop: number;
+  /** Twice the risk above the entry. */
+  target: number;
+  risk_pct: number;
+  past: Past | null;
+}
+export interface StockRow {
+  sym: string;
+  name: string;
+  sector: string;
+  close: number;
+  chg: number | null;
+  m1: number | null;
+  m3: number | null;
+  y1: number | null;
+  rs63: number | null;
+  from_high: number | null;
+  above200: number | null;
+  rsi: number | null;
+  adx: number | null;
+  atr_pct: number | null;
+  vol_ratio: number | null;
+  turnover_cr: number | null;
+  mcap_cr: number | null;
+  pe: number | null;
+  spark: number[];
+  signals: Setup[];
+}
+export interface ScreenStrategy {
+  name: string;
+  /** The user's own strategies have no record here. */
+  kind: "trend" | "mr" | "own";
+  exit: string | null;
+  n: number;
+  win: number | null;
+  net: number | null;
+  /** Average result above owning every stock; null when it has none. */
+  edge: number | null;
+  unseen: number | null;
+  now: number;
+}
+type Fields = Record<string, { label: string; unit: string }>;
+export interface Screen {
+  day: string;
+  rows: StockRow[];
+  strategies: ScreenStrategy[];
+  late: string[];
+  lookback: number;
+  nifty: { close: number; sma200: number; up: boolean };
+  cost_pct: number;
+  refreshing: { done: number; of: number } | null;
+  meta: LabMeta;
+}
+export interface Company {
+  roe: number | null;
+  margin: number | null;
+  de: number | null;
+  sales_growth: number | null;
+  profit_growth: number | null;
+  fpe: number | null;
+  pb: number | null;
+  div_yield: number | null;
+}
+export interface Rule {
+  field: string;
+  op: ">=" | "<=";
+  value: number;
+}
+export interface AiScanAnswer {
+  plan: { strategies: string[]; match: "any" | "all"; rules: Rule[]; sort: string; descending: boolean; explanation: string; not_covered: string[] };
+  syms: string[];
+  of: number;
+  steps: { rule: null | "strategies" | Rule; left: number }[];
+  fields: Fields;
+  notes: string[];
+  day: string;
+}
+export interface AiReview {
+  sym: string;
+  verdict: "Worth a closer look" | "Wait" | "Avoid";
+  summary: string;
+  for_it: string[];
+  against: string[];
+  watch: string;
+  dropped: number;
+  time: number;
+}
+
+export interface FxPast {
+  n: number;
+  win: number | null;
+  avgR: number | null;
+  totR: number;
+  pf: number | null;
+  /** Deepest fall of the running total, in R. */
+  dd: number | null;
+}
+export interface FxSetup {
+  strat: string;
+  side: 1 | -1;
+  ago: number;
+  status: "SIGNAL" | "OPEN";
+  p_in: number;
+  stop: number;
+  target: number;
+  cost_r: number;
+  past: FxPast;
+}
+export interface FxRow {
+  sym: string;
+  base: string;
+  quote: string;
+  group: string;
+  digits: number;
+  price: number;
+  d1: number | null;
+  w1: number | null;
+  m1: number | null;
+  trend: 1 | 0 | -1;
+  rsi: number;
+  adx: number;
+  range_pct: number | null;
+  spread_pct: number;
+  spark: number[];
+  signals: FxSetup[];
+}
+export type FxTf = "15m" | "60m" | "4h";
+/** A chart also has short candles; the screener and the backtester do not, since those are copied for the open pair only. */
+export type FxChartTf = "1m" | "5m" | FxTf;
+export interface FxScreen {
+  tf: FxTf;
+  rows: FxRow[];
+  strategies: string[];
+  strength: Record<"d1" | "w1" | "m1", Record<string, number>>;
+  rules: { hold: number; target_r: number; recent: number; min_trades: number };
+  pairs: { sym: string; base: string; quote: string; group: string }[];
+  /** Pairs the broker does not offer. */
+  absent: string[];
+  meta: LabMeta;
+}
+export interface FxChart extends Omit<LabChart, "tf"> {
+  tf: FxChartTf | "1d";
+  digits: number;
+}
+/** The newest price and the last two candles, from MetaTrader's memory. */
+export interface FxLive {
+  /** Why there is no answer, or null. */
+  reason: string | null;
+  /** When the price last changed, Unix seconds. */
+  at: number | null;
+  bid: number | null;
+  ask: number | null;
+  candles: Candle[];
+}
+export interface FxTrades {
+  sym: string;
+  strat: string;
+  trades: Trade[];
+  summary: FxPast;
+  from: number;
+}
+export interface FxBridge {
+  open: boolean;
+  installed: boolean;
+  synced: number | null;
+  server: string | null;
+  pairs: number;
+  of: number;
+  running: boolean;
+  /** Pairs copied in the running sync, and how many it will copy (0 until it knows). */
+  done: number;
+  total: number;
+  problem: string | null;
+}
+
+export type FxPeriod = "m15" | "h1" | "h4" | "d1" | "w1" | "m1";
+export interface FxMove {
+  chg: number;
+  /** The move in standard deviations of this pair's own moves of the same length. */
+  z: number | null;
+  pips: number;
+}
+export interface FxMarketRow {
+  sym: string;
+  base: string;
+  quote: string;
+  group: string;
+  digits: number;
+  price: number;
+  moves: Record<FxPeriod, FxMove | null>;
+  rsi: number;
+  /** Yearly volatility from 20 days, percent. */
+  vol: number;
+  /** 0 at the 20-day low, 100 at its high. */
+  pos20: number | null;
+  spread_pips: number;
+}
+export interface FxMarket {
+  periods: { key: FxPeriod; label: string }[];
+  strength: Record<FxPeriod, Record<string, number>>;
+  meter: { ccy: string; score: number; turn: 1 | 0 | -1 }[];
+  rows: FxMarketRow[];
+  meta: LabMeta;
+}
+export interface RuleTrade {
+  sym?: string;
+  strat?: string;
+  side: 1 | -1;
+  status: "SIGNAL" | "OPEN" | "CLOSED";
+  t_in: number;
+  t_out?: number;
+  p_in: number;
+  stop: number;
+  target: number;
+  p_out?: number;
+  R?: number;
+  pips?: number;
+  usd?: number;
+}
+export interface FxPair {
+  sym: string;
+  digits: number;
+  from: number;
+  strategies: { strat: string; summary: FxPast; curve: number[] }[];
+  signals: RuleTrade[];
+  rules: { target_r: number; hold: number };
+}
+interface Cash {
+  n: number;
+  usd: number;
+  pips: number;
+}
+export interface RuleBacktest {
+  /** Forex only: the same trades in dollars and pips for the chosen lots, spread paid. */
+  cash: {
+    net: number;
+    pips: number;
+    won: number;
+    pf: number | null;
+    best: number;
+    worst: number;
+    dd: number;
+    curve: [number, number][];
+    months: [string, number][];
+    by: Record<string, Cash>;
+    sides: Partial<Record<"1" | "-1", Cash>>;
+  } | null;
+  summary: FxPast;
+  curve: [number, number][];
+  months: [string, number][];
+  years: [string, number][];
+  sides: Record<"1" | "-1", FxPast>;
+  by: (FxPast & { sym: string })[];
+  tested: number;
+  from: number | null;
+  to: number | null;
+  trades: RuleTrade[];
+  cost_pct: number | null;
+}
+export type RuleMarket = "fx" | "swing";
+export interface Condition {
+  left: string;
+  op: string;
+  right: string | number;
+}
+export interface StrategyDraft {
+  id?: string;
+  name: string;
+  market: RuleMarket;
+  conditions: Condition[];
+  stop: { kind: "atr" | "low"; x: number };
+}
+export interface StrategyLogic {
+  id: string | null;
+  name: string;
+  market: RuleMarket;
+  logic: string;
+  code: string | null;
+  conditions?: Condition[];
+  stop?: StrategyDraft["stop"];
+}
+export interface StrategyBook {
+  strategies: StrategyLogic[];
+  fields: Record<RuleMarket, { key: string; label: string; kind: "price" | "number" }[]>;
+  ops: Record<string, string>;
+  stop_bars: number[];
+  notes: Record<RuleMarket, string>;
+}
+export interface IctAnswer {
+  checked: number;
+  setups: { sym: string; tf: string; at: number; concepts: string[]; entry: number; stop: number; target: number; digits: number }[];
+}
+export type SectorReturns = Record<string, number | null>;
+export interface SectorTable {
+  day: string;
+  periods: { key: string; label: string; yearly: boolean }[];
+  groups: { level: "sector" | "industry"; name: string; parent: string; n: number; equal: SectorReturns; cap: SectorReturns; members: string[] }[];
+  nifty: SectorReturns;
+  all: { n: number; equal: SectorReturns; cap: SectorReturns };
+  /** `name` is text, the rest are figures. */
+  stocks: Record<string, { name: string; mcap_cr: number } & Record<string, number | null | string>>;
+  absent: number;
+  meta: LabMeta;
+}
+
+/** Save or remove one of the user's own strategies; answers with the whole list. */
+export async function saveStrategy(body: StrategyDraft | { remove: string }): Promise<StrategyBook> {
+  const res = await fetch(`${PROXY_BASE}/api/desk/strategies`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "omit" });
+  const answer = (await res.json().catch(() => null)) as { data: StrategyBook | null; meta?: { reason?: string }; error?: string } | null;
+  if (!answer?.data) throw new Error(answer?.meta?.reason ?? answer?.error ?? "The desk service did not answer");
+  return answer.data;
+}
+
+export async function deskGet<T>(route: string, params?: Record<string, string | undefined>, signal?: AbortSignal): Promise<T> {
+  const { data, meta } = await proxyGet<T>(`/api/desk/${route}`, params, { signal, timeoutMs: 105_000 });
+  if (data === null) throw new Error(meta.reason ?? "no answer");
+  return data;
+}
+
+export function useDesk<T>(route: string, params?: Record<string, string | undefined>, opts: { every?: number | ((d?: T) => number | false); enabled?: boolean } = {}) {
+  const { every, enabled } = opts;
+  return useQuery({
+    queryKey: ["desk", route, params ?? {}],
+    queryFn: ({ signal }) => deskGet<T>(route, params, signal),
+    refetchInterval: typeof every === "function" ? (q) => every(q.state.data) : every,
+    enabled,
+    retry: false,
+  });
+}

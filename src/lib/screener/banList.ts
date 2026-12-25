@@ -7,6 +7,7 @@
  *   returns sample symbols: when live data is missing it returns empty lists and
  *   source "unavailable", so no fake ban badge can appear elsewhere in the app.
  */
+import { whileTrading } from "@/lib/marketData/policy";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { proxyGet, type ProxySource } from "@/lib/api/proxyClient";
@@ -68,7 +69,7 @@ export function useBanListQuery() {
       };
     },
     staleTime: 10 * 60000,
-    refetchInterval: 30 * 60000,
+    refetchInterval: whileTrading(30 * 60000),
     retry: 1,
   });
 }
@@ -83,7 +84,7 @@ export function useMwplQuery() {
       return { data: sampleMwpl(), meta: { source: "sample", asOf: Date.now(), stale: true, reason: env.meta.reason || "MWPL file unavailable" } };
     },
     staleTime: 30 * 60000,
-    refetchInterval: 60 * 60000,
+    refetchInterval: whileTrading(60 * 60000),
     retry: 1,
   });
 }

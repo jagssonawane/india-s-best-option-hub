@@ -7,6 +7,8 @@ describe("F&O symbol resolution for links", () => {
     expect(resolveFnoSymbol("nifty")).toEqual({ symbol: "NIFTY", unknown: null });
     expect(resolveFnoSymbol("SBIN")).toEqual({ symbol: "SBIN", unknown: null });
     expect(resolveFnoSymbol("zomato")).toEqual({ symbol: "ETERNAL", unknown: null });
+    expect(resolveFnoSymbol("BOSCHLTD")).toEqual({ symbol: "BOSCHLTD", unknown: null });
+    expect(resolveFnoSymbol("LTIM")).toEqual({ symbol: "LTM", unknown: null });
     expect(resolveFnoSymbol("")).toEqual({ symbol: "NIFTY", unknown: null });
     expect(resolveFnoSymbol(null)).toEqual({ symbol: "NIFTY", unknown: null });
   });

@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatTimeIST } from "@/lib/options";
 import { useInBoardWidget, useReportSample } from "@/components/dashboard-builder/context";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 import { gexSourceKind, type SourceInfo, type SourceKind } from "./sourceKind";
 
@@ -50,7 +51,7 @@ export function GexSourceTag({
           <TooltipContent className="max-w-64 text-body-sm">
             {source === "sample" || source === "none"
               ? `${reason ?? "Live data unavailable"}. Showing a generated sample chain, not market data.`
-              : `Source: ${source.toUpperCase()}${when ? ` · as of ${when}` : ""}${reason ? ` · ${reason}` : ""}`}
+              : `Source: ${sourceDisplayName(source)}${when ? ` · as of ${when}` : ""}${reason ? ` · ${reason}` : ""}`}
           </TooltipContent>
         </Tooltip>
       )}

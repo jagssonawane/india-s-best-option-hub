@@ -1,7 +1,8 @@
 /**
  * Build-up scanner and top movers across F&O stocks, pure and unit tested.
  *
- * Each row is one stock's near-month future on a trade date, priced against the previous session:
+ * Each row is one stock on a trade date: its near-month price against the previous session, and the open
+ * interest of all its expiries (the near month alone empties by rolling in expiry week):
  *   price ↑ OI ↑ long build-up · price ↓ OI ↑ short build-up
  *   price ↑ OI ↓ short covering · price ↓ OI ↓ long unwinding
  * (the app-wide classifyBuildup with the screener's dead band, through buildFuturesView).
@@ -26,7 +27,7 @@ export interface ScanRow {
   buildup: Buildup | null;
 }
 
-/** Near series of a view as a scan row. OI is already in contracts. */
+/** A view as a scan row. OI is already in contracts. */
 export function scanRowFromView(v: FuturesView): ScanRow | null {
   const s = v.series[0];
   if (!s) return null;
@@ -35,10 +36,10 @@ export function scanRowFromView(v: FuturesView): ScanRow | null {
     expiry: s.expiry,
     price: s.price,
     priceChgPct: s.priceChgPct,
-    oi: s.oi,
-    chgOi: s.chgOi,
-    oiChgPct: s.oiChgPct,
-    buildup: s.buildup,
+    oi: v.totalOi,
+    chgOi: v.totalChgOi,
+    oiChgPct: v.totalOiChgPct,
+    buildup: v.buildup,
   };
 }
 

@@ -1,0 +1,137 @@
+"""The desk service: stock screen, AI scan and review, forex. Only Option Hub's proxy talks to it (/api/desk/*)."""
+import os
+import threading
+
+import uvicorn
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse
+
+import ai
+import backtest
+import company
+import fx
+import ict
+import market
+import rules
+import screen
+import sectors
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+SYM = r"^[A-Z0-9&-]{1,20}$"
+SYMS = r"^[A-Z0-9&,-]{1,6000}$"
+
+
+@app.exception_handler(RuntimeError)     # on its own: after a bare Exception handler the connection is dropped, and the next POST fails
+@app.exception_handler(Exception)
+def failed(_: Request, e: Exception):
+    # RuntimeError carries a sentence written for the reader; anything else may hold paths or keys.
+    text = str(e) if type(e) is RuntimeError else "The AI model or a data source failed. Try again."
+    print(f"desk: {type(e).__name__}: {str(e)[:300]}", flush=True)
+    return JSONResponse({"error": text}, 200)
+
+
+@app.get("/api/status")
+def status():
+    return {"ready": screen.STATE["data"] is not None}
+
+
+@app.get("/api/screen")
+def get_screen():
+    return screen.data()
+
+
+@app.get("/api/company")
+def get_company(syms: str = Query(pattern=SYMS)):
+    return company.many(syms.split(",")[:60])
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    return ai.status()
+
+
+@app.get("/api/ai/scan")
+def ai_scan(q: str = Query(min_length=3, max_length=300), syms: str | None = Query(None, pattern=SYMS)):
+    return ai.scan(q.strip(), set(syms.split(",")) if syms else None)
+
+
+@app.get("/api/ai/review")
+def ai_review(sym: str = Query(pattern=SYM)):
+    return ai.review(sym)
+
+
+@app.get("/api/fx/screen")
+def fx_screen(tf: str = Query("60m", pattern="^(15m|60m|4h)$")):
+    return fx.scan(tf)
+
+
+@app.get("/api/fx/chart")
+def fx_chart(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", pattern="^(1m|5m|15m|60m|4h|1d)$")):
+    return fx.chart(sym, tf)
+
+
+@app.get("/api/fx/live")
+def fx_live(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", pattern="^(1m|5m|15m|60m|4h|1d)$")):
+    return fx.live(sym, tf)
+
+
+@app.get("/api/fx/trades")
+def fx_trades(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", pattern="^(1m|5m|15m|60m|4h)$"), strat: str = Query(max_length=60)):
+    return fx.pair_trades(sym, tf, strat)
+
+
+@app.get("/api/fx/market")
+def fx_market():
+    return market.overview()
+
+
+@app.get("/api/fx/pair")
+def fx_pair(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", pattern="^(1m|5m|15m|60m|4h)$")):
+    return backtest.performance(sym, tf)
+
+
+@app.get("/api/backtest")
+def run_backtest(market: str = Query(pattern="^(fx|swing)$"), strat: str = Query(max_length=60), tf: str = Query("60m", pattern="^(15m|60m|4h)$"), sym: str | None = Query(None, pattern=SYM),
+                 rr: float = Query(2, ge=0.5, le=10), hold: int = Query(48, ge=5, le=250), side: str = Query("both", pattern="^(both|buy|sell)$"), lots: float = Query(0.1, ge=0.01, le=100),
+                 spread: float | None = Query(None, ge=0, le=500), sl: float | None = Query(None, ge=1, le=20000), tp: float | None = Query(None, ge=1, le=20000)):
+    """side, lots, and spread, sl and tp in pips are for forex."""
+    return backtest.run(market, strat, tf, sym, rr, hold, {"both": 0, "buy": 1, "sell": -1}[side], lots, spread, sl, tp)
+
+
+@app.get("/api/strategies")
+def strategies():
+    return rules.listing()
+
+
+@app.post("/api/strategies")
+def change_strategies(body: dict):
+    if "remove" in body:
+        rules.remove(body["remove"])
+    else:
+        rules.save(body)
+    return rules.listing()
+
+
+@app.get("/api/sectors")
+def get_sectors():
+    return sectors.table()
+
+
+@app.get("/api/ict")
+def ict_setups(market: str = Query(pattern="^(fx|swing)$")):
+    return ict.setups(market)
+
+
+@app.get("/api/fx/bridge")
+def fx_bridge():
+    return fx.bridge()
+
+
+@app.get("/api/fx/sync")
+def fx_sync():
+    return fx.sync()
+
+
+if __name__ == "__main__":
+    threading.Thread(target=screen.run, daemon=True).start()
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8811")), log_level="warning")

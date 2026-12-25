@@ -19,13 +19,12 @@ import {
   type Regime,
   type RulesResult,
 } from "@/lib/ideas";
-
-const SOURCE_NAME: Record<string, string> = { dhan: "Dhan", nse: "NSE", bse: "BSE", yahoo: "Yahoo", cache: "Saved", database: "Local DB" };
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 /** "NSE chain", "Dhan chain"; sample chains are just "Option chain" (the page header carries the one Sample tag). */
 export function chainSourceLabel(source: string | undefined): string {
   if (!source || source === "sample" || source === "none") return "Option chain";
-  return `${SOURCE_NAME[source] ?? source.toUpperCase()} chain`;
+  return `${source === "cache" ? "Saved" : sourceDisplayName(source)} chain`;
 }
 
 export interface IdeasData {

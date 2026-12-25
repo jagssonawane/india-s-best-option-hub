@@ -35,3 +35,6 @@ docker-compose.yml
 _agents
 .claude
 screenshots
+
+# The swing engine has its own image (docker-compose.yml)
+services

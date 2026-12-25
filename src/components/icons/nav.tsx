@@ -201,6 +201,25 @@ export const JournalIcon = createIcon("JournalIcon", <>
   <path d="M2.8 8h2.4M2.8 12h2.4M2.8 16h2.4" strokeOpacity="0.6" />
 </>);
 
+/** Stock portfolio: a pie with one slice pulled out. */
+export const StockPortfolioIcon = createIcon("StockPortfolioIcon", <>
+  <path d="M10.8 5.2a7.8 7.8 0 1 0 8 8h-8z" />
+  <path d="M14 3.5a6.6 6.6 0 0 1 6.5 6.5H14z" />
+</>);
+
+/** Portfolio reports: a sheet with bars. */
+export const PortfolioReportsIcon = createIcon("PortfolioReportsIcon", <>
+  <path d="M6.5 3.5H14l4.5 4.5v10.5a2.5 2.5 0 0 1-2.5 2.5H6.5A2.5 2.5 0 0 1 4 18.5V6a2.5 2.5 0 0 1 2.5-2.5z" />
+  <path d="M8 17v-3M11.2 17v-6M14.4 17v-4.2" />
+</>);
+
+/** Stock journal: a notebook with a pen. */
+export const StockJournalIcon = createIcon("StockJournalIcon", <>
+  <path d="M18.5 11V6A2.5 2.5 0 0 0 16 3.5H7.5A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5H11" />
+  <path d="M8.8 8h6M8.8 11.5h3.6" />
+  <path d="M13.8 20.5l.5-2.6 5-5a1.45 1.45 0 0 1 2.1 2.1l-5 5z" />
+</>);
+
 /** Alerts: bell with pulse arcs. */
 export const AlertsIcon = createIcon("AlertsIcon", <>
   <path d="M6.6 17.5V11a5.4 5.4 0 0 1 10.8 0v6.5l1.5 2H5.1z" />
@@ -266,4 +285,80 @@ export const SectorRotationIcon = createIcon("SectorRotationIcon", <>
   <path d="M19.5 12a7.5 7.5 0 0 1-13 5.1" />
   <path d="M6 20.5V17h3.5" />
   <circle cx="12" cy="12" r="1.6" {...soft} />
+</>);
+
+/** Smart money: a broken level above the block it left from. */
+export const SmartMoneyIcon = createIcon("SmartMoneyIcon", <>
+  <rect x="3.5" y="14.5" width="6" height="5" rx="1.2" />
+  <path d="M9.5 15.5l3.5-6 3 2.5 4-7" />
+  <path d="M3.5 8.5h17" {...soft} />
+</>);
+
+/** Sector map: bubbles over and under the index line. */
+export const SectorMapIcon = createIcon("SectorMapIcon", <>
+  <circle cx="7" cy="7.5" r="3.5" />
+  <circle cx="16.5" cy="9" r="2.5" />
+  <circle cx="13" cy="17.5" r="3" />
+  <path d="M3.5 13.5h17" {...soft} />
+</>);
+
+/** Swing lab: a price swing with its entry and exit. */
+export const SwingIcon = createIcon("SwingIcon", <>
+  <path d="M5 16.5c3 0 3-9 7-9s4 6.5 7 0" />
+  <circle cx="5" cy="16.5" r="1.6" />
+  <circle cx="19" cy="7.5" r="1.6" />
+  <path d="M3.5 21h17" {...soft} />
+</>);
+
+/** Strategy screener: a funnel of setups with the one that passed. */
+export const StrategyScreenerIcon = createIcon("StrategyScreenerIcon", <>
+  <path d="M4 5h16l-6 7v6.5l-4-2V12z" />
+  <path d="M17 17l1.6 1.6 2.9-3.4" {...soft} />
+</>);
+
+/** Forex: two coins changing places. */
+export const ForexIcon = createIcon("ForexIcon", <>
+  <circle cx="8" cy="9" r="4.5" />
+  <circle cx="16" cy="15" r="4.5" />
+  <path d="M15 5.5h4.5V10M9 18.5H4.5V14" {...soft} />
+</>);
+
+/** Forex screener: candles picked out by a lens. */
+export const ForexScreenerIcon = createIcon("ForexScreenerIcon", <>
+  <path d="M5 5v12M10 8v6" />
+  <path d="M3.5 8h3v6h-3zM8.5 10h3v2h-3z" />
+  <circle cx="16" cy="14" r="3.5" />
+  <path d="M18.6 16.6l2.4 2.4" />
+</>);
+
+/** Service health: pulse line inside a rounded monitor. */
+export const ServiceHealthIcon = createIcon("ServiceHealthIcon", <>
+  <rect x="3.5" y="4.5" width="17" height="15" rx="3" {...soft} />
+  <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+  <path d="M6.5 12h3l1.7-3.5 2.4 7 1.7-3.5h2.2" />
+</>);
+
+/** Forex calendar: a month sheet with a coin on it. */
+export const ForexCalendarIcon = createIcon("ForexCalendarIcon", <>
+  <path d="M4 6.5h16V20H4zM4 10h16M8 4v4M16 4v4" />
+  <circle cx="12" cy="15" r="2.5" {...soft} />
+</>);
+
+/** Sector performance: a table with rows of different strength. */
+export const SectorPerformanceIcon = createIcon("SectorPerformanceIcon", <>
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+  <path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15" />
+  <path d="M12 12h5M12 17h3" {...soft} />
+</>);
+
+/** Telegram bots: a paper plane. */
+export const TelegramBotsIcon = createIcon("TelegramBotsIcon", <>
+  <path d="M20.5 4L3.5 11l6 2.5L12 20z" />
+  <path d="M20.5 4l-11 9.5" {...soft} />
+</>);
+
+/** Strategies: a rule list with its checks. */
+export const StrategiesIcon = createIcon("StrategiesIcon", <>
+  <path d="M11 6.5h9M11 12h9M11 17.5h9" />
+  <path d="M4 6.5l1.5 1.5L8 5M4 12l1.5 1.5L8 10.5M4 17.5L5.5 19 8 16" {...soft} />
 </>);

@@ -2,6 +2,7 @@
  * React Query hooks for the Volatility page and the dashboard IV widgets.
  * Every hook reports where its numbers came from so the UI can label sample or derived data.
  */
+import { isLiveSession } from "@/lib/marketData/policy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAllIndices, useChainMulti } from "@/hooks/useMarketData";
@@ -316,7 +317,7 @@ export function useIvRank(symbol: string, o?: { basis?: IvBasis; expiries?: "all
         historySource: "vix",
         ownHistoryDays: ownPoints.length,
         current,
-        currentLabel: liveVix > 0 ? "India VIX (live)" : "India VIX (last close)",
+        currentLabel: liveVix > 0 && isLiveSession() ? "India VIX (live)" : "India VIX (last close)",
         stats: computeIvStats(current, history),
         history,
         currentIsSample: false,
@@ -400,7 +401,7 @@ export function useVixAnalytics(): VixAnalyticsData {
         bars: b,
         isSample: false,
         current: liveVix > 0 ? liveVix : last,
-        currentLabel: liveVix > 0 ? "India VIX (live)" : "India VIX (last close)",
+        currentLabel: liveVix > 0 && isLiveSession() ? "India VIX (live)" : "India VIX (last close)",
       };
     }
     const anchor = liveVix > 0 ? liveVix : Number.isFinite(vol.iv30) ? Math.round(vol.iv30 * 1.04 * 100) / 100 : NaN;
@@ -411,7 +412,7 @@ export function useVixAnalytics(): VixAnalyticsData {
       bars: s?.bars ?? [],
       isSample: true,
       current: anchor,
-      currentLabel: liveVix > 0 ? "India VIX (live), sample history" : "Sample India VIX",
+      currentLabel: liveVix > 0 ? "India VIX, sample history" : "Sample India VIX",
     };
   }, [hist.data, bars.data, liveVix, vol.iv30, vol.spot]);
 

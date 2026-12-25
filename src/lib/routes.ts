@@ -12,6 +12,8 @@ import type { ComponentType } from "react";
 
 export type RouteGroup =
   | "Markets"
+  | "Swing trading"
+  | "Forex trading"
   | "Chain & OI"
   | "Volatility"
   | "Positioning"
@@ -29,6 +31,10 @@ export interface RouteDef {
   /** Short label for the sidebar and command palette. */
   navLabel: string;
   group: RouteGroup;
+  /** Path of the page this one sits under: the sidebar draws it in that page's sub-menu. */
+  parent?: string;
+  /** Parts of a long page, by element id: the sidebar lists them in its sub-menu. */
+  sections?: readonly { id: string; label: string }[];
   /** Canonical lucide-react icon name (PascalCase), e.g. "LayoutDashboard". */
   icon: string;
   /** Two-key "g then letter" sequence, written as "g c". */
@@ -48,6 +54,8 @@ export interface RouteDef {
 /** Sidebar group order. */
 export const ROUTE_GROUPS: readonly RouteGroup[] = [
   "Markets",
+  "Swing trading",
+  "Forex trading",
   "Chain & OI",
   "Volatility",
   "Positioning",
@@ -176,6 +184,132 @@ export const ROUTES: RouteDef[] = [
     description: "Results, RBI, Budget, CPI, FOMC, expiries and holidays, with implied vs realised results moves.",
     page: "Events",
     lazy: pageLoader("Events"),
+  },
+
+  // ── Swing trading (numbers from services/market-lab) ────────────────────
+  {
+    path: "/smart-money",
+    title: "Smart money",
+    navLabel: "Smart money",
+    group: "Swing trading",
+    icon: "SmartMoney",
+    keywords: ["smc", "order block", "fair value gap", "liquidity", "break of structure", "choch", "displacement", "strongest", "weakest", "swing", "candles", "fvg", "vwap", "research note", "quarterly results", "valuation", "peers", "swot"],
+    description: "Every F&O stock's move since the open, strongest to weakest; click one for its smart-money chart and research note.",
+    page: "SmartMoney",
+    lazy: pageLoader("SmartMoney"),
+  },
+  {
+    path: "/sector-map",
+    title: "Sector map",
+    navLabel: "Sector map",
+    group: "Swing trading",
+    icon: "SectorMap",
+    keywords: ["sectors", "heatmap", "nifty", "themes", "news", "policy", "replay", "stocks inside", "breadth", "peers", "delivery", "52 week high"],
+    description: "20 NSE sectors against NIFTY for today, the week, 1 and 3 months, with replay and news. Click a sector for its stocks and a stock for its peers, delivery and volume.",
+    page: "SectorMap",
+    lazy: pageLoader("SectorMap"),
+  },
+  {
+    path: "/sector-performance",
+    title: "Sector performance",
+    navLabel: "Sector performance",
+    group: "Swing trading",
+    icon: "SectorPerformance",
+    keywords: ["sectors", "industries", "returns", "market monitor", "relative strength", "against nifty", "1 year", "5 years", "heatmap", "equal weight"],
+    badge: "New",
+    description: "Sectors and industries over nine periods, one day to five years: their own returns, or against NIFTY.",
+    page: "SectorPerformance",
+    lazy: pageLoader("SectorPerformance"),
+  },
+  {
+    path: "/strategy-screener",
+    title: "Strategy screener",
+    navLabel: "Strategy screener",
+    group: "Swing trading",
+    icon: "StrategyScreener",
+    keywords: ["screener", "ai scan", "ai review", "setup", "breakout", "pullback", "roe", "debt", "fundamentals", "profit factor", "swing"],
+    badge: "New",
+    description: "Stocks where one of 23 swing strategies fired, with risk, past record, finances and an AI scan in plain words.",
+    page: "StrategyScreener",
+    lazy: pageLoader("StrategyScreener"),
+  },
+  {
+    path: "/swing-lab",
+    title: "Swing lab",
+    navLabel: "Swing lab",
+    group: "Swing trading",
+    icon: "Swing",
+    keywords: ["swing", "backtest", "vcp", "delivery", "cnc", "system", "equity curve", "radar", "setup", "trigger", "signals", "leaderboard", "out of sample", "best stocks"],
+    description: "A swing system tested on 5 years of NSE stocks, the stocks in its radar and the strategy leaderboard.",
+    sections: [
+      { id: "radar", label: "Stocks in radar" },
+      { id: "kinds", label: "What it works in" },
+      { id: "leaderboard", label: "Leaderboard" },
+    ],
+    page: "SwingLab",
+    lazy: pageLoader("SwingLab"),
+  },
+  {
+    path: "/swing-lab/index-journal",
+    title: "Index trade journal",
+    navLabel: "Index journal",
+    group: "Swing trading",
+    parent: "/swing-lab",
+    icon: "Swing",
+    keywords: ["orb", "opening range breakout", "intraday", "nifty"],
+    description: "The intraday index system's paper trades, written down live.",
+    page: "SwingIndexTrades",
+    lazy: pageLoader("SwingIndexTrades"),
+  },
+
+  // ── Forex trading (candles from MetaTrader 5, through services/desk) ────
+  {
+    path: "/forex",
+    title: "Forex pairs",
+    navLabel: "Forex pairs",
+    group: "Forex trading",
+    icon: "Forex",
+    keywords: ["forex", "fx", "currency strength", "eurusd", "gbpusd", "usdjpy", "gold", "xauusd", "mt5", "metatrader", "spread"],
+    badge: "New",
+    description: "Currency strength and 57 pairs with trend, range and spread, from your MetaTrader 5.",
+    page: "Forex",
+    lazy: pageLoader("Forex"),
+  },
+  {
+    path: "/forex-screener",
+    title: "Forex strategy screener",
+    navLabel: "Forex screener",
+    group: "Forex trading",
+    icon: "ForexScreener",
+    keywords: ["forex", "fx", "signals", "strategy", "backtest", "smc", "order block", "supertrend", "mt5"],
+    badge: "New",
+    description: "Strategy signals on every forex pair, with entry, stop, target and the record on that pair.",
+    page: "ForexScreener",
+    lazy: pageLoader("ForexScreener"),
+  },
+  {
+    path: "/forex-backtest",
+    title: "Forex backtester",
+    navLabel: "Forex backtester",
+    group: "Forex trading",
+    icon: "History",
+    keywords: ["forex", "fx", "backtest", "pips", "lots", "spread", "strategy tester", "buy", "sell", "mt5"],
+    badge: "New",
+    description: "Test a strategy on past forex candles with your lots, spread, stop and target.",
+    page: "ForexBacktest",
+    lazy: pageLoader("ForexBacktest"),
+  },
+  {
+    path: "/forex-calendar",
+    title: "Forex calendar",
+    navLabel: "Forex calendar",
+    group: "Forex trading",
+    icon: "ForexCalendar",
+    keywords: ["economic calendar", "news", "events", "fomc", "cpi", "nfp", "interest rate", "major", "medium", "forex"],
+    badge: "New",
+    description: "This week's major and medium events that move currencies, in Indian time.",
+    page: "ForexCalendar",
+    lazy: pageLoader("ForexCalendar"),
   },
 
   // ── Chain & OI ──────────────────────────────────────────────────────────
@@ -457,6 +591,30 @@ export const ROUTES: RouteDef[] = [
 
   // ── Portfolio ───────────────────────────────────────────────────────────
   {
+    path: "/portfolio",
+    title: "Portfolio",
+    navLabel: "Portfolio",
+    group: "Portfolio",
+    icon: "StockPortfolio",
+    keywords: ["equity", "shares", "holdings", "capital gains", "ltcg", "stcg", "tax", "harvest", "dividend", "investments"],
+    badge: "New",
+    description: "Your shares in one or more portfolios, with gains, tax and alerts.",
+    page: "Portfolio",
+    lazy: pageLoader("Portfolio"),
+  },
+  {
+    path: "/portfolio-reports",
+    title: "Portfolio reports",
+    navLabel: "Portfolio reports",
+    group: "Portfolio",
+    icon: "PortfolioReports",
+    keywords: ["capital gains report", "tax report", "dividends", "sector allocation", "csv", "p&l by stock"],
+    badge: "New",
+    description: "Capital gains, tax, dividends and holdings by financial year, as CSV.",
+    page: "PortfolioReports",
+    lazy: pageLoader("PortfolioReports"),
+  },
+  {
     path: "/position-tracker",
     title: "Positions",
     navLabel: "Positions",
@@ -491,6 +649,18 @@ export const ROUTES: RouteDef[] = [
     description: "Import your tradebook, review round trips, edge by setup and turnover.",
     page: "Journal",
     lazy: pageLoader("Journal"),
+  },
+  {
+    path: "/stock-journal",
+    title: "Stock journal",
+    navLabel: "Stock journal",
+    group: "Portfolio",
+    icon: "StockJournal",
+    keywords: ["equity journal", "share trades", "setup", "mistakes", "rules", "r multiple", "psychology"],
+    badge: "New",
+    description: "Notes, rules and mistakes of your share trades, and what they did to the result.",
+    page: "StockJournal",
+    lazy: pageLoader("StockJournal"),
   },
   {
     path: "/alerts",
@@ -556,6 +726,41 @@ export const ROUTES: RouteDef[] = [
     lazy: pageLoader("BrokerSettings"),
   },
   {
+    path: "/strategies",
+    title: "Strategies",
+    navLabel: "Strategies",
+    group: "Settings",
+    icon: "Strategies",
+    keywords: ["strategy", "rules", "create", "custom", "builder", "indicator", "conditions", "own strategy"],
+    badge: "New",
+    description: "The exact rules of every forex and swing strategy, and a form to create your own.",
+    page: "Strategies",
+    lazy: pageLoader("Strategies"),
+  },
+  {
+    path: "/telegram",
+    title: "Telegram bots",
+    navLabel: "Telegram bots",
+    group: "Settings",
+    icon: "TelegramBots",
+    keywords: ["telegram", "bot", "token", "chat id", "publish", "alerts", "channel", "group", "botfather"],
+    badge: "New",
+    description: "Your Telegram bots and their chats, used by alerts and the Publish buttons.",
+    page: "TelegramBots",
+    lazy: pageLoader("TelegramBots"),
+  },
+  {
+    path: "/service-health",
+    title: "Service health",
+    navLabel: "Service health",
+    group: "Settings",
+    icon: "ServiceHealth",
+    keywords: ["health", "status", "services", "uptime", "down", "running", "database", "docker", "proxy", "monitor"],
+    description: "Which services the app depends on are running or down, checked every 15 minutes.",
+    page: "ServiceHealth",
+    lazy: pageLoader("ServiceHealth"),
+  },
+  {
     path: "/personalise",
     title: "Personalise",
     navLabel: "Personalise",
@@ -617,6 +822,8 @@ export const LEGACY_REDIRECTS: Readonly<Record<string, string>> = {
   "/intraday-scanner": "/nk-fno-screener",
   "/straddle": "/straddles",
   "/rrg": "/sector-rotation",
+  "/sector-map/sector": "/sector-map",
+  "/sector-map/stock": "/sector-map",
   "/backtester": "/backtest",
   "/trade-journal": "/journal",
   "/calendar": "/events",

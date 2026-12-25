@@ -27,10 +27,15 @@
     "typescript"
   ],
   "scripts": {
-    "dev": "concurrently -n vite,proxy -c cyan,green \"vite\" \"node proxy-server.mjs\"",
+    "dev": "concurrently -n vite,proxy,swing,desk -c cyan,green,magenta,yellow \"vite\" \"node proxy-server.mjs\" \"node scripts/swing-engine.mjs\" \"node scripts/desk-service.mjs\"",
     "dev:vite": "vite",
     "proxy": "node proxy-server.mjs",
-    "dev:live": "concurrently -n vite,proxy -c cyan,green \"vite\" \"node proxy-server.mjs\"",
+    "dev:live": "concurrently -n vite,proxy,swing,desk -c cyan,green,magenta,yellow \"vite\" \"node proxy-server.mjs\" \"node scripts/swing-engine.mjs\" \"node scripts/desk-service.mjs\"",
+    "swing": "node scripts/swing-engine.mjs",
+    "desk": "node scripts/desk-service.mjs",
+    "desk:setup": "node scripts/desk-service.mjs --setup",
+    "desk:mt5": "node scripts/desk-service.mjs --mt5",
+    "swing:setup": "node scripts/swing-engine.mjs --setup",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",

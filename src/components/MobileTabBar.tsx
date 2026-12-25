@@ -33,6 +33,7 @@ const SHORT: Record<string, string> = {
   "/position-tracker": "Positions",
   "/paper-trading": "Paper",
   "/broker-settings": "Brokers",
+  "/service-health": "Health",
   "/expiry-day": "Expiry",
 };
 const tabLabel = (r: RouteDef) => SHORT[r.path] ?? r.navLabel;

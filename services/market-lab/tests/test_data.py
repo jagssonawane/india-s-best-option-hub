@@ -1,0 +1,234 @@
+"""Run: python -m unittest discover tests. Recorded answers only: nothing here reaches a real service."""
+import io
+import sys
+import time
+import unittest
+import urllib.error
+from datetime import date, datetime
+from email.message import Message
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import app              # noqa: E402
+from lab import swing_live  # noqa: E402
+import sources          # noqa: E402
+from sm import feed     # noqa: E402
+from sm import market   # noqa: E402
+from sx import archive  # noqa: E402
+from sx import live     # noqa: E402
+from sx import nse      # noqa: E402
+
+CHART = {"chart": {"result": [{"timestamp": [1000, 2000, 3000], "meta": {"regularMarketPrice": 12.0, "chartPreviousClose": 9.0},
+                               "indicators": {"quote": [{"open": [10, None, 11], "high": [11, None, 12], "low": [9, None, 10],
+                                                         "close": [10.5, None, 11.5], "volume": [100, None, None]}]}}]}}
+
+
+class PollingHours(unittest.TestCase):
+    """Thursday 24 Dec 2026 is a session, Friday 25 a holiday."""
+
+    def due(self, day, hour, minute, last, **k):
+        now = datetime(2026, 12, day, hour, minute, tzinfo=market.IST)
+        at = datetime(2026, 12, *last, tzinfo=market.IST).timestamp()
+        with mock.patch.object(market, "now_ist", lambda: now), mock.patch.object(market, "holidays", lambda: {"2026-12-25"}), \
+                mock.patch.object(market.time, "time", lambda: now.timestamp()):
+            return market.due(at, 60, **k)
+
+    def test_prices_are_polled_in_the_session_only(self):
+        self.assertTrue(self.due(24, 10, 0, (24, 9, 58)))
+        self.assertFalse(self.due(24, 15, 45, (24, 15, 29)))
+        self.assertTrue(self.due(24, 16, 1, (24, 15, 29)))         # the final prices, once
+        self.assertFalse(self.due(24, 22, 0, (24, 16, 1)))
+        self.assertFalse(self.due(25, 11, 0, (24, 16, 1)))
+        self.assertFalse(self.due(28, 9, 0, (24, 16, 1)))
+
+    def test_day_files_are_looked_for_until_nine(self):
+        self.assertTrue(self.due(24, 18, 0, (24, 16, 1), files=True))
+        self.assertFalse(self.due(24, 18, 0, (24, 17, 30), files=True))
+        self.assertFalse(self.due(24, 22, 0, (24, 16, 1), files=True))
+
+
+class PreviousClose(unittest.TestCase):
+    """BOSCHLTD, 23 Dec 2026: NSE still listed the close from before the split (54,735), Yahoo the adjusted one (2,735)."""
+
+    def test_sector_map_measures_against_yahoos_close(self):
+        state = {"stocks": {"BOSCHLTD": {"ltp": 54735.0, "prev": 56600.0, "pct": -3.3}},
+                 "spark": {"BOSCHLTD.NS": {"ltp": 3075.0, "prev": 2735.0, "time": time.time()}}}
+        with mock.patch.dict(live.S, state):
+            self.assertEqual(live.price("BOSCHLTD")["pct"], 12.43)
+
+    def test_older_yahoo_price_beats_yesterdays_file_when_nse_refuses(self):
+        state = {"stocks": {"RELIANCE": {"ltp": 1235.0, "prev": 1235.5, "pct": -0.04}}, "nse_off": time.time() + 600,
+                 "spark": {"RELIANCE.NS": {"ltp": 1225.8, "prev": 1235.0, "time": time.time() - 300}}}
+        with mock.patch.dict(live.S, state):
+            p = live.price("RELIANCE")
+        self.assertEqual((p["ltp"], p["pct"], p["live"]), (1225.8, -0.74, False))
+
+    def test_smart_money_measures_against_yahoos_close(self):
+        closes = pd.Series([2815.0, 3075.0], index=pd.to_datetime([1797997500, 1797997560], unit="s", utc=True))
+        state = {"meta": {"BOSCHLTD": {"name": "Bosch", "open": 2815, "high": 3130, "low": 2765, "prev": 54735, "ltp": 3075}},
+                 "stocks": {}, "indices": {}, "daily": {}, "industry": {}}
+        got = {"BOSCHLTD.NS": {"closes": closes, "ltp": 3075.0, "prev": 2735.0, "time": time.time()}}
+        with mock.patch.dict(feed.STATE, state), mock.patch.dict(feed.GOT, got, clear=True), mock.patch.object(feed, "fetch"):
+            feed.cycle(True, False)
+            self.assertEqual(feed.STATE["stocks"]["BOSCHLTD"]["pct"], 12.43)
+
+
+class ChartPreviousClose(unittest.TestCase):
+    def test_is_yesterdays_close_not_the_start_of_the_range(self):
+        ix = pd.to_datetime(["2021-12-23 03:45", "2026-12-22 03:45", "2026-12-23 03:45"], utc=True)
+        self.assertEqual(market.previous_close(pd.DataFrame({"close": [3660.0, 2495.0, 2498.2]}, index=ix)), 2495.0)
+        self.assertIsNone(market.previous_close(pd.DataFrame({"close": [1.0]}, index=ix[:1])))
+
+
+class NseServer(unittest.TestCase):
+    """Answers recorded on 23 Dec 2026."""
+    def setUp(self):
+        nse._C.clear()
+        self.addCleanup(nse._C.clear)
+
+    @staticmethod
+    def row(sym, prev, last, chg):
+        return {"symbol": sym, "series": "EQ", "openPrice": last, "highPrice": last, "lowPrice": last, "preClosePrice": prev, "lastTradedPrice": last, "change": chg,
+                "volume": 5, "value": 1.5, "fiftyTwoWeekHigh": last, "fiftyTwoWeekLow": last, "latestTimestamp": "2026-12-23 16:00:27"}
+
+    def test_split_day_and_official_close(self):
+        rows = [self.row("BOSCHLTD", 54735, 3270, 535), self.row("5PAISA", 299.8, 303, 3.2)]
+
+        def call(server, tool, **a):
+            if tool == "get_bulk_quote":
+                return {"quotes": [{"symbol": "5PAISA", "close": 298.95, "date": "2026-12-23"}, {"symbol": "BOSCHLTD", "close": 54735, "date": "2026-12-22"}]}
+            return {"stocks": [r for r in rows if r["symbol"].startswith(a["symbolFilter"])]}
+        with mock.patch.object(nse, "call", side_effect=call):
+            got = nse.stocks(["BOSCHLTD", "5PAISA", "GONE"])
+        self.assertEqual({s: (r["ltp"], r["prev"], r["pct"], r["live"]) for s, r in got.items()},
+                         {"BOSCHLTD": (3270, 2735, 19.56, False), "5PAISA": (298.95, 299.8, -0.28, False)})
+
+    def test_yesterdays_open_is_not_used_in_the_first_minutes(self):
+        t = datetime(2026, 12, 24, 9, 16, tzinfo=market.IST).timestamp()
+        got = {"X.NS": {"closes": pd.Series([102.0, 103.0], index=pd.to_datetime([t - 60, t], unit="s", utc=True)), "ltp": 103.0, "prev": 100.0, "time": t}}
+        meta = {"X": {"name": "X", "open": 90, "high": 101, "low": 89, "prev": 91, "ltp": 100, "value_cr": 50, "day": date(2026, 12, 23)}}
+        with mock.patch.dict(feed.STATE, {"meta": meta, "stocks": {}, "indices": {}, "daily": {}, "industry": {}}), \
+             mock.patch.dict(feed.GOT, got, clear=True), mock.patch.object(feed, "fetch"):
+            feed.cycle(True, False)
+            self.assertEqual((feed.STATE["stocks"]["X"]["from_open"], feed.STATE["stocks"]["X"]["value_cr"]), (0.98, 0))
+
+
+class IndexPreviousClose(unittest.TestCase):
+    """23 Dec 2026: Yahoo had no 22 Dec bar for NIFTY and gave 18 Dec's close (25,728.6) as the previous one."""
+    TUE, WED = date(2026, 12, 22), date(2026, 12, 23)
+    ROW = {"date": TUE, "last": 25465.2, "prev": 25562.55}
+
+    def setUp(self):
+        feed._PREV.clear()
+        p = mock.patch.object(market, "holidays", return_value={})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_nse_file_by_its_date(self):
+        self.assertEqual(archive.close_before(self.ROW, self.WED), 25465.2)      # yesterday's file
+        self.assertEqual(archive.close_before(self.ROW, self.TUE), 25562.55)     # today's file is out
+        self.assertIsNone(archive.close_before(self.ROW, date(2026, 12, 24)))    # a session is missing in between
+        self.assertEqual(archive.close_before({**self.ROW, "date": date(2026, 12, 18)}, date(2026, 12, 21)), 25465.2)   # weekend
+
+    def test_sector_map_and_smart_money_use_it(self):
+        t = datetime(2026, 12, 23, 13, 0, tzinfo=market.IST).timestamp()
+        got = {"^NSEI": {"closes": pd.Series([25423.6], index=pd.to_datetime([t], unit="s", utc=True)), "ltp": 25423.6, "prev": 25728.6, "time": t}}
+        with mock.patch.object(archive, "indices", return_value={"NIFTY 50": self.ROW}), \
+             mock.patch.dict(live.S, {"indices": {"NIFTY 50": self.ROW}, "spark": got}), mock.patch.dict(feed.GOT, got, clear=True), \
+             mock.patch.dict(feed.STATE, {"indices": {}}), mock.patch.object(feed, "fetch"), mock.patch.object(feed, "next_expiry"):
+            feed.cycle(False, False)
+            self.assertEqual((live.index_value("NIFTY 50")["pct"], feed.STATE["indices"]["NIFTY"]["pct"]), (-0.16, -0.16))
+
+    def test_missing_session_is_rebuilt_from_five_minute_bars(self):
+        def bars(rows):
+            return pd.DataFrame([[c, c + 1, c - 1, c, 0.0] for _, c in rows], columns=["open", "high", "low", "close", "volume"],
+                                index=pd.to_datetime([t for t, _ in rows], utc=True))
+        daily = bars([("2026-12-21 03:45", 83277.0), ("2026-12-23 03:45", 82800.0)])
+        five = bars([("2026-12-22 03:45", 83000.0), ("2026-12-22 09:55", 82756.0), ("2026-12-23 03:45", 82800.0)])
+        with mock.patch.object(sources, "yahoo_chart", return_value=(daily, {})), mock.patch.object(sources, "candles", return_value=(five, {})), \
+             mock.patch.object(archive, "indices", return_value={}):
+            self.assertEqual(feed.index_prev("^BSESN", self.WED), 82756.0)
+
+
+class Sources(unittest.TestCase):
+    def setUp(self):
+        sources._blocked.clear()
+
+    def test_candles_drop_empty_rows_and_fill_volume(self):
+        with mock.patch.object(sources, "get_json", return_value=CHART):
+            df, meta = sources.candles("X.NS", "1d", "5y")
+        self.assertEqual((len(df), df["volume"].tolist(), meta["regularMarketPrice"]), (2, [100, 0], 12.0))
+
+    def test_429_blocks_that_host_only(self):
+        h = Message()
+        h["Retry-After"] = "30"
+        busy = urllib.error.HTTPError("u", 429, "Too Many Requests", h, io.BytesIO())
+        with mock.patch("urllib.request.urlopen", side_effect=busy):
+            with self.assertRaises(urllib.error.HTTPError):
+                sources.get("https://a.test/x")
+        with mock.patch("urllib.request.urlopen") as o:
+            o.return_value.__enter__.return_value.read.return_value = b"ok"
+            with self.assertRaisesRegex(RuntimeError, "429"):
+                sources.get("https://a.test/y")
+            self.assertEqual(sources.get("https://b.test/y"), b"ok")
+            self.assertEqual(o.call_count, 1)
+
+
+class Labels(unittest.TestCase):
+    def test_state_follows_market_and_price_age(self):
+        now = time.time()
+        with mock.patch.object(market, "is_open", return_value=True):
+            self.assertEqual(market.meta("x", now, now)["state"], "live")
+            self.assertEqual(market.meta("x", now, now - 900)["state"], "delayed")
+            self.assertEqual(market.meta("x", now)["state"], "delayed")
+        with mock.patch.object(market, "is_open", return_value=False):
+            self.assertEqual(market.meta("x", now, now)["state"], "eod")
+
+    def test_last_good_answer_is_marked_stale(self):
+        def down():
+            raise OSError("down")
+        app._GOOD.clear()
+        with self.assertRaises(OSError):
+            app.last_good("k", down)
+        app.last_good("k", lambda: {"v": 1, "meta": {"stale": False, "reason": None}})
+        kept = app.last_good("k", down)
+        self.assertEqual((kept["v"], kept["meta"]["stale"]), (1, True))
+        self.assertIn("down", kept["meta"]["reason"])
+
+
+class Radar(unittest.TestCase):
+    def test_last_close_skips_the_running_day_the_weekend_and_holidays(self):
+        for now, want in (("2026-12-24 15:59", "2026-12-23"), ("2026-12-24 16:00", "2026-12-24"), ("2026-12-28 10:00", "2026-12-24")):
+            t = datetime.fromisoformat(now).replace(tzinfo=market.IST)
+            with mock.patch.object(market, "now_ist", return_value=t), mock.patch.object(market, "holidays", return_value={"2026-12-25"}):
+                self.assertEqual(str(market.last_close().date()), want)
+
+    def test_file_of_the_evening_before_is_stale_after_the_close(self):
+        """23 Dec 2026: files saved at 22:00 the evening before were not yet 18 hours old at 16:02, so the scan missed the day."""
+        close = datetime(2026, 12, 23, 16, tzinfo=market.IST)
+        path = mock.Mock()
+        path.stat.return_value.st_mtime = close.timestamp() - 17.9 * 3600
+        with mock.patch.object(market, "last_close", return_value=close), mock.patch.object(swing_live.B, "path", return_value=path):
+            self.assertTrue(swing_live._stale("TCS"))
+
+    def test_live_price_marks_the_crossing_once_and_keeps_it(self):
+        live = {"forming": [{"sym": "LTTS", "state": "FORMING", "trigger": 100.0}, {"sym": "OLD", "state": "FORMING", "trigger": 5.0}], "signals": [], "open": []}
+        up = swing_live.check(live, {"LTTS": 101.0}.get, 10)
+        self.assertEqual((up["forming"][0]["now"], up["forming"][0]["crossed"], up["live_at"]), (101.0, 10, 10))
+        self.assertNotIn("now", up["forming"][1])          # no live price: nothing claimed
+        back = swing_live.check(up, {"LTTS": 99.0}.get, 70)["forming"][0]
+        self.assertEqual((back["now"], back["crossed"]), (99.0, 10))
+        self.assertNotIn("live_at", swing_live.check(live, lambda s: None, 10))
+
+    def test_profile_is_redone_while_only_the_sizes_are_unknown(self):
+        known, unknown = [{"k": "Realty"}], [{"k": "Unknown"}]
+        self.assertTrue(swing_live.profile_unknown({"Sector": known, "Company size": unknown}))
+        self.assertFalse(swing_live.profile_unknown({"Sector": known + unknown, "Company size": [{"k": "Mid cap"}]}))
+        self.assertFalse(swing_live.profile_unknown({}))
+
+
+if __name__ == "__main__":
+    unittest.main()

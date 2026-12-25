@@ -1,0 +1,252 @@
+/** One stock or index as Market Lab's pop-up shows it: chart, today's events, research note, levels and trades. */
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ENGINE_OFF, useLab, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
+import { INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
+import { cn } from "@/lib/utils";
+import { useStudies } from "@/components/chart/studyLayer";
+import { STUDIES } from "@/lib/chart/studies";
+import { Levels, Trades } from "./ChartPanels";
+import { ResearchNote } from "./ResearchNote";
+import { SmartChart, type Layer, type Layers } from "./SmartChart";
+import { LabState } from "./parts";
+import { pc } from "./stage";
+import "./smart-money.css";
+
+const TFS: [LabTf, string][] = [
+  ["1m", "1m"],
+  ["5m", "5m"],
+  ["15m", "15m"],
+  ["60m", "1H"],
+  ["1d", "D"],
+];
+const LAYERS: [Layer, string][] = [
+  ["ob", "Order block"],
+  ["fvg", "Fair value gaps"],
+  ["structure", "Structure"],
+  ["liquidity", "Liquidity"],
+  ["vwap", "VWAP"],
+  ["trades", "Trades"],
+];
+
+/** What the reader chose; a missing choice means the default. */
+export interface View {
+  tf?: string;
+  trades?: boolean;
+  strat?: string;
+  exit?: string;
+}
+
+function Source({ meta }: { meta?: LabMeta }) {
+  if (!meta) return null;
+  const at = meta.asOf === null ? null : new Date(typeof meta.asOf === "number" ? meta.asOf * 1000 : meta.asOf);
+  const day = meta.state === "eod" ? ({ day: "numeric", month: "short" } as const) : {};
+  return (
+    <span className={cn("src", meta.stale ? "off" : meta.state)} title={[meta.source, meta.reason].filter(Boolean).join(" · ")}>
+      <i />
+      <b>{meta.stale ? "Last saved" : { live: "Live", delayed: "Delayed", eod: "End of day" }[meta.state]}</b>
+      {at ? ` · ${at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...day, hour: "2-digit", minute: "2-digit", hour12: false })} IST` : ""}
+    </span>
+  );
+}
+
+export interface ChartViewProps {
+  symbol: string;
+  onSymbol: (symbol: string) => void;
+  view: View;
+  onView: (change: View) => void;
+  /** The Smart money list, for the stock's sector and rank. */
+  board?: SmLive;
+  /** The heading around the symbol: a dialog needs its own. */
+  title: ReactNode;
+  full: boolean;
+  onFull: (full: boolean) => void;
+}
+
+export function ChartView({ symbol, onSymbol, view, onView, board, title, full, onFull }: ChartViewProps) {
+  const index = isIndex(symbol);
+  const tf: LabTf = TFS.find(([k]) => k === view.tf)?.[0] ?? (index ? "5m" : "1d");
+  const trades = !!view.trades;
+  const [off, setOff] = useState<Layer[]>([]);
+  const [studies, toggleStudy] = useStudies();
+  const [all, setAll] = useState(false);
+  const layers = useMemo(() => Object.fromEntries(LAYERS.map(([k]) => [k, k === "trades" ? trades : !off.includes(k)])) as Layers, [off, trades]);
+
+  const chart = useLab<LabChart>("sm/chart", { sym: symbol, tf }, { every: 60_000 });
+  const quote = useLab<Quote>("sm/quote", { sym: symbol }, { every: 3000 });
+  const lab = useLab<SwingLab>("lab/swing", undefined, { enabled: trades && !index });
+  const summary = useLab<{ list: string[] }>("lab/summary", undefined, { enabled: trades && index });
+  const answer = useLab<TradesAnswer>("lab/trades", { sym: symbol, tf, strat: view.strat, exit: view.exit }, { enabled: trades, every: 60_000 });
+  const note = useLab<Research>("research", { sym: symbol }, { enabled: !index });
+
+  const [live, setLive] = useState<Candle | null>(null);
+  const [hot, setHot] = useState<Trade | null>(null);
+  const [goTo, setGoTo] = useState<Trade | null>(null);
+  useEffect(() => {
+    setLive(null);
+    setHot(null);
+    setGoTo(null);
+  }, [chart.data, symbol, tf]);
+  useEffect(() => {
+    const candles = chart.data?.candles;
+    if (!candles?.length || !quote.data) return;
+    const q = quote.data;
+    setLive((c) => applyQuote(c ? [...candles, c] : candles, q, tf));
+  }, [quote.data, chart.data, tf]);
+
+  const d = chart.data;
+  const stock = board?.stocks.find((s) => s.sym === symbol);
+  const price = quote.data?.ltp ?? d?.ltp ?? stock?.ltp ?? null;
+  const prev = quote.data?.prev ?? d?.prev ?? null;
+  const change = price !== null && prev ? (price / prev - 1) * 100 : (stock?.pct ?? null);
+  const tone = (change ?? 0) >= 0 ? "up" : "down";
+  const strategies = (index ? summary.data?.list : lab.data?.list) ?? [];
+  const exits = index ? INTRADAY_EXITS : (lab.data?.exits ?? {});
+
+  return (
+    <div className={cn("box", tone === "down" && "neg")}>
+      <div className="mh">
+        <div>
+          {title}
+          <div className="muted">
+            {stock ? `${stock.sector} · ${stock.side === "bull" ? "bullish" : "bearish"} #${stock.rank} of ${board?.[stock.side].length}` : index ? "Index" : ""}
+          </div>
+        </div>
+        <Source meta={d?.meta} />
+      </div>
+      <div style={{ fontSize: 15, fontWeight: 600 }}>
+        {price === null ? "–" : `₹${price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} · <span className={tone}>{pc(change)}</span>
+      </div>
+      <div className="bars">
+        <div className="grp" role="group" aria-label="Candle length">
+          {TFS.map(([k, label]) => (
+            <button key={k} type="button" className={cn("btn", k === tf && "on")} aria-pressed={k === tf} onClick={() => onView({ tf: k })}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grp" role="group" aria-label="Layers on the chart">
+          {LAYERS.map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className={cn("btn", layers[k] && "on")}
+              aria-pressed={layers[k]}
+              onClick={() => (k === "trades" ? onView({ trades: !trades }) : setOff((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k])))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grp" role="group" aria-label="Indicators">
+          {STUDIES.filter((s) => s.key !== "vwap").map((s) => (
+            <button key={s.key} type="button" className={cn("btn", studies[s.key] && "on")} aria-pressed={studies[s.key]} title={s.title} onClick={() => toggleStudy(s.key)}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" className={cn("btn", all && "on")} aria-pressed={all} onClick={() => setAll(!all)} title="Off: the two nearest zones on each side of the price and the last six breaks of structure">
+          All levels
+        </button>
+        <button type="button" className={cn("btn", full && "on")} aria-pressed={full} onClick={() => onFull(!full)}>
+          Full window
+        </button>
+        {trades ? (
+          <span className="tctl">
+            <select aria-label="Strategy whose trades are drawn" value={view.strat ?? ""} onChange={(e) => onView({ strat: e.target.value || undefined })}>
+              <option value="">{index ? "★ Nifty intraday · Index ORB" : "★ Swing system · VCP"}</option>
+              {strategies.map((s) => (
+                <option key={s} value={s}>
+                  {index ? "Intraday" : "Swing"} · {s}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Exit rule" value={view.exit ?? ""} onChange={(e) => onView({ exit: e.target.value || undefined })}>
+              <option value="">Default exit</option>
+              {Object.entries(exits).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </span>
+        ) : null}
+      </div>
+      <div className="mg">
+        <div style={{ minWidth: 0 }}>
+          <div className="mcw">
+            {d ? (
+              <SmartChart data={d} layers={layers} all={all} trades={answer.data ?? null} hot={hot} live={live} goTo={goTo} studies={studies} />
+            ) : (
+              <div className="wait">
+                {chart.error ? (
+                  <LabState label="Chart" error={chart.error} onRetry={() => void chart.refetch()} />
+                ) : (
+                  <span className="rp-load" role="status">
+                    <span className="rp-spin" /> Loading the chart…
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {d?.read ? (
+            <div className="evs">
+              <span className="muted" style={{ border: "none", paddingLeft: 0 }}>
+                Today
+              </span>
+              {d.read.events.map((e) => (
+                <span key={`${e.time} ${e.text}`}>
+                  {e.time} {e.text}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {index ? null : (
+            <div className="rpt">
+              {note.data ? (
+                <ResearchNote r={note.data} onPeer={onSymbol} />
+              ) : (
+                <div className="rp">
+                  {note.error ? (
+                    <div className="muted">{note.error.message === ENGINE_OFF ? "The swing engine is not running." : note.error.message}</div>
+                  ) : (
+                    <div className="rp-load" role="status">
+                      <span className="rp-spin" />
+                      <span>
+                        Building the research note for <b>{symbol}</b> from NSE filings… (first time takes up to 20 s)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div>
+          <div className="tpanel">
+            {!trades ? (
+              <>
+                <div className="tt">
+                  <span>{index ? "Nifty intraday" : "Swing system"}</span>
+                  <span>off</span>
+                </div>
+                <button type="button" className="ton" onClick={() => onView({ trades: true })}>
+                  ▶ Show {index ? "intraday" : "swing"} trades &amp; risk:reward
+                </button>
+              </>
+            ) : answer.data ? (
+              <Trades answer={answer.data} from={d?.candles[0]?.time ?? 0} onHover={setHot} onPick={setGoTo} />
+            ) : (
+              <div className="muted">{answer.error ? answer.error.message : "Loading trades…"}</div>
+            )}
+          </div>
+          {d ? <Levels read={d.read} /> : <div className="lv muted">{chart.error ? "" : "Loading…"}</div>}
+        </div>
+      </div>
+      <div className="note">
+        OB: order block, where big buyers or sellers last stepped in · FVG: fair value gap, prices skipped in a fast move · paler: price has been back once · BOS: break of structure, the
+        trend goes on · CHoCH: change of character, it may turn · PDH, PDL: previous day&apos;s high and low.
+      </div>
+      <div className="note">Scroll or pinch to zoom · drag to move · switch each layer above · the last candle updates every 3 seconds in trading hours, until you close the chart.</div>
+    </div>
+  );
+}

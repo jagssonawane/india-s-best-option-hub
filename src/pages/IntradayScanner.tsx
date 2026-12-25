@@ -1,15 +1,23 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ChartCandlestick, Check, Download, Minus, Play, RefreshCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
+import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
+import { AiScan } from "@/components/desk/AiScan";
 import { PageHeader } from "@/components/PageHeader";
+import { PublishButton } from "@/components/desk/PublishButton";
 import { StockChart } from "@/components/StockChart";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { RowActions } from "@/components/screener/RowActions";
 import { PANEL, num, pct, rupees, toCsv, toneOf } from "@/components/stockScan/format";
 import { Disclaimer, LoadError, LoadProgress, MissingNote, Stat } from "@/components/stockScan/parts";
 import { Segmented } from "@/components/strategy/Segmented";
+import { ChartPopup } from "@/components/swing/ChartPopup";
+import { LabState } from "@/components/swing/parts";
+import { SmartStage } from "@/components/swing/SmartStage";
+import { useOpenChart } from "@/components/swing/useOpenChart";
+import { useSmartMoney } from "@/components/swing/useSmartMoney";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -28,6 +36,7 @@ import {
   useEngineState,
   type CandleStatus,
 } from "@/lib/alerts/serverEngine";
+import type { AiScanAnswer } from "@/lib/desk/api";
 import { downloadText } from "@/lib/download";
 import {
   addCalendarDays,
@@ -43,6 +52,8 @@ import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF, dedupeSymbols } from "@/lib/screen
 import { INTRADAY_LOOKBACK_DAYS, STORED_SPAN_DAYS, lastFinishedDay, splitByDay } from "@/lib/stockScan/candles";
 import { checkAgainstRecord } from "@/lib/stockScan/recordCheck";
 import { useDailySeries, useSeries } from "@/lib/stockScan/useSeries";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
+import { onlyStocks } from "@/lib/swing/onlyStocks";
 import { cn } from "@/lib/utils";
 import {
   FIRST_15,
@@ -160,14 +171,15 @@ function RecordCheckPanel({ check }: { check: ReturnType<typeof checkAgainstReco
 /** What the candle database holds, and whether its daily job went well. */
 function CandleNote({ candles: c }: { candles?: CandleStatus }) {
   if (!c?.configured) return null;
-  const from = c.zerodha ? "Zerodha" : "Yahoo Finance";
+  const from = sourceDisplayName(c.liveSource ?? (c.zerodha ? "zerodha" : "yahoo"));
+  const late = c.liveSource === "tradingview" ? ", 15 minutes late" : "";
   return (
     <>
       <p className="text-body-sm text-muted-foreground">
         {c.coverage
           ? `1-minute candles of ${c.coverage.symbols} stocks and indices are saved from ${formatDateIST(c.coverage.from)} to ${formatDateIST(c.coverage.to)}. `
           : null}
-        {`Today's come from ${from}${c.lastLiveAt ? `, last at ${formatTimeIST(c.lastLiveAt)}` : ""}.`}
+        {`Today's come from ${from}${late}${c.lastLiveAt ? `, last at ${formatTimeIST(c.lastLiveAt)}` : ""}.`}
         {c.running ? ` Filling missing days: ${c.done} of ${c.total}.` : null}
       </p>
       {c.error || c.note ? (
@@ -288,6 +300,8 @@ export default function IntradayScanner() {
   const [filter, setFilter] = useState<"signals" | "all">("all");
   const [chart, setChart] = useState<IntradayRow | null>(null);
   const [limit, setLimit] = useState(PAGE_ROWS);
+  const [found, setFound] = useState<AiScanAnswer | null>(null);
+  const [review, setReview] = useState<string | null>(null);
   const finished = lastFinishedDay();
   // Yahoo's 5-minute candles end after two months; stored ones go back to the first day in the database.
   const candles = useEngineState().status?.candles;
@@ -308,12 +322,13 @@ export default function IntradayScanner() {
   const live = mode === "latest" && day === istDateString() && getMarketSession() === "open";
   const span = mode === "latest" ? { from: day, to: day } : asked;
 
-  const daily = useDailySeries(ALL, mode === "replay" && asked ? addCalendarDays(asked.from, -60) : undefined);
+  const daily = useDailySeries(ALL, mode === "replay" && asked ? addCalendarDays(asked.from, -60) : undefined, mode === "replay");
   const intraday = useSeries({
     symbols: ALL,
     interval: "5",
     from: span?.from ?? day,
     to: span?.to ?? day,
+    history: mode === "replay",
     enabled: !!span && !saved && daily.isSuccess,
     refetchMs: live ? REFRESH_MS : false,
   });
@@ -361,8 +376,12 @@ export default function IntradayScanner() {
   const days = saved ? (records.data?.days.map((d) => d.day) ?? []) : scans.map((s) => s.day);
   const unfinished = saved ? (records.data?.days.filter((d) => !d.complete) ?? []) : [];
   const signals = rows.filter((r) => r.entry !== null);
-  const shown = filter === "signals" ? signals : rows;
+  const listed = filter === "signals" ? signals : rows;
+  const shown = found ? listed.filter((r) => found.syms.includes(r.symbol)) : listed;
+  const listedKey = [...new Set(listed.map((r) => r.symbol))].sort().join(",");
+  const listedSymbols = useMemo(() => (listedKey ? listedKey.split(",") : []), [listedKey]);
   useEffect(() => setLimit(PAGE_ROWS), [scans, records.data, filter]);
+  useEffect(() => setFound(null), [scanner, mode, spanFrom, spanTo]);
   const paid = signals.filter((r) => r.money?.net !== null && r.money !== null);
   const net = paid.reduce((a, r) => a + (r.money?.net ?? 0), 0);
   const won = paid.filter((r) => (r.money?.net ?? 0) > 0).length;
@@ -411,6 +430,15 @@ export default function IntradayScanner() {
         ]),
       ),
     );
+
+  // The smart-money board only knows today, or the last session: past days have no such picture.
+  const withBoard = mode === "latest" && !sample;
+  const board = useSmartMoney(withBoard && listedSymbols.length > 0);
+  const shownKey = [...new Set(shown.map((r) => r.symbol))].sort().join(",");
+  const stage = useMemo(() => (board.data?.stocks.length ? onlyStocks(board.data, new Set(shownKey.split(","))) : null), [board.data, shownKey]);
+  const offBoard = stage ? shownKey.split(",").filter((s) => s && !stage.stocks.some((x) => x.sym === s)) : [];
+  const openSmart = useOpenChart();
+  const smartOpen = new URLSearchParams(useLocation().search).has("chart");
 
   return (
     <div className="space-y-3 pb-4">
@@ -576,6 +604,29 @@ export default function IntradayScanner() {
               hint={up ? "Before charges" : "Fall counts as a gain, before charges"}
             />
           </dl>
+          {listedSymbols.length ? (
+            <AiScan
+              key={`${scanner}${mode}${spanFrom}${spanTo}`}
+              symbols={listedSymbols}
+              scope={`Only the ${listedSymbols.length} stocks this scan found, on daily candles and company figures`}
+              onResult={setFound}
+            />
+          ) : null}
+          {withBoard && shown.length ? (
+            <section aria-label="Smart money chart of the filtered stocks" className="space-y-2">
+              <h2 className="text-headline">
+                Smart money <span className="text-muted-foreground">only the stocks this scan lists</span>
+              </h2>
+              {stage && offBoard.length ? <p className="text-body-sm text-muted-foreground">Not on the smart-money board: {offBoard.join(", ")}.</p> : null}
+              {stage?.stocks.length ? (
+                <div className="ml screen">
+                  <SmartStage d={stage} open={openSmart} paused={smartOpen} />
+                </div>
+              ) : (
+                <LabState label="Smart money" error={board.error} loading={board.isPending} onRetry={() => void board.refetch()} />
+              )}
+            </section>
+          ) : null}
           <section className={PANEL} aria-label="Scan results">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <div className="flex gap-1.5">
@@ -603,11 +654,19 @@ export default function IntradayScanner() {
                 <Button size="sm" variant="ghost" disabled={!shown.length} onClick={exportCsv}>
                   <Download aria-hidden="true" /> Export CSV
                 </Button>
+                {shown.length ? (
+                  <PublishButton
+                    title={`NK F&O Screener, ${up ? "R1 to R3 breakout" : "Fire and Forget"}`}
+                    text={shown.slice(0, 20).map((r) => `${r.symbol}: ${STATUS[r.status].label}${r.entry === null ? "" : `, entry ${num(r.entry)}`}, last ${num(r.last)}`).join("\n") + (shown.length > 20 ? `\nand ${shown.length - 20} more` : "")}
+                  />
+                ) : null}
               </div>
             </div>
             {shown.length === 0 ? (
               <p className="px-4 pb-4 text-body-sm text-muted-foreground">
-                {filter === "signals" && rows.length
+                {found && listed.length
+                  ? "None of these stocks meets the AI scan's rules. Clear it to see them all."
+                  : filter === "signals" && rows.length
                   ? "No signal yet: the listed stocks have not met the entry rule."
                   : "No stock met the first condition."}
               </p>
@@ -631,6 +690,9 @@ export default function IntradayScanner() {
                     </TableHead>
                     {up ? <TableHead className="px-3">Checks</TableHead> : null}
                     <TableHead className="px-3">Note</TableHead>
+                    <TableHead className="px-3">
+                      <span className="sr-only">AI review</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -676,6 +738,11 @@ export default function IntradayScanner() {
                       <TableCell className="min-w-[200px] px-3 py-2 font-sans text-body-sm text-muted-foreground">
                         {r.note}
                         {up && r.status === "signal" && strong(r.checks) ? " Strong: half at R3, then trail" : ""}
+                      </TableCell>
+                      <TableCell className="px-3 py-2">
+                        <Button size="pill" variant="secondary" onClick={() => setReview(r.symbol)} aria-label={`AI review of ${r.symbol}`}>
+                          AI review
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -756,6 +823,8 @@ export default function IntradayScanner() {
       </Disclosure>
       <AlertsPanel level={level} require={require} />
       <Disclaimer />
+      <AiReviewDialog symbol={review} onClose={() => setReview(null)} />
+      <ChartPopup board={board.data} />
       {chart ? (
         <StockChart
           asSheet

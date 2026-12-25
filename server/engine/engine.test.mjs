@@ -48,6 +48,63 @@ function setup({ holidays = [] } = {}) {
 
 const RULE = { id: "p", type: "price_level", symbol: "NIFTY", direction: "above", level: 25000, cooldownMin: 0 };
 
+describe("Telegram bots", () => {
+  const SECOND = "987654321:BBH-another_secret_token_value_0123456789xy";
+  const two = () => {
+    const x = setup();
+    x.store.setSecrets({ telegramToken: TOKEN, telegramChats: [{ id: "42", on: true }] }); // as an older version saved it
+    x.engine.setTelegram({ id: "new", name: "Forex", token: SECOND, chatId: "-1005" });
+    x.second = x.engine.status().telegram.bots[1].id;
+    return x;
+  };
+
+  it("keeps the bot of an older version, adds a second and never shows a token", () => {
+    const { engine } = two();
+    expect(engine.status().telegram.bots.map((b) => [b.name, b.botId])).toEqual([["Main bot", "123456789"], ["Forex", "987654321"]]);
+    expect(JSON.stringify(engine.status())).not.toMatch(/very_secret|another_secret/);
+    engine.setTelegram({ id: "main", name: "Shares" }); // token and chats stay
+    expect(engine.status().telegram.bots[0]).toMatchObject({ name: "Shares", chats: [{ label: "…42", on: true }] });
+  });
+
+  it("publishes to the chosen bot only, and not twice for a double click", async () => {
+    const { engine, sent, second } = two();
+    const post = (body) => handleEngineRoute(engine, { method: "POST", route: "telegram/publish", params: new URLSearchParams(), body });
+    expect((await post({ bot: second, title: "EURUSD", text: "Buy" })).body.data.ok).toBe(true);
+    expect((await post({ bot: second, title: "EURUSD", text: "Buy" })).body.data.ok).toBe(false);
+    expect(sent.map((s) => [s.url.includes(SECOND), s.body.chat_id, s.body.text])).toEqual([[true, "-1005", "EURUSD\nBuy"]]);
+    expect((await post({ bot: "nope", title: "x", text: "y" })).status).toBe(400);
+    expect((await post({ bot: "", title: "x", text: "" })).status).toBe(400);
+  });
+
+  it("switches off the messages of a removed bot instead of moving them to another chat", () => {
+    const { engine, second } = two();
+    engine.setHub({ types: { ict_fx: { bot: second } } });
+    expect(() => engine.setHub({ types: { ict_fx: { bot: "nope" } } })).toThrow();
+    engine.setTelegram({ clear: true, id: second });
+    expect(engine.status().hub.types.ict_fx).toMatchObject({ bot: "", telegram: false });
+    expect(engine.status().telegram.bots).toHaveLength(1);
+  });
+});
+
+describe("ICT/SMC buy alerts", () => {
+  it("sends each new setup once, to its bot, and nothing for old candles", async () => {
+    const x = setup();
+    const pair = (sym, age) => ({ sym, at: OPEN / 1000 - age, concepts: ["Order block"], entry: 1.1, stop: 1.09, target: 1.12, digits: 5 });
+    let answer = { checked: 57, setups: [pair("EURUSD", 3600), pair("GBPUSD", 9 * 3600)] };
+    const engine = createEngine({ store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, marketFromChain, quoteFromChain: contractQuote, fetchImpl: x.fetchImpl, now: () => x.clock.t, getIct: async (m) => (m === "fx" ? answer : { checked: 0, setups: [] }) });
+    engine.setTelegram({ token: TOKEN, chatId: "42" });
+    await engine.ictTick();
+    x.clock.t += 6 * 60_000;
+    await engine.ictTick();
+    expect(x.sent).toHaveLength(1);
+    expect(x.sent[0].body.text).toContain("EURUSD: Order block\nBuy 1.10000, stop 1.09000, target 1.12000");
+    expect(x.sent[0].body.text).not.toContain("GBPUSD");
+    answer = { busy: true };
+    x.clock.t += 6 * 60_000;
+    expect((await engine.ictTick()).fired).toEqual([]);
+  });
+});
+
 describe("background engine", () => {
   it("fires a crossing to Telegram and the webhook while the browser is closed, and logs it", async () => {
     const { engine, clock, spot, sent } = setup();
@@ -101,7 +158,7 @@ describe("background engine", () => {
   it("never returns the token in status, and keeps it only in the 0600 secrets file", () => {
     const { engine, store } = setup();
     const st = engine.setTelegram({ token: TOKEN, chatId: "-1001234567890" });
-    expect(st.telegram).toEqual({ configured: true, chat: "…7890", chats: [{ label: "…7890", kind: "group", on: true }] });
+    expect(st.telegram).toEqual({ configured: true, chat: "…7890", chats: [{ label: "…7890", kind: "group", on: true }], bots: [{ id: "main", name: "Main bot", botId: "123456789", chats: [{ label: "…7890", kind: "group", on: true }] }] });
     expect(JSON.stringify(engine.status())).not.toContain(TOKEN.split(":")[1]);
     expect(readFileSync(store.secretsFile, "utf8")).toContain(TOKEN);
     expect(() => engine.setTelegram({ token: "bad", chatId: "1" })).toThrow(/bot token/);
@@ -187,6 +244,55 @@ describe("scanner alerts", () => {
     engine.setScanners(BODY);
     expect((await engine.scanTick()).ran).toBe(true);
     expect(titles(sent).filter((t) => /signal|Follow/.test(t))).toEqual([]);
+  });
+
+  it("puts chart pictures over signals and results when switched on, and falls back to the text", async () => {
+    const calls = [];
+    let refuse = false;
+    const fetchImpl = async (url, init) => {
+      const method = String(url).split("/").at(-1);
+      calls.push({ method, body: method === "sendMessage" ? JSON.parse(init.body) : Object.fromEntries(init.body) });
+      return refuse && method !== "sendMessage" ? { ok: false, status: 400, json: async () => ({ ok: false, description: "PHOTO_INVALID" }) } : { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+    const drawCharts = vi.fn(async (charts) => charts.map(() => new Uint8Array([1])));
+    const start = (over = {}) => {
+      calls.length = 0;
+      const x = scanSetup({ fetchImpl, drawCharts, ...over });
+      x.engine.setScanners(BODY);
+      return x;
+    };
+    const signal = () => calls.filter((x) => (x.body.text ?? x.body.caption).includes("new signal"));
+
+    await start().engine.scanTick(); // off to begin with
+    expect(drawCharts).not.toHaveBeenCalled();
+    expect(signal().map((x) => x.method)).toEqual(["sendMessage"]);
+
+    const x = start();
+    x.engine.setHub({ pictures: true });
+    await x.engine.scanTick();
+    expect(calls.map((y) => y.method)).toEqual(["sendMessage", "sendPhoto"]); // the list stays text
+    expect(signal()[0].body.caption).toContain("AAA 124.00 at 09:35");
+    const [chart] = drawCharts.mock.calls[0][0];
+    expect(chart).toMatchObject({ symbol: "AAA", title: "R1 to R3 breakout, signal at 09:35", markers: [{ text: "Buy", time: t0 + 900 + 19_800 }] });
+    expect(chart.lines.map((l) => [l.label, l.price])).toEqual([["Entry", 124], ["Stop", 120], ["R2", 120], ["R3", 130]]);
+    x.five.push(c(t0 + 1200, 131, 125, 131));
+    x.clock.t += 300_000;
+    await x.engine.scanTick();
+    expect(calls.find((y) => y.body.caption?.includes("R3 reached: AAA"))?.method).toBe("sendPhoto");
+
+    refuse = true; // Telegram refuses the picture
+    const no = start();
+    no.engine.setHub({ pictures: true });
+    await no.engine.scanTick();
+    expect(signal().map((y) => y.method)).toEqual(["sendPhoto", "sendMessage"]);
+    expect(no.engine.status().hub.pictureError).toContain("PHOTO_INVALID");
+
+    refuse = false; // the chart cannot be drawn
+    const broken = start({ drawCharts: async () => { throw new Error("no browser"); } });
+    broken.engine.setHub({ pictures: true });
+    await broken.engine.scanTick();
+    expect(signal().map((y) => y.method)).toEqual(["sendMessage"]);
+    expect(broken.engine.status().hub.pictureError).toBe("no browser");
   });
 
   it("records every scan, and completes the day with candles that come after the close", async () => {
@@ -356,5 +462,32 @@ describe("scanner alerts", () => {
     await engine.eveningTick();
     expect(sent).toHaveLength(1);
     expect(sent[0].body.text).toMatch(/Evening update[^]*Strongest: Alpha[^]*NIFTY EMA cross: 10 trades/);
+  });
+});
+
+describe("alerts on portfolio stocks", () => {
+  it("sends its own message type to its own bot, once per crossing, and only in trading time", async () => {
+    const x = setup();
+    x.store.setSecrets({ telegramToken: TOKEN, telegramChats: [{ id: "42", on: true }] });
+    let last = 101;
+    const bar = (day, close) => ({ time: Date.parse(`${day}T10:00:00+05:30`) / 1000, open: close, high: close, low: close, close, volume: 1 });
+    const engine = createEngine({
+      store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getHolidays: async () => [], fetchImpl: x.fetchImpl, now: () => x.clock.t,
+      getCandles: async (_s, interval) => (interval === "D" ? [bar("2026-12-16", 95)] : [bar("2026-12-17", last)]),
+    });
+    engine.setStockAlerts({ alerts: [{ id: "a", symbol: "INFY", kind: "above", value: 100 }] });
+    expect((await engine.stockTick()).fired).toHaveLength(1);
+    expect(x.sent[0].body.text).toContain("INFY is at ₹101.00 (+6.32% today)");
+    expect(engine.status().stocks.hits).toEqual({ a: "2026-12-17" });
+    x.clock.t += 5 * 60_000;
+    expect((await engine.stockTick()).fired).toEqual([]);
+    expect(await engine.stockTick()).toEqual({ ran: false, reason: "waiting" });
+    engine.setHub({ types: { portfolio: { telegram: false, webhook: false } } });
+    engine.setStockAlerts({ alerts: [{ id: "a", symbol: "INFY", kind: "above", value: 90 }] });
+    await engine.stockTick();
+    expect(x.sent).toHaveLength(1);
+    x.clock.t = Date.parse("2026-12-17T14:00:00Z");
+    expect(await engine.stockTick()).toEqual({ ran: false, reason: "waiting" });
+    expect(() => engine.setStockAlerts({ alerts: [{ id: "b" }] })).toThrow();
   });
 });

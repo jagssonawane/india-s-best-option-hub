@@ -1,7 +1,8 @@
 /**
  * F&O symbol catalogue for the chain's symbol picker.
  * Delisted or renamed contracts are removed (ADANITRANS → ADANIENSOL, ZOMATO → ETERNAL,
- * TATAMOTORS → TMPV after the 2025 demerger). Check the NSE F&O list after each quarterly review.
+ * TATAMOTORS → TMPV after the 2025 demerger).
+ * Matches NSE's lot-size file of 23 Dec 2026; check it after each quarterly review.
  */
 import { getContractSpec } from "@/lib/options";
 
@@ -50,25 +51,39 @@ export const SYMBOL_CATEGORIES: SymbolCategory[] = [
     label: "Banking & finance",
     symbols: plain([
       "BANKBARODA", "PNB", "CANBK", "IDFCFIRSTB", "FEDERALBNK", "BANDHANBNK", "RBLBANK", "AUBANK", "MANAPPURAM",
-      "MUTHOOTFIN", "CHOLAFIN", "LICHSGFIN", "ICICIGI", "ICICIPRULI", "HDFCAMC", "SBICARD", "RECLTD", "PFC",
+      "MUTHOOTFIN", "CHOLAFIN", "LICHSGFIN", "ICICIGI", "ICICILIFE", "HDFCAMC", "SBICARD", "RECLTD", "PFC",
     ]),
   },
-  { label: "IT & technology", symbols: plain(["LTIM", "MPHASIS", "COFORGE", "PERSISTENT", "LTTS", "TATAELXSI", "DIXON"]) },
+  { label: "IT & technology", symbols: plain(["LTM", "MPHASIS", "COFORGE", "PERSISTENT", "TATAELXSI", "DIXON"]) },
   {
     label: "Pharma & healthcare",
-    symbols: plain(["DIVISLAB", "TORNTPHARM", "LUPIN", "AUROPHARMA", "BIOCON", "ALKEM", "GLENMARK", "SYNGENE"]),
+    symbols: plain(["DIVISLAB", "TORNTPHARM", "LUPIN", "AUROPHARMA", "BIOCON", "ALKEM", "GLENMARK"]),
   },
   {
     label: "Auto & ancillary",
-    symbols: plain(["ASHOKLEY", "TVSMOTOR", "MRF", "MOTHERSON", "EXIDEIND", "BALKRISIND", "BHARATFORG"]),
+    symbols: plain(["ASHOKLEY", "TVSMOTOR", "MOTHERSON", "BHARATFORG"]),
   },
   { label: "Metals & mining", symbols: plain(["VEDL", "JINDALSTEL", "SAIL", "NMDC", "NATIONALUM"]) },
-  { label: "Energy & oil", symbols: plain(["IOC", "GAIL", "PETRONET", "IGL", "NHPC", "TATAPOWER", "ADANIGREEN", "ADANIENSOL"]) },
-  { label: "Defence & PSU", symbols: plain(["HAL", "BHEL", "IRCTC", "IRFC", "RVNL", "CONCOR", "SUZLON"]) },
+  { label: "Energy & oil", symbols: plain(["IOC", "GAIL", "PETRONET", "NHPC", "TATAPOWER", "ADANIGREEN", "ADANIENSOL"]) },
+  { label: "Defence & PSU", symbols: plain(["HAL", "BHEL", "IRFC", "RVNL", "CONCOR", "SUZLON"]) },
   { label: "Infra & capital goods", symbols: plain(["SIEMENS", "ABB", "CUMMINSIND", "VOLTAS", "HAVELLS", "CROMPTON", "POLYCAB"]) },
   { label: "FMCG & consumer", symbols: plain(["GODREJCP", "DABUR", "MARICO", "COLPAL", "PAGEIND", "JUBLFOOD", "PIDILITIND", "DMART"]) },
   { label: "Real estate", symbols: plain(["DLF", "GODREJPROP", "OBEROIRLTY", "PRESTIGE", "PHOENIXLTD"]) },
-  { label: "New age & others", symbols: plain(["PAYTM", "NYKAA", "POLICYBZR", "DELHIVERY", "INDIGO", "MCX", "SUNTV", "IDEA", "PIIND"]) },
+  { label: "New age & others", symbols: plain(["PAYTM", "NYKAA", "POLICYBZR", "DELHIVERY", "INDIGO", "MCX", "IDEA", "PIIND"]) },
+  {
+    label: "More F&O stocks",
+    symbols: plain([
+      "360ONE", "ABCAPITAL", "ACUTAAS", "ADANIPOWER", "AMBER", "AMBUJACEM", "ANANDRATHI", "ANGELONE", "APARINDS", "APLAPOLLO",
+      "ASTRAL", "ATHERENERG", "BANKINDIA", "BDL", "BLUESTARCO", "BOSCHLTD", "BSE", "CAMS", "CDSL", "CGPOWER",
+      "COCHINSHIP", "COROMANDEL", "CUB", "DATAPATTNS", "ENRIN", "FORCEMOT", "FORTIS", "GMRAIRPORT", "GODFRYPHLP", "GVT&D",
+      "HINDPETRO", "HINDZINC", "HYUNDAI", "INDHOTEL", "INDIANB", "INDUSTOWER", "INOXWIND", "JSWENERGY", "KALYANKJIL", "KARURVYSYA",
+      "KAYNES", "KEI", "KFINTECH", "KPITTECH", "LAURUSLABS", "LICI", "LODHA", "LTF", "MAHABANK", "MANKIND",
+      "MAXHEALTH", "MAZDOCK", "MFSL", "MOTILALOFS", "NAM-INDIA", "NAUKRI", "NAVINFLUOR", "NBCC", "OFSS", "OIL",
+      "PATANJALI", "PGEL", "PNBHOUSING", "POWERINDIA", "PREMIERENE", "RADICO", "SAGILITY", "SHREECEM", "SOLARINDS", "SONACOMS",
+      "SRF", "SUPREMEIND", "SWIGGY", "SYRMA", "TIINDIA", "UJJIVANSFB", "UNIONBANK", "UNITDSPR", "UNOMINDA", "UPL",
+      "VBL", "VMM", "WAAREEENER", "YESBANK", "ZYDUSLIFE",
+    ]),
+  },
 ];
 
 export const ALL_SYMBOLS: SymbolOption[] = (() => {
@@ -79,7 +94,7 @@ export const ALL_SYMBOLS: SymbolOption[] = (() => {
 })();
 
 /** Accepts old or renamed tickers from links ("ZOMATO" → "ETERNAL"). */
-const RENAMES: Record<string, string> = { ZOMATO: "ETERNAL", ADANITRANS: "ADANIENSOL", TATAMOTORS: "TMPV" };
+const RENAMES: Record<string, string> = { ZOMATO: "ETERNAL", ADANITRANS: "ADANIENSOL", TATAMOTORS: "TMPV", LTIM: "LTM", ICICIPRULI: "ICICILIFE" };
 
 export function canonicalSymbol(input: string | null | undefined): string {
   const up = (input ?? "").trim().toUpperCase();

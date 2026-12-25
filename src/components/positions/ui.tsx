@@ -67,11 +67,8 @@ export function HelpTip({ text, label = "What is this?" }: { text: ReactNode; la
  */
 export const STAT_GROUP = "grid gap-px overflow-hidden rounded-tile border border-separator bg-separator shadow-card";
 
-/**
- * First-column cell that stays put while a wide table scrolls sideways. It needs an opaque
- * fill, so it repaints the table's zebra tint on even rows itself.
- */
-export const STICKY_CELL = "sticky left-0 z-[1] bg-card [tr:nth-child(even)>&]:bg-[linear-gradient(hsl(var(--zebra)),hsl(var(--zebra)))]";
+/** First-column cell that stays put while a wide table scrolls sideways; it needs an opaque fill. */
+export const STICKY_CELL = "sticky left-0 z-[1] bg-card";
 
 /** One cell of a STAT_GROUP grid. */
 export function Stat({

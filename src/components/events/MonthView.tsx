@@ -70,7 +70,7 @@ export function MonthView({ month, events, today, selected, onSelect }: MonthVie
       <div className="min-w-0">
         <div className="grid grid-cols-7 overflow-hidden rounded-t-tile border border-b-0 border-separator" aria-hidden="true">
           {HEAD.map((h, i) => (
-            <div key={h} className={cn("bg-surface px-1.5 py-1 text-right text-label text-muted-foreground", i >= 5 && "text-muted-foreground-subtle")}>
+            <div key={h} className={cn("bg-surface px-1.5 py-1 text-left text-label text-muted-foreground", i >= 5 && "text-muted-foreground-subtle")}>
               {h}
             </div>
           ))}

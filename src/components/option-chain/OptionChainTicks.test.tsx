@@ -127,7 +127,7 @@ describe("OptionChain live ticks", () => {
     expect(wanted.length).toBeGreaterThan(0);
     expect(wanted.length).toBeLessThanOrEqual(200);
     expect(sockets).not.toHaveBeenCalled(); // subscribing never connects by itself
-    expect(screen.getByText(/^Live · \d+ (s|min) poll$/)).toBeTruthy();
+    expect(screen.getByText(/^Live · (\d+ s poll|Dhan)/)).toBeTruthy();
     expect(pollIntervals.at(-1)?.(3000)).toBe(3000);
 
     // The proxy feed is up and a tick moves the ATM call.

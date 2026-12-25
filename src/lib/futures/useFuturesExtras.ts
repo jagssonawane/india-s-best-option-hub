@@ -59,20 +59,19 @@ export function scanFromSnapshots(snapshots: readonly SymbolSnapshot[], stocks: 
 
 /**
  * Build-up scan across F&O stocks. Live: the whole-market NSE F&O bhavcopy for the overview's
- * trade date and the session before, filtered to the near monthly expiry. Falls back to the
+ * trade date and the session before, futures of every expiry. Falls back to the
  * overview's stocks when the file cannot be fetched; sample mode uses the sample generator.
  */
 export function useFuturesScan(opts: {
   mode: FuturesMode | null;
   date: string | null;
-  expiry: string | null;
   snapshots: readonly SymbolSnapshot[];
   stocks: ReadonlySet<string>;
   lots: Map<string, number> | undefined;
 }) {
-  const { mode, date, expiry, snapshots, stocks, lots } = opts;
+  const { mode, date, snapshots, stocks, lots } = opts;
   const q = useQuery({
-    queryKey: ["futures", "scan", mode, date, expiry],
+    queryKey: ["futures", "scan", mode, date],
     enabled: mode !== null && !!date,
     staleTime: 30 * 60_000,
     gcTime: 60 * 60_000,
@@ -82,7 +81,7 @@ export function useFuturesScan(opts: {
       if (mode === "sample") return { rows: await sampleScanAsync(date!), coverage: "sample", date };
       const prevDate = previousTradingDay(date!);
       const get = (d: string) =>
-        proxyGet<unknown>("/api/x/bhavcopy-fo", { date: d, expiry: expiry ?? undefined }, { signal, timeoutMs: 60000 });
+        proxyGet<unknown>("/api/x/bhavcopy-fo", { date: d, type: "FUT" }, { signal, timeoutMs: 60000 });
       const [now, before] = await Promise.all([get(date!), get(prevDate)]);
       const latestRows = parseBhavRows(now.data);
       if (latestRows && latestRows.some((r) => r.type === "FUT")) {

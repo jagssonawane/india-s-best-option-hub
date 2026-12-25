@@ -50,7 +50,7 @@ import {
 } from "./server/brokers/brokerProxyRoutes.mjs";
 import { SESSION_LOGIN_BODY_LIMIT, createLoginRateLimiter, handleSessionLogin } from "./server/brokers/sessionLogin.mjs";
 import { placeOrder as dhanPlaceOrder, getOrders as dhanGetOrders, getOrderStatus as dhanGetOrderStatus, cancelOrder as dhanCancelOrder } from "./server/lib/dhanOrders.mjs";
-import { getPositions as dhanGetPositions, getHoldings as dhanGetHoldings, getFunds as dhanGetFunds, getTrades as dhanGetTrades, modifyOrder as dhanModifyOrder } from "./server/lib/dhanPortfolio.mjs";
+import { getPositions as dhanGetPositions, getHoldings as dhanGetHoldings, getFunds as dhanGetFunds, getTrades as dhanGetTrades, getTradeHistory as dhanGetTradeHistory, modifyOrder as dhanModifyOrder } from "./server/lib/dhanPortfolio.mjs";
 import { validateOrder } from "./server/lib/orderGuard.mjs";
 import { getInstrumentIndex, lookupInstrument, resolveLotSize } from "./server/lib/instrumentLookup.mjs";
 import { createMarginCalculator, MarginCalcError } from "./server/lib/marginCalc.mjs";
@@ -67,9 +67,15 @@ import { RateQueue, parsePriority, expiryRank, chainTtlForRank, chainLastGoodMax
 import { marketSession } from "./server/lib/marketHours.mjs";
 import { createEngine, DEFAULT_INTERVAL_MS as ENGINE_DEFAULT_INTERVAL_MS } from "./server/engine/engine.mjs";
 import { createEngineStore, createTriggerLog } from "./server/engine/store.mjs";
+import { createHoldingsReader } from "./server/engine/holdings.mjs";
 import { createScanRecorder } from "./server/engine/scanRecorder.mjs";
 import { createCandleStore } from "./server/engine/candleStore.mjs";
 import { RENAMED, createCandleSources } from "./server/engine/candleSources.mjs";
+import { createNseMcp } from "./server/lib/nseMcp.mjs";
+import { createClickHouse, jsonLines } from "./server/lib/clickhouse.mjs";
+import { createServiceHealth, ping, shownUrl } from "./server/lib/serviceHealth.mjs";
+import { SECTOR_TICKERS, handleDesk, handleMarketLab } from "./server/lib/marketLab.mjs";
+import { forexEvents } from "./server/lib/forexCalendar.mjs";
 import { createCandleSync } from "./server/engine/candleSync.mjs";
 import { NSE_HOLIDAYS } from "./server/engine/shared/holidays.mjs";
 import { fetchOptionChain as kiteOptionChain } from "./server/brokers/zerodha.mjs";
@@ -239,6 +245,8 @@ const upstreamHealth = {
   nse: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
   bse: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
   yahoo: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
+  zerodha: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
+  tradingview: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
 };
 
 function markSuccess(source) {
@@ -570,7 +578,6 @@ export function recentWeekdays(fromIso, count) {
 }
 
 const ddmmyyyy = (iso) => `${iso.slice(8, 10)}${iso.slice(5, 7)}${iso.slice(0, 4)}`;
-const ddDashMmDashYyyy = (iso) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
 
 // ── CSV and ZIP helpers ──
 
@@ -956,7 +963,7 @@ export const TRADE_POST_ENDPOINTS = new Set([
 export const TRADE_READ_POST_ENDPOINTS = new Set(["margin-calc"]);
 /** Read-only trading endpoints. GET. Never cached. */
 export const TRADE_GET_ENDPOINTS = new Set([
-  "orders", "order-status", "positions", "holdings", "funds", "trades", "risk-status", "panic-lock-state",
+  "orders", "order-status", "positions", "holdings", "funds", "trades", "trade-history", "risk-status", "panic-lock-state",
 ]);
 /** Trading endpoints that never touch the broker (in-process risk engine / lock state). */
 const TRADE_NO_CREDS = new Set(["risk-status", "risk-arm", "risk-disarm", "panic-lock-state", "panic-set-lock"]);
@@ -1238,6 +1245,8 @@ export async function handleTradeEndpoint(endpoint, params, creds, body) {
       return { status: 200, body: await dhanGetHoldings(creds) };
     case "funds":
       return { status: 200, body: await dhanGetFunds(creds) };
+    case "trade-history":
+      return { status: 200, body: await dhanGetTradeHistory(creds, vDate(params.get("from"), { optional: false }), vDate(params.get("to"), { optional: false }), Number(params.get("page") ?? 0)) };
     case "trades": {
       const orderId = params.get("orderId");
       return { status: 200, body: await dhanGetTrades(creds, orderId ? vOrderId(orderId) : undefined) };
@@ -1541,6 +1550,7 @@ async function handleBrokerProxy(brokerId, params, creds, { originless = false, 
   const lgEligible = route.capability === "optionChain" || route.capability === "expiries" || route.capability === "ltp";
   try {
     const result = await coalesce(key, () => callBrokerCapability(mod, method, route.capability, creds, params, symbol, expiry));
+    if (brokerId === "zerodha") markSuccess("zerodha");
     // Every adapter returns the contract shapes (server/brokers/contract.mjs).
     if (hasBrokerData(route.capability, result)) {
       cache.set(key, result, MARKET_TTL_MS[endpoint] ?? 3000);
@@ -1555,6 +1565,7 @@ async function handleBrokerProxy(brokerId, params, creds, { originless = false, 
     return { status: 502, body: { status: "error", reason: `${brokerId} returned no data` } };
   } catch (e) {
     if (e instanceof InputError) throw e;
+    if (brokerId === "zerodha") markKiteFailure(e);
     // A refusal from the adapter (not logged in / session expired / bad input) is not an outage:
     // answer 422 with its code so the UI can ask the user to log in, instead of serving stale data.
     const refused = brokerFailure(brokerId, e);
@@ -1932,10 +1943,30 @@ async function nseOptionChain(symbol, expiryIso) {
   });
 }
 
+/** NSE's MCP servers: not www.nseindia.com, so neither NSE_SITE=off nor its block applies to them. */
+const nseMcp = createNseMcp(async (url, init) => {
+  const res = await upstreamFetch("nse", url, init, 15000, "nse:mcp");
+  markSuccess("nse");
+  return res;
+});
+
+/** In the session, an answer more than 10 minutes old is not live (also the first minute, still yesterday's). */
+export async function fromMcp(load, now = new Date()) {
+  const body = await load();
+  return chainsInSession(now) && !(now - body.cachedAt < 10 * 60000) ? { ...body, stale: true } : body;
+}
+
 const NSE_SIMPLE = {
-  indices: { path: "/api/allIndices", ttl: 15000 },
+  // Refreshed once a minute by NSE.
+  indices: { load: () => fromMcp(nseMcp.indices), ttl: 30000 },
   "market-status": { path: "/api/marketStatus", ttl: 15000 },
-  "equity-derivatives": { path: "/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O", ttl: 30000 },
+  "equity-derivatives": {
+    load: () => fromMcp(async () => {
+      const lots = await handleX("lot-sizes", new URLSearchParams(), () => null);
+      return nseMcp.stocks((lots.body.data ?? []).map((l) => l.symbol));
+    }),
+    ttl: 60000,
+  },
   "market-data-pre-open": { path: "/api/market-data-pre-open?key=FO", ttl: 60000 },
   "fii-dii": { path: "/api/fiidiiTradeReact", ttl: 300000 },
 };
@@ -1959,7 +1990,7 @@ async function handleNSEProxy(params) {
   const hit = cache.get(key);
   if (hit) return { status: 200, body: hit };
   try {
-    const json = await coalesce(key, () => nseJson(def.path, { referer: `${NSE_BASE}/` }));
+    const json = await coalesce(key, def.load ?? (() => nseJson(def.path, { referer: `${NSE_BASE}/` })));
     if (!json || (typeof json === "object" && Object.keys(json).length === 0)) throw new UpstreamError("nse", 204, "NSE returned an empty response");
     cache.set(key, json, def.ttl);
     setLastGood(`lastgood:nse:${endpoint}`, json, "nse");
@@ -1967,7 +1998,7 @@ async function handleNSEProxy(params) {
   } catch (e) {
     const lg = getLastGood(`lastgood:nse:${endpoint}`);
     if (lg) {
-      const body = Array.isArray(lg.data) ? lg.data : { ...lg.data, stale: true, cachedAt: lg.timestamp };
+      const body = Array.isArray(lg.data) ? lg.data : { cachedAt: lg.timestamp, ...lg.data, stale: true };
       return { status: 200, body };
     }
     return { status: 502, body: { error: `NSE ${endpoint} unavailable`, reason: truncate(e.message, 200) } };
@@ -1982,6 +2013,7 @@ const YAHOO_SYMBOL_MAP = {
   NIFTY: "^NSEI", BANKNIFTY: "^NSEBANK", FINNIFTY: "NIFTY_FIN_SERVICE.NS", MIDCPNIFTY: "NIFTY_MID_SELECT.NS",
   INDIAVIX: "^INDIAVIX", SENSEX: "^BSESN", BANKEX: "BSE-BANK.BO",
   ...Object.fromEntries(Object.entries(RENAMED).map(([old, name]) => [old, `${name}.NS`])),
+  ...SECTOR_TICKERS,
 };
 const YAHOO_INTERVAL = { 1: "1m", 5: "5m", 15: "15m", 25: "30m", 60: "1h", D: "1d" };
 
@@ -2034,10 +2066,17 @@ async function yahooChart(symbol, interval, fromIso, toIso, priority = "focus") 
       status: "success",
       source: "yahoo",
       data: { open: q.open || [], high: q.high || [], low: q.low || [], close: q.close || [], volume: q.volume || [], timestamp: result.timestamp || [] },
+      previousClose: result.meta?.chartPreviousClose ?? null,
     };
     cache.set(key, out, interval === "D" ? 300000 : 60000);
     return out;
   }, { priority, key }));
+}
+
+/** Today's 5-minute candles of an NSE index, by its NSE name, for the sector map's replay. */
+async function sectorCandles(index) {
+  const { data, previousClose } = await yahooChart(index, "5", istNow().iso, null, "background");
+  return { time: data.timestamp, open: data.open, close: data.close, previousClose };
 }
 
 async function handleYahooChart(params) {
@@ -2049,6 +2088,71 @@ async function handleYahooChart(params) {
     return { status: 200, body: await yahooChart(symbol, interval, fromDate, toDate, parsePriority(params.get("priority"), "focus")) };
   } catch (e) {
     return { status: 502, body: { error: "Yahoo Finance unavailable", reason: truncate(e.message, 200) } };
+  }
+}
+
+// ── Zerodha and TradingView candles by symbol, in the same columns as Yahoo's ──
+
+let candleSourcesInstance = null;
+function candleSources() {
+  return (candleSourcesInstance ??= createCandleSources({
+    yahoo: yahooRange,
+    tvUrl: process.env.TV_SCRAPER_URL || undefined,
+    kiteCreds: engineKiteCreds,
+    onKiteRefused: (_e, creds) => { kiteRefused = creds.accessToken; },
+    otherBrokers: engineBrokers,
+    onBrokerRefused: (b) => brokersRefused.add(brokerCredTag(b.creds)),
+  }));
+}
+
+const KITE_CANDLE = { 1: "1m", 5: "5m", 15: "15m", 60: "60m", D: "1d" };
+const TV_CANDLE = { ...KITE_CANDLE, 60: "1h" };
+
+/** The newest candles that surely reach back to `fromSec`: TradingView takes a count, not a date. */
+export function tvCandleCount(interval, fromSec, nowSec) {
+  const days = Math.ceil((nowSec - fromSec) / 86_400) + 1;
+  return days * (interval === "D" ? 1 : Math.ceil(375 / Number(interval)));
+}
+
+/** Zerodha refusing or failing a call; a symbol it does not know is not an outage. */
+function markKiteFailure(e) {
+  if (/^UPSTREAM_(?!INPUT)/.test(e?.code)) markFailure("zerodha", e);
+}
+
+async function handleSourceCandles(params, creds) {
+  const source = params.get("source") === "tradingview" ? "tradingview" : vBrokerId(params.get("source") || "zerodha");
+  const adapter = source === "zerodha" || source === "tradingview" ? null : brokerRegistry.get(source);
+  if (adapter && !hasHistory(adapter)) return { status: 422, body: { error: `${source} offers no candles` } };
+  const symbol = vSymbol(params.get("symbol"));
+  const interval = vEnum(params.get("interval"), new Set(Object.keys(KITE_CANDLE)), "D", "interval");
+  const now = Math.floor(Date.now() / 1000);
+  const today = istNow().iso;
+  const fromIso = vDate(params.get("fromDate")) || addDaysIso(today, -365);
+  const toIso = vDate(params.get("toDate")) || today;
+  const from = Math.floor(Date.parse(`${fromIso}T00:00:00+05:30`) / 1000);
+  const to = Math.min(now, Math.floor(Date.parse(`${toIso}T23:59:59+05:30`) / 1000));
+  if (source !== "tradingview" && !creds) return { status: 401, body: { error: `No ${source} keys`, reason: "Add them in Broker settings" } };
+  const key = `candles:${source}:${source === "tradingview" ? "" : brokerCredTag(creds)}:${symbol}:${interval}:${fromIso}:${toIso}`;
+  const hit = cache.get(key);
+  if (hit) return { status: 200, body: hit };
+  try {
+    const body = await coalesce(key, async () => {
+      const bars = source === "zerodha"
+        ? await candleSources().zerodha(symbol, KITE_CANDLE[interval], from, to, creds)
+        : adapter
+        ? await candleSources().broker({ id: source, adapter, creds }, symbol, KITE_CANDLE[interval], from, to)
+        : (await candleSources().tradingview(symbol, TV_CANDLE[interval], tvCandleCount(interval, from, now))).filter((b) => b.time >= from && b.time <= to);
+      if (source === "zerodha") markSuccess("zerodha");
+      const data = { timestamp: bars.map((b) => b.time) };
+      for (const c of ["open", "high", "low", "close", "volume"]) data[c] = bars.map((b) => b[c]);
+      const out = { status: "success", source, data };
+      if (bars.length) cache.set(key, out, interval === "D" ? 300000 : 60000);
+      return out;
+    });
+    return { status: 200, body };
+  } catch (e) {
+    if (source === "zerodha") markKiteFailure(e);
+    return { status: 502, body: { error: `${source} candles unavailable`, reason: truncate(e?.message, 200) } };
   }
 }
 
@@ -3268,6 +3372,14 @@ export async function handleX(route, params, creds = () => null) {
       });
     }
 
+    // Faireconomy asks for at most a few requests an hour; the week's list changes rarely.
+    case "forex-calendar":
+      return envelope("forex-calendar", 60 * 60000, "forexfactory", async () => {
+        const r = await fetch("https://nfs.faireconomy.media/ff_calendar_thisweek.json", { signal: AbortSignal.timeout(15_000), headers: { "User-Agent": "Mozilla/5.0" } });
+        if (!r.ok) throw new Error(`The calendar feed answered HTTP ${r.status}`);
+        return { data: forexEvents(await r.json()) };
+      });
+
     case "participant-oi":
     case "participant-vol": {
       const kind = route === "participant-oi" ? "oi" : "vol";
@@ -3301,6 +3413,12 @@ export async function handleX(route, params, creds = () => null) {
       });
     }
 
+    case "service-health": {
+      if (params.get("check") === "1") await serviceHealth().check();
+      const data = { proxy: { version: VERSION, startedAt: Math.round(Date.now() - process.uptime() * 1000) }, ...serviceHealth().status() };
+      return { status: 200, body: { data, meta: { source: "cache", asOf: data.checkedAt ?? Date.now(), stale: false } } };
+    }
+
     case "ban-list":
       return envelope("ban-list", 30 * 60000, "nse", async () => {
         const buf = await nseArchive("/content/fo/fo_secban.csv");
@@ -3328,19 +3446,9 @@ export async function handleX(route, params, creds = () => null) {
         const to = istNow().iso;
         const from = addDaysIso(to, -days);
         try {
-          const rows = [];
-          for (let start = from; start <= to; start = addDaysIso(start, 365)) {
-            const end = addDaysIso(start, 364) < to ? addDaysIso(start, 364) : to;
-            const json = await nseJson(`/api/historical/vixhistory?from=${ddDashMmDashYyyy(start)}&to=${ddDashMmDashYyyy(end)}`, { referer: `${NSE_BASE}/reports-indices-historical-vix` });
-            for (const d of json?.data || []) {
-              const date = toIso(d.EOD_TIMESTAMP || d.TIMESTAMP || "");
-              const close = toNum(d.EOD_CLOSE_INDEX_VAL);
-              if (date && close > 0) rows.push({ date, close, open: toNum(d.EOD_OPEN_INDEX_VAL) || undefined, high: toNum(d.EOD_HIGH_INDEX_VAL) || undefined, low: toNum(d.EOD_LOW_INDEX_VAL) || undefined });
-            }
-          }
+          const rows = (await nseMcp.indexHistory("India VIX", from)).map((d) => ({ date: d.date, close: n2(d.close), open: n2(d.open) || undefined, high: n2(d.high) || undefined, low: n2(d.low) || undefined }));
           if (rows.length === 0) throw new UpstreamError("nse", 204, "NSE returned no VIX history");
-          const uniq = [...new Map(rows.map((r) => [r.date, r])).values()].sort((a, b) => (a.date < b.date ? -1 : 1));
-          return { data: uniq, source: "nse" };
+          return { data: rows, source: "nse" };
         } catch (nseErr) {
           const y = await yahooChart("INDIAVIX", "D", from, to);
           const rows = [];
@@ -3378,7 +3486,8 @@ export async function handleX(route, params, creds = () => null) {
       const date = vDate(params.get("date"));
       const symbol = params.get("symbol") ? vSymbol(params.get("symbol")) : "";
       const exp = vExpiry(params.get("expiry"));
-      return envelope(`bhavcopy-fo:${date || "latest"}:${symbol}:${exp}`, 6 * 3600000, "nse", async () => {
+      const fut = params.get("type") === "FUT"; // the whole market's futures without its 40,000 options
+      return envelope(`bhavcopy-fo:${date || "latest"}:${symbol}:${exp}${fut ? ":FUT" : ""}`, 6 * 3600000, "nse", async () => {
         let rows = null;
         let usedDate = date;
         if (date) rows = await bhavcopyRows(date);
@@ -3389,7 +3498,7 @@ export async function handleX(route, params, creds = () => null) {
           }
           if (!rows) throw lastErr || new Error("No bhavcopy found");
         }
-        const filtered = rows.filter((r) => (!symbol || r.symbol === symbol) && (!exp || r.expiry === exp)).map(({ high: _h, low: _l, ...r }) => r);
+        const filtered = rows.filter((r) => (!symbol || r.symbol === symbol) && (!exp || r.expiry === exp) && (!fut || r.type === "FUT")).map(({ high: _h, low: _l, ...r }) => r);
         return { data: filtered, asOf: Date.parse(`${usedDate}T18:30:00+05:30`) };
       });
     }
@@ -4296,7 +4405,84 @@ function isTradeEndpointPath(path, params) {
   return TRADE_POST_ENDPOINTS.has(e) || TRADE_READ_POST_ENDPOINTS.has(e) || TRADE_GET_ENDPOINTS.has(e);
 }
 
+/** Smart-money buy setups for the engine. Forex candles older than an hour are copied again first, if MetaTrader is open. */
+async function ictSetups(market) {
+  const ask = async (route, query = "") => {
+    const { body } = await handleDesk(route, new URLSearchParams(query));
+    if (!body.data) throw new Error(body.meta.reason);
+    return body.data;
+  };
+  if (market === "fx") {
+    const b = await ask("fx/bridge");
+    if (!b.synced || Date.now() / 1000 - b.synced > 55 * 60) {
+      if (b.open && b.installed && !b.running) await ask("fx/sync");
+      if (b.open && b.installed) return { busy: true };
+      throw new Error("MetaTrader 5 is closed, so there are no new forex candles");
+    }
+  }
+  return ask("ict", `market=${market}`);
+}
+
+// Services behind the proxy, for the Service health page.
+let serviceHealthInstance = null;
+function serviceHealth() {
+  const { CLICKHOUSE_URL: url, CLICKHOUSE_USER: user, CLICKHOUSE_PASSWORD: password } = process.env;
+  const swing = process.env.MARKET_LAB_URL || "http://127.0.0.1:8810";
+  const desk = process.env.DESK_URL || "http://127.0.0.1:8811";
+  const stockdb = process.env.STOCKDB_URL || "http://127.0.0.1:8080";
+  const tv = process.env.TV_SCRAPER_URL || "http://127.0.0.1:8010";
+  // The AI keys and MetaTrader belong to the desk service, so it answers for them.
+  const askDesk = (route) => ping(`${desk}/api/${route}`, { json: true }).catch(() => { throw new Error("Unknown: the desk service is not answering"); });
+  return (serviceHealthInstance ??= createServiceHealth([
+    { id: "swing", name: "Swing engine", use: "Smart money, sector map and swing lab", where: `${shownUrl(swing)} · services/market-lab`, check: () => ping(`${swing}/api/status`) },
+    { id: "desk", name: "Desk service", use: "Strategy screener, AI scan and forex", where: `${shownUrl(desk)} · services/desk`, check: () => ping(`${desk}/api/status`) },
+    {
+      id: "ai", name: "AI model", use: "AI scan and AI review of stocks",
+      check: async () => {
+        const a = await askDesk("ai/status");
+        if (a.problem === "ai-not-configured") return { off: true };
+        if (a.problem) throw new Error(a.problem);
+        return { where: `${a.url} · ${a.model}` };
+      },
+    },
+    {
+      id: "mt5", name: "MetaTrader 5", use: "Forex pairs and forex screener", where: "Program on this computer",
+      check: async () => {
+        const b = await askDesk("fx/bridge");
+        if (!b.installed) return { off: true };
+        if (!b.open) throw new Error("Closed. Open it and log in to copy new candles");
+        return b.server ? { where: `Program on this computer · ${b.server}` } : undefined;
+      },
+    },
+    { id: "stockdb", name: "Company database (StockDB)", use: "Backup for company figures in the strategy screener", where: `${shownUrl(stockdb)} · stock-research-platform`, check: () => ping(stockdb, { anyStatus: true }) },
+    { id: "clickhouse", name: "Candle database (ClickHouse)", use: "Saved candles and the NK F&O Screener's daily record", where: url ? `${shownUrl(url)} · container optionhub-clickhouse` : null, check: url ? () => createClickHouse({ url, user, password })("SELECT 1", { timeoutMs: 5000 }).then(() => undefined) : null },
+    {
+      id: "company", name: "Company data sync", use: "Company figures in the strategy screener; every evening from TradingView and Yahoo", where: url ? "container optionhub-company-sync" : null,
+      check: url
+        ? async () => {
+            const [last] = jsonLines(await createClickHouse({ url, user, password })("SELECT toUnixTimestamp(finished_at) * 1000 AS at, companies, waiting FROM sync_runs WHERE problem = '' ORDER BY finished_at DESC LIMIT 1 FORMAT JSONEachRow", { timeoutMs: 5000 }).catch((e) => { throw new Error(/sync_runs/.test(e.message) ? "Has not run yet. Start its container" : e.message); }));
+            if (!last) throw new Error("No run has succeeded yet");
+            if (Date.now() - last.at > 36 * 3_600_000) throw new Error(`Last good run was ${new Date(last.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}`);
+            return { where: `container optionhub-company-sync · ${last.companies} companies${last.waiting ? `, price history of ${last.waiting} to come` : ""}` };
+          }
+        : null,
+    },
+    { id: "tradingview", name: "TradingView scraper", use: "Fills missing days of candles", where: `${shownUrl(tv)} · container tv-scraper`, check: () => ping(`${tv}/health`) },
+    { id: "nse", name: "NSE", use: "Index and share prices", where: "https://mcp.nseindia.in", check: () => nseMcp.indices().then(() => undefined) },
+    { id: "yahoo", name: "Yahoo Finance", use: "Chart candles", where: "https://query1.finance.yahoo.com", check: () => yahooChart("NIFTY", "5", istNow().iso, null, "background").then(() => undefined) },
+  ]));
+}
+
+// The container has no push signal: ask it at most once a minute, when somebody looks at /health.
+let tvCheckedAt = 0;
+function checkTradingview() {
+  if (Date.now() - tvCheckedAt < 60_000) return;
+  tvCheckedAt = Date.now();
+  candleSources().pingTradingview().then(() => markSuccess("tradingview"), (e) => markFailure("tradingview", e));
+}
+
 function healthPayload() {
+  checkTradingview();
   return {
     status: "ok",
     version: VERSION,
@@ -4310,8 +4496,8 @@ function healthPayload() {
       lastDisconnectCode,
     },
     upstreams: upstreamHealth,
-    // Back-compat flags: sources.dhan = credentials present in .env.
-    sources: { dhan: !!(process.env.DHAN_CLIENT_ID && process.env.DHAN_ACCESS_TOKEN), nse: !nseSiteOff(), yahoo: true },
+    // Back-compat flags: sources.dhan and sources.zerodha = credentials present in .env.
+    sources: { dhan: !!(process.env.DHAN_CLIENT_ID && process.env.DHAN_ACCESS_TOKEN), zerodha: !!envKiteCreds(), nse: !nseSiteOff(), yahoo: true },
     cache: { entries: cache.size, lastGood: lastGood.size, inflight: inflight.size },
     recorder: recorderStatus(),
     security: { host: HOST, allowedOrigins: [...ALLOWED_ORIGINS] },
@@ -4350,9 +4536,30 @@ function engineChainCreds() {
 // every session at 06:00 IST; refused keys are forgotten until newer ones come.
 let kiteSeen = null;
 let kiteRefused = null;
+function envKiteCreds() {
+  const { ZERODHA_API_KEY: apiKey, ZERODHA_ACCESS_TOKEN: accessToken } = process.env;
+  return apiKey && accessToken ? { apiKey, accessToken } : null;
+}
 function engineKiteCreds() {
-  const env = { apiKey: process.env.ZERODHA_API_KEY, accessToken: process.env.ZERODHA_ACCESS_TOKEN };
-  return [kiteSeen, env].find((c) => c?.apiKey && c.accessToken && c.accessToken !== kiteRefused) ?? null;
+  return [kiteSeen, envKiteCreds()].find((c) => c && c.accessToken !== kiteRefused) ?? null;
+}
+
+// Any other broker for the engine's live candles: the last one a trusted browser used with success (memory
+// only), then Dhan. Refused keys are left out until newer ones come.
+let brokerSeen = null;
+const brokersRefused = new Set();
+const hasHistory = (adapter) => !!(capabilityMethod(adapter, "historical") && capabilityMethod(adapter, "instruments"));
+function engineBrokers() {
+  const dhan = engineChainCreds();
+  return [brokerSeen, dhan && { id: "dhan", adapter: brokerRegistry.get("dhan"), creds: dhan }].filter((b) => b && !brokersRefused.has(brokerCredTag(b.creds)));
+}
+
+/** The caller's own Zerodha keys, kept for the engine when the caller is trusted. */
+function rememberKite(req, bc) {
+  if (!bc?.apiKey || !bc.accessToken) return null;
+  const keys = { apiKey: bc.apiKey, accessToken: bc.accessToken };
+  if (mayUseEnvCreds(req)) kiteSeen = keys;
+  return keys;
 }
 
 async function engineKiteChain(symbol, expiry, creds) {
@@ -4417,12 +4624,7 @@ export function getEngine() {
   const db = process.env.CLICKHOUSE_URL ? { url: process.env.CLICKHOUSE_URL, user: process.env.CLICKHOUSE_USER, password: process.env.CLICKHOUSE_PASSWORD } : null;
   const candles = db && createCandleSync({
     store: createCandleStore(db),
-    sources: createCandleSources({
-      yahoo: yahooRange,
-      tvUrl: process.env.TV_SCRAPER_URL || undefined,
-      kiteCreds: engineKiteCreds,
-      onKiteRefused: () => { kiteRefused = engineKiteCreds()?.accessToken ?? kiteRefused; },
-    }),
+    sources: candleSources(),
     getSymbols: () => engineInstance.candleSymbols(),
     logger,
   });
@@ -4445,12 +4647,14 @@ export function getEngine() {
     },
     tickFor: (id) => freshTick(`NSE_FNO:${id}`) || freshTick(`BSE_FNO:${id}`),
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
+    getIct: ictSetups,
     getCandles: async (symbol, interval, fromIso) => {
       const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");
       return candlesOf(d.timestamp, d);
     },
     getOptionDay: optionDay,
     recorder: db && createScanRecorder({ ...db, logger }),
+    readHoldings: db ? createHoldingsReader(db) : undefined,
     intervalMs: cfg.intervalMs,
     logger,
   });
@@ -4504,7 +4708,7 @@ export const server = http.createServer(async (req, res) => {
   const params = url.searchParams;
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
-  // POST exists only for the 1Cliq trading endpoints (JSON body). Everything else stays GET-only.
+  // POST exists only for the 1Cliq trading endpoints and the user's own strategies (JSON body). Everything else stays GET-only.
   const tradeEndpoint = path === "/api/dhan-proxy" ? params.get("endpoint") : null;
   const isTradePost = !!tradeEndpoint && (TRADE_POST_ENDPOINTS.has(tradeEndpoint) || TRADE_READ_POST_ENDPOINTS.has(tradeEndpoint));
   const isTradeGet = !!tradeEndpoint && TRADE_GET_ENDPOINTS.has(tradeEndpoint);
@@ -4512,7 +4716,7 @@ export const server = http.createServer(async (req, res) => {
   if (path.startsWith("/api/x/engine/")) return handleEngineHttp(req, res, path.slice("/api/x/engine/".length), params, origin);
   if (path === "/api/x/recorder/config") return handleRecorderConfigHttp(req, res, origin);
   if (isSessionLogin && req.method !== "POST") return send(res, 405, { error: "Method not allowed", reason: "Use POST with a JSON body" }, { Allow: "POST" });
-  if (req.method === "POST" && !isTradePost && !isSessionLogin) return send(res, 405, { error: "Method not allowed" });
+  if (req.method === "POST" && !isTradePost && !isSessionLogin && path !== "/api/desk/strategies") return send(res, 405, { error: "Method not allowed" });
   if (req.method === "GET" && isTradePost) return send(res, 405, { error: "Method not allowed", reason: "Use POST with a JSON body" }, { Allow: "POST" });
 
   try {
@@ -4573,9 +4777,13 @@ export const server = http.createServer(async (req, res) => {
           bc = isPortfolio && !origin ? null : creds();
         }
       }
-      if (brokerId === "zerodha" && bc?.apiKey && bc.accessToken && mayUseEnvCreds(req)) kiteSeen = { apiKey: bc.apiKey, accessToken: bc.accessToken };
+      if (brokerId === "zerodha") rememberKite(req, bc);
       if (path === "/api/broker-proxy") {
         const { status, body } = await handleBrokerProxy(brokerId, params, bc, { originless: !origin, loopback: isLoopbackAddress(clientIp(req)) });
+        if (status === 200 && bc && !body?.stale && body?.status !== "error" && brokerId !== "dhan" && brokerId !== "zerodha" && mayUseEnvCreds(req)) {
+          const adapter = brokerRegistry.get(brokerId);
+          if (hasHistory(adapter)) brokerSeen = { id: brokerId, adapter, creds: bc };
+        }
         return send(res, status, body);
       }
       if (!bc) return send(res, 200, { status: "error", message: "No credentials sent" });
@@ -4592,6 +4800,24 @@ export const server = http.createServer(async (req, res) => {
     }
     if (path === "/api/yahoo-chart") {
       const { status, body } = await handleYahooChart(params);
+      return send(res, status, body);
+    }
+    if (path.startsWith("/api/swing/")) {
+      const { status, body } = await handleMarketLab(path.slice("/api/swing/".length), params, { candles: sectorCandles });
+      return send(res, status, body);
+    }
+    if (path.startsWith("/api/desk/")) {
+      // The AI routes spend the owner's model quota and the sync reads their MetaTrader: same rule as the .env keys.
+      const write = req.method === "POST";
+      if ((write || /^\/api\/desk\/(ai|fx\/sync)/.test(path)) && (!mayUseEnvCreds(req) || (!origin && !isLoopbackAddress(clientIp(req))))) return send(res, 403, { data: null, meta: { source: "cache", asOf: Date.now(), stale: true, reason: "Only trusted clients (loopback or PROXY_TRUSTED_NETS) may use the AI and MetaTrader or change strategies" } });
+      const { status, body } = await handleDesk(path.slice("/api/desk/".length), params, write ? { body: await readJsonBody(req, 16 * 1024) } : {});
+      return send(res, status, body);
+    }
+    if (path === "/api/source-candles") {
+      const bc = decodeBrokerCreds(req.headers["x-broker-credentials"]);
+      const isKite = (params.get("source") || "zerodha") === "zerodha";
+      const keys = isKite ? rememberKite(req, bc) ?? (mayUseEnvCreds(req) ? envKiteCreds() : null) : bc;
+      const { status, body } = await handleSourceCandles(params, keys);
       return send(res, status, body);
     }
     if (path === "/api/x/snapshots.csv") {
@@ -4622,7 +4848,7 @@ export const server = http.createServer(async (req, res) => {
       }
     }
     if (path === "/health") return send(res, 200, healthPayload());
-    return send(res, 404, { error: "Not found", routes: ["/api/dhan-proxy", "/api/broker-proxy", "/api/broker-test-connection", "/api/broker-capabilities", "/api/broker-session-login", "/api/nse-proxy", "/api/yahoo-chart", "/api/x/*", "/api/x/snapshots.csv", "/api/test-connection", "/health", "/ws"] });
+    return send(res, 404, { error: "Not found", routes: ["/api/dhan-proxy", "/api/broker-proxy", "/api/broker-test-connection", "/api/broker-capabilities", "/api/broker-session-login", "/api/nse-proxy", "/api/yahoo-chart", "/api/source-candles", "/api/x/*", "/api/x/snapshots.csv", "/api/test-connection", "/health", "/ws"] });
   } catch (err) {
     if (err instanceof TradeError) {
       // A guard rejection (422) or a credential/body problem: machine-readable code, never a 500, so
@@ -4681,6 +4907,7 @@ export function startServer() {
     });
     const engine = getEngine();
     if (engine) engine.start();
+    serviceHealth().start();
     console.log("  Background engine:", engine ? `on · every ${engineConfig().intervalMs / 1000}s in session · /api/x/engine/status` : "off (ENGINE=off)");
     // The risk engine's dead-man's switch runs unconditionally, so risk-status can truthfully
     // report "not alive" when no ticks arrive.

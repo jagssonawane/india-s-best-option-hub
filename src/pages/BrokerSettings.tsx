@@ -21,6 +21,7 @@ import {
   BROKERS,
   enableEncryptedMode,
   getSavedBrokers,
+  getZerodhaFeedCredentials,
   getStorageState,
   isVaultLocked,
   lockVault,
@@ -34,6 +35,7 @@ import {
 import { testDhanConnection } from "@/lib/marketApi";
 import { LiveTradingToggle } from "@/components/LiveTradingToggle";
 import { useProxyHealth } from "@/hooks/useMarketData";
+import { tradingViewStatus, zerodhaStatus } from "@/lib/marketData/sourceStatus";
 import { SETUP_GUIDE_URL } from "@/lib/marketData/setupHelp";
 import { useFeedStatus } from "@/hooks/useWebSocket";
 import { formatTimeIST } from "@/lib/options";
@@ -335,6 +337,14 @@ function ConnectionStatusPanel() {
   });
   const up = health?.upstreams ?? {};
   const reachable = !!health?.reachable;
+  const kite = zerodhaStatus({
+    hasKeys: !!getZerodhaFeedCredentials() || health?.sources?.zerodha === true,
+    feedConnected: !!feed.zerodhaConnected,
+    feedMessage: feed.zerodhaMessage,
+    upstream: up.zerodha,
+  });
+  const tv = tradingViewStatus(up.tradingview);
+  const asStatus = { live: "online", idle: "unknown", offline: "offline" } as const;
 
   const runTest = async () => {
     setTest({ state: "testing", message: "" });
@@ -365,6 +375,12 @@ function ConnectionStatusPanel() {
           </a>
         </Button>
       ),
+    },
+    {
+      name: "Zerodha",
+      icon: <Wifi className="h-4 w-4" aria-hidden />,
+      status: asStatus[kite.state],
+      detail: kite.detail,
     },
     {
       name: "Dhan API",
@@ -404,16 +420,6 @@ function ConnectionStatusPanel() {
         ? `Ticks flowing · ${health?.websocket?.cachedTicks ?? 0} instruments`
         : feed.message || (feed.proxyConnected ? "Proxy connected, waiting for Dhan keys" : "Proxy socket closed"),
     },
-    ...(feed.zerodhaConnected || feed.zerodhaMessage
-      ? [
-          {
-            name: "Zerodha index feed",
-            icon: <Zap className="h-4 w-4" aria-hidden />,
-            status: (feed.zerodhaConnected ? "online" : "offline") as "online" | "offline",
-            detail: feed.zerodhaConnected ? "Index ticks flowing (NIFTY, BANKNIFTY, SENSEX, VIX …). Option chains refresh by polling." : (feed.zerodhaMessage ?? ""),
-          },
-        ]
-      : []),
     {
       name: "NSE India",
       icon: <Globe className="h-4 w-4" aria-hidden />,
@@ -425,6 +431,12 @@ function ConnectionStatusPanel() {
       icon: <LineChart className="h-4 w-4" aria-hidden />,
       status: upstreamStatus(up.yahoo),
       detail: lastSeen(up.yahoo),
+    },
+    {
+      name: "TradingView",
+      icon: <LineChart className="h-4 w-4" aria-hidden />,
+      status: asStatus[tv.state],
+      detail: tv.detail,
     },
   ];
 

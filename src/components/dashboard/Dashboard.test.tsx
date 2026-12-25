@@ -56,7 +56,7 @@ vi.mock("@/components/dashboard/useDashChain", async () => {
   const m = (await import("@/hooks/useMarketData")) as unknown as { useLiveOptionChain: (s: string) => unknown };
   return { useDashChain: (symbol: string) => m.useLiveOptionChain(symbol) };
 });
-vi.mock("@/hooks/useWebSocket", () => ({ useWebSocketStatus: () => false, useWebSocketVix: () => ({ vix: null, isConnected: false }) }));
+vi.mock("@/hooks/useWebSocket", () => ({ useFeedStatus: () => ({}), useWebSocketStatus: () => false, useWebSocketVix: () => ({ vix: null, isConnected: false }) }));
 vi.mock("@/hooks/useChartData", () => ({
   useChartData: () => ({ data: undefined, isLoading: false }),
   useSparklineData: () => ({ data: [1, 2, 3, 2, 4], isLoading: false }),

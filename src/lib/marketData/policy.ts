@@ -18,6 +18,12 @@ export function isLiveSession(session: MarketSession = getMarketSession()): bool
   return session === "open" || session === "pre-open";
 }
 
+/**
+ * `refetchInterval` for Indian market data: every `ms` in the session, no polling outside it.
+ * DashboardLayout refetches what is on screen when the session starts, which starts the polls again.
+ */
+export const whileTrading = (ms: number) => (): number | false => (isLiveSession() ? ms : false);
+
 /** Build a SourceMeta stamp; `reason` is only included when non-empty. */
 export function meta(source: SourceMeta["source"], asOf: number = Date.now(), stale = false, reason?: string): SourceMeta {
   return reason ? { source, asOf, stale, reason } : { source, asOf, stale };
@@ -31,11 +37,11 @@ export interface ChainPollState {
 
 /**
  * Option chain polling: 3 s while a live chain streams in session, 15 s when the last answer was a
- * cached/after-hours chain, 20 s while showing sample data (keep trying a live source) and 5 min
+ * cached chain, 20 s while showing sample data (keep trying a live source) and no polling
  * outside the session (the chain will not change).
  */
-export function chainRefetchInterval(data: ChainPollState | undefined, live: boolean = isLiveSession()): number {
-  if (!live) return 5 * MINUTE;
+export function chainRefetchInterval(data: ChainPollState | undefined, live: boolean = isLiveSession()): number | false {
+  if (!live) return false;
   if (data?.isLive) return 3 * SECOND;
   if (data?.source === "sample") return 20 * SECOND;
   return 15 * SECOND;
@@ -46,43 +52,45 @@ export function chainRefetchInterval(data: ChainPollState | undefined, live: boo
  * policy (which is already 15 s or slower). The tiles show PCR and max pain, which do not need the
  * 3 s refresh, and every Dhan chain request shares one 1-per-3-s queue with the page in focus.
  */
-export function summaryChainRefetchInterval(data: ChainPollState | undefined, live: boolean = isLiveSession()): number {
-  return Math.max(30 * SECOND, chainRefetchInterval(data, live));
+export function summaryChainRefetchInterval(data: ChainPollState | undefined, live: boolean = isLiveSession()): number | false {
+  const every = chainRefetchInterval(data, live);
+  return every && Math.max(30 * SECOND, every);
 }
 
 /**
  * Index polling: the WebSocket feed makes polling a slow backstop (2 min); outside the session
- * prices are fixed (5 min); in session 15 s with a live source, 60 s while offline.
+ * prices are fixed (no polling); in session 15 s with a live source, 60 s while offline.
  */
-export function indicesRefetchInterval(opts: { wsConnected: boolean; live?: boolean; isLive?: boolean }): number {
+export function indicesRefetchInterval(opts: { wsConnected: boolean; live?: boolean; isLive?: boolean }): number | false {
   const live = opts.live ?? isLiveSession();
+  if (!live) return false;
   if (opts.wsConnected) return 2 * MINUTE;
-  if (!live) return 5 * MINUTE;
   return opts.isLive ? 15 * SECOND : MINUTE;
 }
 
-/** VIX, sectors and breadth: 30 s live, 2 min offline or when the WebSocket carries VIX, 5 min after hours. */
-export function allIndicesRefetchInterval(opts: { wsConnected: boolean; live?: boolean; isLive?: boolean }): number {
+/** VIX, sectors and breadth: 30 s live, 2 min offline or when the WebSocket carries VIX, none after hours. */
+export function allIndicesRefetchInterval(opts: { wsConnected: boolean; live?: boolean; isLive?: boolean }): number | false {
   const live = opts.live ?? isLiveSession();
+  if (!live) return false;
   if (opts.wsConnected) return 2 * MINUTE;
-  if (!live) return 5 * MINUTE;
   return opts.isLive ? 30 * SECOND : 2 * MINUTE;
 }
 
-/** Market status: 15 s in session with a live answer, otherwise once a minute (the IST clock is local). */
-export function marketStatusRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number {
-  return isLive && live ? 15 * SECOND : MINUTE;
+/** Market status: 15 s in session with a live answer, otherwise once a minute, none after hours (the IST clock is local). */
+export function marketStatusRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number | false {
+  if (!live) return false;
+  return isLive ? 15 * SECOND : MINUTE;
 }
 
-/** Multi-expiry chain: 15 s live, 60 s in session without a live answer, 5 min after hours. */
-export function chainMultiRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number {
-  if (isLive) return 15 * SECOND;
-  return live ? MINUTE : 5 * MINUTE;
+/** Multi-expiry chain: 15 s live, 60 s in session without a live answer, none after hours. */
+export function chainMultiRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number | false {
+  if (!live) return false;
+  return isLive ? 15 * SECOND : MINUTE;
 }
 
-/** F&O movers: 30 s live in session, 2 min in session otherwise, 5 min after hours. */
-export function fnoRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number {
-  if (!live) return 5 * MINUTE;
+/** F&O movers: 30 s live in session, 2 min in session otherwise, none after hours. */
+export function fnoRefetchInterval(isLive: boolean | undefined, live: boolean = isLiveSession()): number | false {
+  if (!live) return false;
   return isLive ? 30 * SECOND : 2 * MINUTE;
 }
 

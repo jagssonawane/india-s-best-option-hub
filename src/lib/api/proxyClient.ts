@@ -390,7 +390,7 @@ export class ProxyHttpError extends Error {
 export async function proxyFetchJSON<T>(
   path: string,
   params?: Record<string, string | number | undefined>,
-  opts?: { timeoutMs?: number; signal?: AbortSignal; withDhan?: boolean; bypassGate?: boolean },
+  opts?: { timeoutMs?: number; signal?: AbortSignal; withDhan?: boolean; bypassGate?: boolean; headers?: Record<string, string> },
 ): Promise<T> {
   if (SAMPLE_DATA_MODE) throw new Error("Sample data mode: proxy disabled");
   // bypassGate: the caller is itself a probe (/health); its outcome still updates the gate.
@@ -402,7 +402,7 @@ export async function proxyFetchJSON<T>(
   const url = buildProxyUrl(path, params);
   const { signal, cleanup, timedOut } = linkSignals(opts?.timeoutMs ?? 15000, opts?.signal);
   try {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", ...opts?.headers };
     if (opts?.withDhan !== false) Object.assign(headers, dhanHeaders());
     const res = await fetch(url, { headers, signal });
     recordOutcome("http");

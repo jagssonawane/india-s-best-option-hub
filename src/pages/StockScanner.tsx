@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChartCandlestick, Download, Pencil, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/PageHeader";
+import { PublishButton } from "@/components/desk/PublishButton";
 import { StockChart } from "@/components/StockChart";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { RowActions } from "@/components/screener/RowActions";
@@ -16,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { downloadText } from "@/lib/download";
-import { formatDateIST } from "@/lib/options";
+import { formatDateIST, getMarketSession } from "@/lib/options";
 import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF } from "@/lib/screener/universe";
 import { adjustGaps, lastFinishedDay } from "@/lib/stockScan/candles";
 import { MIN_BARS_FOR_LEVELS, macdLevels, nearestLevels } from "@/lib/stockScan/macdLevels";
@@ -79,7 +80,7 @@ const COLUMNS: ReadonlyArray<{
 
 export default function StockScanner() {
   useDocumentTitle("Stock scanner");
-  const daily = useDailySeries(STATIC_FNO_STOCKS);
+  const daily = useDailySeries(STATIC_FNO_STOCKS, undefined, getMarketSession() !== "open"); // its backtest uses the same candles
   const [saved, setSaved] = useState<StockScanner[]>(loadScanners);
   const [activeId, setActiveId] = useState(BUILT_IN_SCANNERS[0].id);
   const [sort, setSort] = useState<Sort<Key> | null>(null);
@@ -221,6 +222,12 @@ export default function StockScanner() {
                 <Button size="sm" variant="ghost" onClick={exportCsv} disabled={!rows.length}>
                   <Download aria-hidden="true" /> Export CSV
                 </Button>
+                {rows.length ? (
+                  <PublishButton
+                    title={`${active.name}, ${formatDateIST(day!)}${sample ? " (sample data)" : ""}`}
+                    text={rows.slice(0, 20).map((r) => `${r.symbol}: ${num(r.values.price)}${r.note ? `, ${r.note}` : ""}`).join("\n") + (rows.length > 20 ? `\nand ${rows.length - 20} more` : "")}
+                  />
+                ) : null}
               </div>
               {rows.length === 0 ? (
                 <p className="px-4 pb-4 text-body-sm text-muted-foreground">

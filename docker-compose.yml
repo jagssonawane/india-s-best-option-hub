@@ -16,6 +16,7 @@ services:
         required: false
     environment:
       PROXY_ALLOWED_ORIGINS: http://localhost:4001,http://127.0.0.1:4001
+      MARKET_LAB_URL: http://swing-engine:8810
     ports:
       # Bound to localhost only: the proxy can hold your broker token.
       - "127.0.0.1:4001:4001"
@@ -30,5 +31,17 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  # Python calculations behind the "Swing trading" pages. Only the proxy talks to it. Before the first
+  # start, download the history and run the backtest: docker compose run --rm swing-engine python -m lab.setup
+  swing-engine:
+    build: services/market-lab
+    image: mrchartist/swing-engine:local
+    volumes:
+      - swing-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
 volumes:
+  swing-data:
   proxy-cache:

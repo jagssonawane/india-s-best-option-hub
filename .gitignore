@@ -77,3 +77,12 @@ _backups/
 # Tauri iOS / Android build output (src-tauri/gen/apple itself is committed after `tauri ios init`)
 /src-tauri/gen/apple/build/
 /src-tauri/gen/android/
+
+# Swing engine (services/market-lab): its Python environment; its data/ is covered above
+services/market-lab/.venv/
+__pycache__/
+
+# Desk service (services/desk): its Python environments and downloaded data
+services/desk/.venv/
+services/desk/.mt5/
+services/desk/data/

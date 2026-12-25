@@ -15,6 +15,7 @@ const REQUIRED_PATHS = [
   "/strategy-builder",
   "/position-tracker",
   "/broker-settings",
+  "/service-health",
   "/optimizer",
   "/volatility",
   "/gex",
@@ -33,12 +34,31 @@ const REQUIRED_PATHS = [
   "/futures",
   "/backtest",
   "/journal",
+  "/portfolio",
+  "/portfolio-reports",
+  "/stock-journal",
   "/alerts",
   "/events",
   "/ecosystem",
   // 1Cliq (PR #11)
   "/one-cliq",
   "/orders",
+  // Swing trading
+  "/smart-money",
+  "/sector-map",
+  "/sector-map?name=Energy",
+  "/sector-map?symbol=RELIANCE",
+  "/swing-lab",
+  "/swing-lab/index-journal",
+  "/strategy-screener",
+  // Forex trading
+  "/forex",
+  "/forex-screener",
+  "/forex-backtest",
+  "/forex-calendar",
+  "/sector-performance",
+  "/strategies",
+  "/telegram",
 ];
 
 /** Browser noise caused by the proxy being offline. Anything else fails the test. */

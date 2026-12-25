@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Blocks, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, GripVertical, Monitor, Moon, PanelBottom, SlidersHorizontal, Star, Sun } from "lucide-react";
 import { MrChartistLogo, MrChartistMark } from "@/components/brand/MrChartistLogo";
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar-context";
 import { useTheme, type ThemeMode } from "@/hooks/useTheme";
-import { prefetchRoute, routesByGroup, type RouteDef } from "@/lib/routes";
+import { ROUTES, prefetchRoute, routesByGroup, type RouteDef } from "@/lib/routes";
 import { routeIcon } from "@/lib/routeIcons";
 import { cn } from "@/lib/utils";
 import { PaletteToggle } from "@/components/PaletteToggle";
@@ -33,6 +33,8 @@ import { updateNav, useNavPrefs } from "@/lib/navPrefs/useNav";
 
 /** Every visible page by group: edit mode lists them all, hidden ones greyed. */
 const ALL_GROUPS = routesByGroup().map((g) => ({ group: g.group, routes: g.routes.filter((r) => !r.path.includes(":")) }));
+
+const PARENTS = new Set(ROUTES.flatMap((r) => r.parent ?? []));
 
 const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: typeof Sun }[] = [
   { mode: "light", label: "Light", icon: Sun },
@@ -53,7 +55,7 @@ const shortcutLabel = (s: string) => s.toUpperCase();
  * Only "Beta" shows in the nav: it is a status worth knowing. "New" badges decorated most of the
  * list on a first visit, so they are no longer drawn (TODO.md, "Remove clutter everywhere").
  */
-function NavItem({ route, collapsed, pinned }: { route: RouteDef; collapsed: boolean; pinned: boolean }) {
+function NavItem({ route, collapsed, pinned, nested = false, children }: { route: RouteDef; collapsed: boolean; pinned: boolean; nested?: boolean; children?: ReactNode }) {
   const badge = route.badge === "Beta" ? route.badge : undefined;
   const Icon = routeIcon(route.icon);
   const tooltip = route.shortcut ? `${route.navLabel}  (${shortcutLabel(route.shortcut)})` : route.navLabel;
@@ -64,20 +66,23 @@ function NavItem({ route, collapsed, pinned }: { route: RouteDef; collapsed: boo
       <SidebarMenuButton asChild tooltip={collapsed ? tooltip : undefined} className={collapsed ? "!size-9 !p-0" : undefined}>
         <NavLink
           to={route.path}
-          end={route.path === "/"}
+          // A page with a sub-menu is not the current page while one of its sub-pages is.
+          end={route.path === "/" || PARENTS.has(route.path)}
           aria-label={collapsed ? route.navLabel : undefined}
           onPointerEnter={warm}
           onPointerDown={warm}
           onFocus={warm}
-          className={cn("group", collapsed && "justify-center")}
+          className={cn("group", collapsed && "justify-center", nested && !collapsed && "pl-9")}
           // Grey pill while focus is elsewhere; accent pill while the sidebar itself has focus.
           activeClassName={SELECTED_ROW}
         >
-          <Icon
-            className="h-[18px] w-[18px] shrink-0 text-muted-foreground transition-colors duration-fast group-hover:text-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
+          {(collapsed || !nested) && (
+            <Icon
+              className="h-[18px] w-[18px] shrink-0 text-muted-foreground transition-colors duration-fast group-hover:text-foreground"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          )}
           {!collapsed && (
             <>
               <span className="min-w-0 flex-1 truncate">{route.navLabel}</span>
@@ -113,7 +118,57 @@ function NavItem({ route, collapsed, pinned }: { route: RouteDef; collapsed: boo
           <Star className={cn(pinned && "fill-current text-foreground")} strokeWidth={1.75} aria-hidden="true" />
         </SidebarMenuAction>
       )}
+      {children}
     </SidebarMenuItem>
+  );
+}
+
+/**
+ * A page and its sub-menu. The sub-menu opens with its section and by the arrow; the icon rail lists
+ * only the page itself, plus the sub-page being read.
+ */
+function NavBranch({ route, subs, collapsed, pins }: { route: RouteDef; subs: RouteDef[]; collapsed: boolean; pins: Set<string> }) {
+  const { pathname, hash } = useLocation();
+  const inside = pathname === route.path || pathname.startsWith(`${route.path}/`);
+  const [open, setOpen] = useState(inside);
+  useEffect(() => {
+    if (inside) setOpen(true);
+  }, [inside]);
+  const shown = collapsed ? subs.filter((r) => r.path === pathname) : open ? subs : [];
+  return (
+    <>
+      <NavItem route={route} collapsed={collapsed} pinned={pins.has(route.path)}>
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-label={`${route.navLabel} pages`}
+            className="absolute right-9 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-pill text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:shadow-focus focus-visible:outline-none [@media(pointer:coarse)]:right-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+          >
+            <ChevronRight className={cn("h-4 w-4 transition-transform motion-reduce:transition-none", open && "rotate-90")} aria-hidden="true" />
+          </button>
+        )}
+      </NavItem>
+      {open && !collapsed
+        ? route.sections?.map(({ id, label }) => {
+            const here = pathname === route.path && hash === `#${id}`;
+            return (
+              <SidebarMenuItem key={id}>
+                <SidebarMenuButton asChild>
+                  {/* The page scrolls there when it opens; this covers a second click on the same part. */}
+                  <Link to={`${route.path}#${id}`} aria-current={here ? "location" : undefined} onClick={() => document.getElementById(id)?.scrollIntoView()} className={cn("pl-9", here && SELECTED_ROW)}>
+                    <span className="truncate">{label}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })
+        : null}
+      {shown.map((r) => (
+        <NavItem key={r.path} route={r} collapsed={collapsed} pinned={pins.has(r.path)} nested />
+      ))}
+    </>
   );
 }
 
@@ -474,9 +529,16 @@ export function AppSidebar() {
                   )}
                   <SidebarGroupContent>
                     <SidebarMenu className={cn(collapsed ? "items-center gap-1" : "gap-0.5")}>
-                      {routes.map((route) => (
-                        <NavItem key={route.path} route={route} collapsed={collapsed} pinned={favouriteSet.has(route.path)} />
-                      ))}
+                      {routes.map((route) => {
+                        // A sub-page whose parent is hidden or pinned elsewhere stands on its own.
+                        if (route.parent && group !== "Favourites" && routes.some((r) => r.path === route.parent)) return null;
+                        const subs = group === "Favourites" ? [] : routes.filter((r) => r.parent === route.path);
+                        return subs.length || (route.sections && group !== "Favourites") ? (
+                          <NavBranch key={route.path} route={route} subs={subs} collapsed={collapsed} pins={favouriteSet} />
+                        ) : (
+                          <NavItem key={route.path} route={route} collapsed={collapsed} pinned={favouriteSet.has(route.path)} />
+                        );
+                      })}
                     </SidebarMenu>
                   </SidebarGroupContent>
                 </SidebarGroup>

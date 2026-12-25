@@ -64,6 +64,10 @@ describe("NotificationHub", () => {
     await waitFor(() => expect(hub.types.r1r3_signals.telegram).toBe(false));
     expect(hub.types.fire_signals.telegram).toBe(true);
 
+    await waitFor(() => expect(screen.getByLabelText("Chart pictures")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Chart pictures"));
+    await waitFor(() => expect(hub.pictures).toBe(true));
+
     await waitFor(() => expect(within(fire).getByLabelText("Off")).toBeEnabled());
     fireEvent.click(within(fire).getByLabelText("Off"));
     await waitFor(() => expect(posts.at(-1)).toMatchObject(["scanners", { r1r3: true, fire: true }]));

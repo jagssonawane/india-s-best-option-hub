@@ -112,7 +112,7 @@ const BASE_SPECS: ContractSpec[] = [
   stock("PNB", 8000, 1, "Punjab National Bank"),
   stock("BANKBARODA", 2925, 2.5, "Bank of Baroda"),
   stock("CANBK", 6750, 1, "Canara Bank"),
-  stock("LTIM", 150, 50, "LTIMindtree"),
+  stock("LTM", 150, 50, "LTIMindtree"),
   stock("PIDILITIND", 500, 20, "Pidilite Industries"),
   stock("SIEMENS", 125, 50, "Siemens"),
   stock("DMART", 150, 50, "Avenue Supermarts"),
@@ -182,6 +182,7 @@ const ALIASES: Record<string, string> = {
   "SENSEX50": "SENSEX",
   "BSE BANKEX": "BANKEX",
   "ZOMATO": "ETERNAL",
+  "LTIM": "LTM",
   "MM": "M&M",
   "BAJAJAUTO": "BAJAJ-AUTO",
 };
@@ -415,7 +416,8 @@ export type QtyUnit = "contracts" | "qty";
 
 /**
  * Guess whether a feed reports OI and volume in contracts (NSE) or in quantity (Dhan and most
- * broker feeds: lots × lot size). Quantity values are always whole multiples of the lot size;
+ * broker feeds: lots × lot size). Quantity values are whole multiples of the lot size, except the few
+ * strikes that still hold positions from before a lot size change (8% of NIFTY on 24 Dec 2026);
  * contract counts are multiples only by chance (about 1 in lotSize). Needs at least 12 non-zero
  * values and a lot size of 2 or more, otherwise assumes contracts.
  */
@@ -430,7 +432,7 @@ export function inferQtyUnit(values: Iterable<number | null | undefined>, lotSiz
     if (Math.abs(k - Math.round(k)) < 1e-9) multiples++;
   }
   if (n < 12) return "contracts";
-  return multiples / n >= 0.95 ? "qty" : "contracts";
+  return multiples / n >= 0.8 ? "qty" : "contracts";
 }
 
 /** Divide a feed value by this to get contracts (the lot size for quantity feeds, else 1). */

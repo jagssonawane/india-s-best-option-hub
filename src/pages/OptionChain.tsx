@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BuildupBadge } from "@/components/ui/buildup-badge";
 import { buildSampleChainData, useLiveOptionChain } from "@/hooks/useMarketData";
+import { isLiveSession } from "@/lib/marketData/policy";
 import { useChainTicks } from "@/hooks/useChainTicks";
 import { isTickFresh, useWebSocketTick } from "@/hooks/useWebSocket";
 import { mergeTicksIntoChain } from "@/lib/ticks/chainTicks";
@@ -771,7 +772,7 @@ export default function OptionChain() {
         <div role="status" className="flex items-start gap-2 rounded-tile bg-control-track px-3 py-2 text-muted-foreground">
           <WifiOff className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
           <p className="text-body-sm">
-            <span className="font-semibold text-foreground">Market closed.</span> Showing the last session's chain{data.cachedAt ? `, saved ${Math.max(1, Math.round((Date.now() - data.cachedAt) / 60000))} min ago` : ""}. OI, PCR and max pain reflect the closing picture.
+            <span className="font-semibold text-foreground">{isLiveSession() ? "Not live." : "Market closed."}</span> Showing the last session's chain{data.cachedAt ? `, saved ${Math.max(1, Math.round((Date.now() - data.cachedAt) / 60000))} min ago` : ""}. {data.reason ? `${data.reason}. ` : ""}OI, PCR and max pain reflect the closing picture.
           </p>
         </div>
       )}
@@ -820,7 +821,7 @@ export default function OptionChain() {
                 stale: data?.stale,
                 isLive: data?.isLive,
                 reason: data?.reason,
-                feed: data?.isLive && !data.stale ? (ticks.ticksLive ? { mode: "ticks", instruments: ticks.subscribed } : { mode: "poll", pollMs: chainRefetchInterval(data) }) : undefined,
+                feed: data?.isLive && !data.stale ? (ticks.ticksLive ? { mode: "ticks", instruments: ticks.subscribed } : { mode: "poll", pollMs: chainRefetchInterval(data) || 0 }) : undefined,
               }}
             />
           )}

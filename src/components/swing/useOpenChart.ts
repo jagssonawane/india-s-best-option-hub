@@ -1,0 +1,24 @@
+import { useCallback } from "react";
+import { useLocation, useNavigate, type Location } from "react-router-dom";
+
+export interface ChartOptions {
+  trades?: boolean;
+  strat?: string;
+}
+const KEYS = ["chart", "tf", "trades", "strat", "exit"];
+
+/** The same address with this symbol's chart open, or with none. */
+export function withChart({ search, hash }: Location, symbol: string | null, { trades, strat }: ChartOptions = {}) {
+  const p = new URLSearchParams(search);
+  for (const k of KEYS) p.delete(k);
+  if (symbol) p.set("chart", symbol);
+  if (trades) p.set("trades", "1");
+  if (strat) p.set("strat", strat);
+  return { search: p.toString(), hash };
+}
+
+export function useOpenChart() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return useCallback((symbol: string, opts?: ChartOptions) => navigate(withChart(location, symbol, opts), { state: { popup: true } }), [location, navigate]);
+}

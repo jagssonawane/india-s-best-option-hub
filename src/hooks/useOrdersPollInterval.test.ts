@@ -13,9 +13,9 @@ describe("ordersPollInterval", () => {
     expect(ordersPollInterval({ statuses: [], session: "open", hidden: false })).toBe(60_000);
   });
 
-  it("polls every 60 s outside the session even with a working order", () => {
+  it("does not poll outside the session, even with a working order", () => {
     for (const session of ["closed", "closing", "holiday", "weekend"] as const) {
-      expect(ordersPollInterval({ statuses: ["PENDING"], session, hidden: false })).toBe(60_000);
+      expect(ordersPollInterval({ statuses: ["PENDING"], session, hidden: false })).toBe(false);
     }
   });
 

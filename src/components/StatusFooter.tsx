@@ -1,4 +1,5 @@
 import { isFeedLive, useFeedStatus } from "@/hooks/useWebSocket";
+import { isLiveSession } from "@/lib/marketData/policy";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Circle, Clock, Github } from "lucide-react";
 import { useLiveIndices } from "@/hooks/useMarketData";
@@ -106,7 +107,7 @@ export const StatusFooter = () => {
   const feedLabel = isConnected
     ? streaming
       ? "Live · streaming"
-      : "Live · polling"
+      : isLiveSession() ? "Live · polling" : "Market closed"
     : proxy.sampleMode
       ? "Sample mode"
       : proxy.status === "offline"

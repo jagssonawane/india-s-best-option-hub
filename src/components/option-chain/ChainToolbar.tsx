@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TourButton } from "@/components/tour/TourButton";
 import { cn } from "@/lib/utils";
 import type { ExpiryDate } from "@/lib/mockData";
 import { formatDateIST } from "@/lib/options";
@@ -127,6 +128,7 @@ export function ChainToolbar(p: ChainToolbarProps) {
             ) : null}
           </div>
 
+          <TourButton />
           <div className={ICON_GROUP} role="group" aria-label="Export and help">
             <Popover>
               <Tooltip>

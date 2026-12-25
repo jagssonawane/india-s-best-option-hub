@@ -47,27 +47,69 @@ With `CLICKHOUSE_URL` set, candles are kept as well. `candleStore.mjs` holds the
 (saving a candle again replaces it) and `candle_days` (which days of a symbol are complete). 5- and 15-minute candles are
 built from the minutes. `candleSync.mjs` fills them:
 
-- after every closed 5-minute candle, today's new minutes: Zerodha when its session is known, else Yahoo;
+- after every closed 5-minute candle, today's new minutes: a connected broker (Zerodha, then the last
+  other broker used, then Dhan), else Yahoo, else TradingView (15 minutes late);
 - at start, after 09:16 and after 16:00, daily candles and every incomplete day of the last 58 days. For each day the
-  first source that has all of it is used: Zerodha, TradingView 1-minute, Yahoo 1-minute, TradingView 5-minute, Yahoo
-  5-minute. A day whose high is not that of its daily candle is refused.
-- Yahoo sometimes returns an empty daily candle for the last session. TradingView fills it. A stock that still lacks it is
+  first source that has all of it is used: TradingView 1-minute, a connected broker, Yahoo 1-minute, TradingView
+  5-minute, Yahoo 5-minute. A day whose high is not that of its daily candle is refused.
+- Daily candles come from TradingView. A last session it lacks is taken from the other sources. A stock that still lacks it is
   left out of the scan, because its levels would come from an older day.
 - When the daily candles of a source show a split or bonus, all older prices of that stock are put on the new scale.
 
 The scan, sector rotation and the scanner pages read the store. A stock whose last session is missing there is downloaded
 as before, so a stopped database never stops a scan. `candleSources.mjs` holds the sources. TradingView prices are 15
-minutes late and are never used for today's signals.
-Zerodha keys come from `.env`, or from a trusted browser that used them (kept in memory only).
+minutes late, so they serve today's signals only when no broker and not Yahoo answers. Backtests and replays read the store
+and fill any day missing there from TradingView, then Yahoo.
+Broker keys come from `.env` (Zerodha, Dhan), or from a trusted browser that used them (kept in memory only).
 
 `hub.mjs` decides which message goes to which channel; every message passes through `deliver()`. Once an evening the
 engine sends sector rotation changes and the backtests finished in the browser.
 Routes are listed in `docs/DATA_ENDPOINTS.md`.
 
+### 1d. Desk service: `services/desk`
+
+A FastAPI service (port 8811, `DESK_URL`) behind `GET /api/desk/*`; the proxy checks routes and parameters
+(`DESK_ROUTES` in `server/lib/marketLab.mjs`) and lets only trusted clients use the AI and MetaTrader sync.
+
+- `screen.py` runs Market Lab's strategies (imported from `services/market-lab`, same daily candles) on every stock.
+- `company.py` reads company figures from ClickHouse (`company_facts`, below; price ratios are moved to the newest close), else from the stock-research platform's stockdb API (`STOCKDB_URL`), cached for a day.
+- `ai.py` holds two Agno agents. Their model and key come from that platform's `config.toml` (`STOCKSENSE_CONFIG`). The
+  model only returns a checked list of rules, or sentences whose numbers must be in the facts it was given.
+- `fx.py` tests strategies on candles in `data/fx`. `mt5_sync.py` writes them; it runs on Windows Python inside
+  MetaTrader's own Wine, and only when the terminal is already open. Pairs are in `pairs.json`.
+
+It has no Docker image yet: with Docker these pages say the service is off.
+
+### 1e. Company data: `server/company`
+
+`main.mjs` runs in its own container (`company-sync` in `docker-compose.clickhouse.yml`), once a day after 18:30 IST.
+
+| Table | Contents | Source |
+|---|---|---|
+| `companies` | Name, sector, industry, ISIN, listing date, last day seen on the exchange | TradingView, NSE |
+| `company_facts` | Once in 30 days: valuation, margins, growth, debt, analyst targets. Rupees and percent | TradingView |
+| `financials` | 8 statement lines, up to 20 years and 32 quarters; once in 30 days | TradingView |
+| `index_members` | Members of the NIFTY indices, by day | TradingView |
+| `corporate_actions` | Dividends and splits | Yahoo, TradingView |
+| `candles_1d` | Daily candles of the companies the candle sync does not follow | Yahoo history, then TradingView |
+| `price_loads`, `sync_runs` | What was read and when; what failed | |
+
+TradingView answers for all of NSE in one request. Its `/symbol` route, which the tv-scraper container uses, gives money in
+US dollars; the `/india/scan` route used here gives rupees. Candles are adjusted for splits, not for dividends. When yesterday's
+saved close differs from TradingView's, the whole history is read again from Yahoo, and kept only if it fits today's price;
+otherwise the company is held back until the next run (`sync_runs.held`). A split Yahoo missed is repaired from the tv-scraper
+container. Jumps that stay are counted in `price_loads.gaps`: leave those companies out of any strategy test.
+
+### 1c. Swing engine: `services/market-lab`
+
+A Python service (port 8810, `MARKET_LAB_URL`) with the swing calculations. The proxy forwards a fixed list of routes and
+parameters to it as `GET /api/swing/*` (`server/lib/marketLab.mjs`); the browser never talks to it. `scripts/swing-engine.mjs`
+starts it with `npm run dev` unless one already answers on that port. The Rust proxy does not have these routes yet.
+
 ### 2. Client data layer: `src/lib/api/proxyClient.ts` → `src/lib/marketApi.ts`
 
 - `proxyClient.ts` is the **only** module that knows the proxy URL (`VITE_PROXY_URL`). `proxyGet()` never throws; network errors come back as `{ data: null, meta: { reason: "offline" } }`.
-- `marketApi.ts` turns envelopes into typed domain objects (`src/lib/types/market.ts`) and falls back Dhan → NSE for option chains. F&O stock quotes come from NSE, then the proxy's last saved NSE copy, then the local database, then labelled sample data.
+- `marketApi.ts` turns envelopes into typed domain objects (`src/lib/types/market.ts`) and falls back Dhan → NSE for option chains. F&O stock quotes come from Dhan, then NSE's MCP server (1 to 3 minutes behind), then the newer saved copy, then the local database, then labelled sample data.
 - `snapshotStore.ts` records chain snapshots to IndexedDB. It feeds flow, OI replay, IV history and PCR history.
 
 ### 3. Hooks: `src/hooks/useMarketData.ts`
@@ -85,7 +127,7 @@ Each page is lazy-loaded. A page:
 
 ### 5. Route registry: `src/lib/routes.ts`
 
-`ROUTES: RouteDef[]` is the single list of pages: path, title, nav label, sidebar group, lucide icon name, optional `g` shortcut, keywords, badge and a `lazy()` import. Everything navigational reads from it:
+`ROUTES: RouteDef[]` is the single list of pages: path, title, nav label, sidebar group, lucide icon name, optional `g` shortcut, keywords, badge, optional `parent` (the sidebar then draws the page in that page's sub-menu), optional `sections` (parts of a long page, listed in its sub-menu) and a `lazy()` import. Everything navigational reads from it:
 
 | Consumer | Uses |
 |----------|------|

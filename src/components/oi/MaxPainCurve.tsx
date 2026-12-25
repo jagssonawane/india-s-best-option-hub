@@ -100,7 +100,7 @@ export function MaxPainCurve({ symbol, chain, spot, expiry, lotSize, sample }: P
                 <ComposedChart data={view.rows} margin={{ top: 20, right: 8, bottom: 0, left: 0 }}>
                   <CartesianGrid {...gridProps} />
                   <XAxis {...axisProps} dataKey="strike" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(v: number) => fmtStrike(v)} minTickGap={18} />
-                  <YAxis {...axisProps} tickFormatter={compactAxisTick} width={60} />
+                  <YAxis {...axisProps} tickFormatter={compactAxisTick} width={84} />
                   <Tooltip contentStyle={tooltipStyle} cursor={tooltipCursor} labelFormatter={(v: number) => `Settle at ${fmtStrike(v)}`} formatter={(v: number, n: string) => [rupees(v), n]} />
                   <Legend wrapperStyle={legendStyle} />
                   <Area type="monotone" dataKey="ce" name="Call writers pay" stackId="p" stroke={chartColors.call} fill={tokenColor("chart-call", 0.18)} isAnimationActive={false} />

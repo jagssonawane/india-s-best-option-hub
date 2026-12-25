@@ -89,8 +89,8 @@ export function printDelta(
 }
 
 /**
- * Guess the OI unit behind a set of prints. Quantity-based dOI is always a whole multiple of the
- * lot size; contract dOI is a multiple only by chance (about 1 in lotSize). Needs at least 12
+ * Guess the OI unit behind a set of prints, like inferQtyUnit. Quantity-based dOI is a whole multiple
+ * of the lot size, but for a few old-lot positions; contract dOI is a multiple only by chance (about 1 in lotSize). Needs at least 12
  * non-zero prints with a lot size of 2 or more; otherwise assumes contracts (NSE).
  */
 export function inferPrintOiUnit(prints: Array<Pick<HedgePrint, "dOI" | "lotSize">> | undefined): OiUnit {
@@ -103,7 +103,7 @@ export function inferPrintOiUnit(prints: Array<Pick<HedgePrint, "dOI" | "lotSize
     if (Math.abs(k - Math.round(k)) < 1e-9) multiples++;
   }
   if (n < 12) return "contracts";
-  return multiples / n >= 0.95 ? "qty" : "contracts";
+  return multiples / n >= 0.8 ? "qty" : "contracts";
 }
 
 /**

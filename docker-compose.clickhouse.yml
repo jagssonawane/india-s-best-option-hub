@@ -1,4 +1,4 @@
-# Database of the NK F&O Screener's daily record. Set CLICKHOUSE_PASSWORD in .env, then:
+# Database of candles, screener records and company data, and the service that keeps company data current. Set CLICKHOUSE_PASSWORD in .env, then:
 #   docker compose -f docker-compose.clickhouse.yml up -d
 name: optionhub-db
 services:
@@ -20,6 +20,30 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  # Every evening: figures, statements, index membership and daily candles of all NSE companies (server/company).
+  company-sync:
+    image: node:24-alpine
+    container_name: optionhub-company-sync
+    command: ["node", "server/company/main.mjs"]
+    working_dir: /app
+    user: node
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: optionhub
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+      TV_SCRAPER_URL: http://host.docker.internal:8010
+    volumes:
+      - ./server:/app/server:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    init: true
+    read_only: true
+    mem_limit: 768m
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
 volumes:

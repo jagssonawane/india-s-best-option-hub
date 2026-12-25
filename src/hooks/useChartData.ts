@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { proxyFetchJSON, shouldTryProxy } from "@/lib/api/proxyClient";
-import { istDateString } from "@/lib/options";
+import { getZerodhaFeedCredentials } from "@/lib/brokerConfig";
+import { activeOtherBroker, encodeCredsHeader } from "@/lib/marketApi";
+import { getMarketSession, istDateString } from "@/lib/options";
 import type { ColumnarCandlesDTO, InstrumentMasterDTO } from "@/lib/types/market";
 
 export interface OHLCVCandle {
@@ -143,9 +145,24 @@ async function resolveSecurityId(symbol: string): Promise<{ securityId: string; 
   return null;
 }
 
+/** Chart choices named after their candle size; the others ("1W", "1M", …) are date ranges. */
+export const CANDLE_TIMEFRAMES = ["1 min", "5 min", "15 min", "1 hour"] as const;
+const isCandleTimeframe = (range: string) => (CANDLE_TIMEFRAMES as readonly string[]).includes(range);
+
 // ── Map a UI time range to candle interval + lookback days ──
-function rangeToParams(range: string): { interval: string; daysBack: number } {
+/** `warm` adds the candles an indicator needs before the first one shown: 200 days, or what the sources allow of short candles. */
+export function rangeToParams(range: string, warm = false): { interval: string; daysBack: number } {
+  const p = paramsOf(range);
+  if (!warm) return p;
+  return { ...p, daysBack: p.interval === "D" ? p.daysBack + 320 : p.interval === "60" ? 89 : p.interval === "15" ? 30 : p.daysBack };
+}
+function paramsOf(range: string): { interval: string; daysBack: number } {
   switch (range) {
+    // Yahoo refuses 1-minute requests that start more than 7 days back; Dhan allows 90 days of any intraday candles.
+    case "1 min": return { interval: "1", daysBack: 5 };
+    case "5 min": return { interval: "5", daysBack: 15 };
+    case "15 min": return { interval: "15", daysBack: 30 };
+    case "1 hour": return { interval: "60", daysBack: 89 };
     case "1W": return { interval: "15", daysBack: 10 };
     case "1M": return { interval: "60", daysBack: 31 };
     case "3M": return { interval: "D", daysBack: 92 };
@@ -200,12 +217,24 @@ export function parseColumnarCandles(rawData: ColumnarCandleData | null | undefi
   return candles.sort((a, b) => a.time - b.time);
 }
 
-/** Primary source: Dhan historical candles (includes OI, needs broker keys). */
+/** A connected broker (first choice, needs its keys) or the tradingview-scraper container (last choice, 15 minutes late). */
+async function fetchSourceCandles(source: string, symbol: string, range: string, keys?: Record<string, string> | null, warm = false): Promise<OHLCVCandle[]> {
+  const { interval, daysBack } = rangeToParams(range, warm);
+  const json = await proxyFetchJSON<{ data?: ColumnarCandlesDTO }>(
+    "/api/source-candles",
+    { source, symbol: symbol.toUpperCase(), interval, fromDate: istDaysAgo(daysBack), toDate: istDaysAgo(0) },
+    { withDhan: false, timeoutMs: 50_000, headers: keys ? { "x-broker-credentials": encodeCredsHeader(keys) } : undefined },
+  );
+  return parseColumnarCandles(json?.data);
+}
+
+/** Dhan historical candles (includes OI, needs broker keys). */
 async function fetchDhanHistorical(
   resolved: { securityId: string; exchangeSegment: string; instrument: string },
   range: string,
+  warm = false,
 ): Promise<OHLCVCandle[]> {
-  const { interval, daysBack } = rangeToParams(range);
+  const { interval, daysBack } = rangeToParams(range, warm);
   const json = await proxyFetchJSON<{ data?: ColumnarCandlesDTO } & ColumnarCandlesDTO>("/api/dhan-proxy", {
     endpoint: "historical",
     securityId: resolved.securityId,
@@ -223,8 +252,8 @@ async function fetchDhanHistorical(
  * covers all indices + any NSE equity (.NS). This is what keeps charts alive
  * for users who haven't configured Dhan broker keys.
  */
-async function fetchYahooHistorical(symbol: string, range: string): Promise<OHLCVCandle[]> {
-  const { interval, daysBack } = rangeToParams(range);
+async function fetchYahooHistorical(symbol: string, range: string, warm = false): Promise<OHLCVCandle[]> {
+  const { interval, daysBack } = rangeToParams(range, warm);
   const json = await proxyFetchJSON<{ data?: ColumnarCandlesDTO } & ColumnarCandlesDTO>(
     "/api/yahoo-chart",
     { symbol: symbol.toUpperCase(), interval, fromDate: istDaysAgo(daysBack), toDate: istDaysAgo(0) },
@@ -235,19 +264,35 @@ async function fetchYahooHistorical(symbol: string, range: string): Promise<OHLC
 
 /**
  * Fetches OHLCV candle data with graceful degradation:
- *   Dhan (when symbol is known + broker keys configured) → Yahoo Finance fallback.
+ *   Zerodha (with Kite keys) → Dhan (known symbol + keys) → Yahoo Finance → TradingView scraper.
  * Always returns candles when the proxy is reachable, even without broker keys.
  */
-export async function fetchHistorical(symbol: string, range: string): Promise<OHLCVCandle[]> {
-  // Proxy known to be down (inside the reachability backoff): skip all three sources at once.
+export async function fetchHistorical(symbol: string, range: string, warm = false): Promise<OHLCVCandle[]> {
+  // Proxy known to be down (inside the reachability backoff): skip every source at once.
   if (!shouldTryProxy()) return [];
-  // Try Dhan first for symbols we can resolve instantly (no 30MB CSV download).
+  const active = activeOtherBroker();
+  if (active && active.brokerId !== "zerodha") {
+    try {
+      const candles = await fetchSourceCandles(active.brokerId, symbol, range, active.values, warm);
+      if (candles.length > 0) return candles;
+    } catch {
+      // This broker offers no candles, or its session ended.
+    }
+  }
+  try {
+    const kite = await fetchSourceCandles("zerodha", symbol, range, getZerodhaFeedCredentials(), warm);
+    if (kite.length > 0) return kite;
+  } catch {
+    // No keys, an ended session or no historical-data plan: the next source.
+  }
+  // Dhan for symbols we can resolve instantly (no 30MB CSV download).
   const mapped = lookupSecurity(symbol);
   if (mapped) {
     try {
       const candles = await fetchDhanHistorical(
         { securityId: mapped.secId, exchangeSegment: mapped.exchSeg, instrument: mapped.instrument },
         range,
+        warm,
       );
       if (candles.length > 0) return candles;
     } catch {
@@ -257,17 +302,24 @@ export async function fetchHistorical(symbol: string, range: string): Promise<OH
 
   // Universal fallback — works for everyone, no broker keys required.
   try {
-    const yahoo = await fetchYahooHistorical(symbol, range);
+    const yahoo = await fetchYahooHistorical(symbol, range, warm);
     if (yahoo.length > 0) return yahoo;
   } catch {
     // Yahoo unreachable too.
+  }
+
+  try {
+    const tv = await fetchSourceCandles("tradingview", symbol, range, null, warm);
+    if (tv.length > 0) return tv;
+  } catch {
+    // The container does not run, or does not know the symbol.
   }
 
   // Last resort for non-mapped stocks: resolve via instrument master, then Dhan.
   if (!mapped) {
     try {
       const resolved = await resolveSecurityId(symbol);
-      if (resolved) return await fetchDhanHistorical(resolved, range);
+      if (resolved) return await fetchDhanHistorical(resolved, range, warm);
     } catch {
       // give up — return empty
     }
@@ -277,14 +329,16 @@ export async function fetchHistorical(symbol: string, range: string): Promise<OH
 }
 
 /**
- * React Query hook for chart data: Dhan candles when available, Yahoo Finance otherwise.
+ * React Query hook for chart data, from the first source of fetchHistorical that answers.
  */
-export function useChartData(symbol: string, range: string = "3M", enabled: boolean = true) {
+export function useChartData(symbol: string, range: string = "3M", enabled: boolean = true, { warm = false, live = false } = {}) {
+  const poll = live || isCandleTimeframe(range);
   return useQuery({
-    queryKey: ["chart-data", symbol, range],
-    queryFn: () => fetchHistorical(symbol, range),
+    queryKey: warm ? ["chart-data", symbol, range, "warm"] : ["chart-data", symbol, range],
+    queryFn: () => fetchHistorical(symbol, range, warm),
     enabled: !!symbol && enabled,
-    staleTime: 5 * 60 * 1000, // 5 min cache
+    staleTime: poll ? 60_000 : 5 * 60 * 1000,
+    refetchInterval: () => (poll && getMarketSession() === "open" ? 60_000 : false),
     refetchOnWindowFocus: false,
     retry: (failures: number) => failures < 1 && shouldTryProxy(),
   });

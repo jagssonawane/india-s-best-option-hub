@@ -1,6 +1,7 @@
 /** Notification hub: which messages go to Telegram and the webhook, to which chat, and how often. */
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { BotSelect } from "@/components/desk/PublishButton";
 import { Segmented } from "@/components/strategy/Segmented";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,10 @@ const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string 
       { type: "paper", label: "Paper trades", hint: "Stops, targets and limit fills" },
     ],
   },
+  {
+    title: "Stock portfolio",
+    rows: [{ type: "portfolio", label: "Alerts on your stocks", hint: "Set on the Portfolio page. Choose a bot of its own to keep them apart" }],
+  },
   scanGroup("r1r3", "R1 to R3 breakout", "09:30", "R3 reached, stop hit"),
   scanGroup("fire", "Fire and Forget", "10:15", "S2 or S3 reached"),
   {
@@ -54,6 +59,13 @@ const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string 
     rows: [
       { type: "options", label: "Option levels", hint: "The option of a scanned stock trades above its own R1 or R3" },
       { type: "health", label: "Prices stopped", hint: "At most once an hour" },
+    ],
+  },
+  {
+    title: "ICT/SMC buy setups",
+    rows: [
+      { type: "ict_fx", label: "Forex pairs", hint: "On each closed 1-hour candle, while MetaTrader 5 is open" },
+      { type: "ict_swing", label: "Swing stocks", hint: "After the daily close, about 500 stocks in an uptrend" },
     ],
   },
   {
@@ -163,6 +175,8 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
     );
   const webhook = status.webhook.enabled && status.webhook.configured;
   const chats = status.telegram.chats ?? [];
+  const bots = status.telegram.bots ?? [];
+  const owner = bots.flatMap((b) => b.chats.map(() => b.name));
   const toggle = (id: string, label: string, checked: boolean, onChange: (on: boolean) => void) => (
     <span className="inline-flex items-center gap-2">
       <Switch id={`${uid}-${id}`} checked={checked} disabled={busy} onCheckedChange={onChange} />
@@ -183,9 +197,9 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
         {status.telegram.configured ? (
           chats.map((c, i) => (
             <Line
-              key={c.label}
+              key={i}
               label={c.kind === "group" ? "Telegram group" : "Telegram private chat"}
-              hint={`Chat ${c.label}`}
+              hint={`Chat ${c.label}${owner[i] ? `, ${owner[i]}` : ""}`}
             >
               {toggle(`chat-${i}`, c.on ? "On" : "Off", c.on, (on) =>
                 save({ chats: chats.map((x, k) => (k === i ? on : x.on)) }),
@@ -199,6 +213,13 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
             </Button>
           </Line>
         )}
+        {status.telegram.configured ? (
+          <Line label="Bots" hint={bots.length > 1 ? "Each message below can go to one bot or to every bot" : "With a second bot, each message can go to its own"}>
+            <Button size="sm" variant="outline" onClick={onSetUp}>
+              Manage bots
+            </Button>
+          </Line>
+        ) : null}
         {webhook ? (
           <Line label="Webhook" hint={status.webhook.host}>
             <Badge variant="bullish">On</Badge>
@@ -230,7 +251,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
               </Line>
             </>
           ) : null}
-          {g.rows.map(({ type, label, hint }) => (
+          {g.rows.filter(({ type }) => hub.types[type]).map(({ type, label, hint }) => (
             <Line key={type} label={label} hint={hint}>
               {g.scan && type === `${g.scan}_update` ? (
                 <Segmented
@@ -239,6 +260,9 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                   options={EVERY}
                   onChange={(v) => save({ scans: { [g.scan as ScanId]: { every: Number(v) } } })}
                 />
+              ) : null}
+              {bots.length > 1 && hub.types[type].telegram ? (
+                <BotSelect className="h-8 w-36" bots={bots} value={hub.types[type].bot ?? ""} disabled={busy} label={`${g.scan ? `${g.title}, ` : ""}${label}: bot`} onChange={(bot) => save({ types: { [type]: { bot } } })} />
               ) : null}
               {(["telegram", "webhook"] as const)
                 .filter((ch) => ch === "telegram" || webhook)
@@ -254,8 +278,30 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                 ))}
             </Line>
           ))}
+          {g.title === "ICT/SMC buy setups"
+            ? (["fx", "swing"] as const).map((m) =>
+                status.ict?.[m]?.error ? (
+                  <p key={m} className="py-2 text-body-sm text-warning">
+                    {m === "fx" ? "Forex" : "Swing stocks"} not checked: {status.ict[m]?.error}
+                  </p>
+                ) : null,
+              )
+            : null}
           {g.title === "Both scanners" ? (
             <>
+              {hub.pictures !== undefined ? (
+                <Line label="Chart pictures" hint="Telegram gets the stock's 5-minute chart with new signals, R3, S2 or S3 reached and stops hit">
+                  <Switch
+                    aria-label="Chart pictures"
+                    checked={hub.pictures}
+                    disabled={busy}
+                    onCheckedChange={(pictures) => save({ pictures })}
+                  />
+                </Line>
+              ) : null}
+              {hub.pictures && hub.pictureError ? (
+                <p className="py-2 text-body-sm text-warning">The last picture was not sent, only its text: {hub.pictureError}</p>
+              ) : null}
               <Line label="Option strike" hint="Adds the matching call or put to lists and signals">
                 <Switch
                   aria-label="Option strike"

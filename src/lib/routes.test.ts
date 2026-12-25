@@ -38,7 +38,10 @@ describe("ROUTES registry", () => {
       "/calculators", "/paper-trading", "/learn", "/learn/:slug",
       "/straddles", "/contract/:symbol/:expiry/:strike/:type", "/futures", "/backtest", "/journal", "/alerts", "/events",
       "/ecosystem",
-      "/one-cliq", "/orders", "/personalise",
+      "/one-cliq", "/orders", "/personalise", "/service-health",
+      "/smart-money", "/sector-map",
+      "/swing-lab", "/swing-lab/index-journal", "/strategy-screener", "/forex", "/forex-screener", "/forex-backtest",
+      "/forex-calendar", "/sector-performance", "/strategies", "/telegram", "/portfolio", "/portfolio-reports", "/stock-journal",
     ];
     expect(ROUTES.map((r) => r.path).sort()).toEqual([...expected].sort());
   });
@@ -50,6 +53,14 @@ describe("ROUTES registry", () => {
       if (r.shortcut) expect(r.shortcut).toMatch(/^g [a-z]$/);
       expect(typeof r.lazy).toBe("function");
       expect(r.keywords.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("puts sub-pages under a page of the same group", () => {
+    for (const r of ROUTES.filter((x) => x.parent)) {
+      const parent = ROUTES.find((p) => p.path === r.parent);
+      expect(parent).toMatchObject({ group: r.group });
+      expect(parent?.parent).toBeUndefined();
     }
   });
 

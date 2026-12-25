@@ -1,0 +1,113 @@
+"""Copies candles out of an open MetaTrader 5 into CSV files. Runs on Windows Python (under Wine on a Mac), because the
+MetaTrader5 package exists only there. Reads prices and nothing else: no order function is called, and the caller
+(fx.py) starts it only when the terminal is already open, since initialize() would otherwise open it."""
+import csv
+import json
+import os
+import sys
+import time
+
+import MetaTrader5 as mt5
+
+# Daily first: the screen and the chart need it beside every other length.
+FRAMES = {"1d": (mt5.TIMEFRAME_D1, 1500), "60m": (mt5.TIMEFRAME_H1, 5000), "15m": (mt5.TIMEFRAME_M15, 5000), "4h": (mt5.TIMEFRAME_H4, 3000)}
+# Copied only for the pair whose chart is open: a day of them is out of date before all pairs are copied.
+CHART_FRAMES = {**FRAMES, "1m": (mt5.TIMEFRAME_M1, 5000), "5m": (mt5.TIMEFRAME_M5, 5000)}
+ORDER = ["Major", "Metal", "Cross", "Exotic"]
+META_EVERY = 60         # seconds; each new meta.json makes the open pages test every strategy again
+
+
+def replace(path, write):
+    new = "%s.%d.new" % (path, os.getpid())         # the full copy and the open chart may write the same pair
+    with open(new, "w", newline="") as f:
+        write(f)
+    os.replace(new, path)
+
+
+def bars_of(name, frame, count, tries=3):
+    """The first request only makes the terminal fetch the history, so ask again when it is short."""
+    for i in range(tries):
+        bars = mt5.copy_rates_from_pos(name, frame, 0, count)
+        if bars is not None and len(bars) >= count:
+            break
+        if i < tries - 1:
+            time.sleep(1)
+    return bars
+
+
+def save(sym, tf, bars, out):
+    if bars is None or not len(bars):
+        return False
+    os.makedirs(os.path.join(out, tf), exist_ok=True)
+    rows = [[int(b["time"]), b["open"], b["high"], b["low"], b["close"], int(b["tick_volume"]), int(b["spread"])] for b in bars]
+    replace(os.path.join(out, tf, sym + ".csv"), lambda f: csv.writer(f).writerows([["time", "open", "high", "low", "close", "volume", "spread"]] + rows))
+    return True
+
+
+def copy_pair(sym, name, out):
+    for frame, count in FRAMES.values():
+        mt5.copy_rates_from_pos(name, frame, 0, count)
+    time.sleep(0.5)
+    for tf, (frame, count) in FRAMES.items():
+        save(sym, tf, bars_of(name, frame, count), out)
+
+
+def main(pairs_file, out):
+    """The very first copy takes about 40 seconds a pair, because the terminal downloads years of history. So every pair is
+    saved as it arrives, the main ones first, and a stopped copy goes on where the terminal's own history ends."""
+    with open(pairs_file) as f:
+        pairs = sorted(json.load(f), key=lambda p: ORDER.index(p["group"]))
+    if not mt5.initialize(timeout=20000):
+        sys.exit("MetaTrader did not answer: %s" % (mt5.last_error(),))
+    try:
+        found = {}
+        for p in pairs:
+            name = next((n for n in p["broker"] if mt5.symbol_select(n, True)), None)
+            if name:
+                found[p["sym"]] = name
+        time.sleep(3)
+        account = mt5.account_info()
+        server = account.server if account else None
+        meta_file = os.path.join(out, "meta.json")
+        try:
+            with open(meta_file) as f:
+                old = json.load(f)
+            info = old["pairs"] if old["server"] == server else {}
+        except (OSError, ValueError, KeyError):
+            info = {}
+        saved = 0
+        for i, (sym, n) in enumerate(found.items(), 1):
+            copy_pair(sym, n, out)
+            s = mt5.symbol_info(n)
+            info[sym] = {"broker": n, "digits": s.digits, "point": s.point, "spread": s.spread, "contract": s.trade_contract_size}
+            if i == len(found) or time.time() - saved > META_EVERY:
+                saved = time.time()
+                meta = {"synced": saved, "server": server, "pairs": info, "absent": [p["sym"] for p in pairs if p["sym"] not in found]}
+                replace(meta_file, lambda f: json.dump(meta, f))
+            print("%d/%d" % (i, len(found)), flush=True)
+    finally:
+        mt5.shutdown()
+
+
+def live(out):
+    """For an open chart: each input line [pair, broker's name, candle length] copies that pair again. With "tick" at the end it
+    only answers with the price and the last two candles. Ends with its input."""
+    if not mt5.initialize(timeout=20000):
+        sys.exit("MetaTrader did not answer: %s" % (mt5.last_error(),))
+    try:
+        for line in iter(sys.stdin.readline, ""):
+            sym, name, tf, *tick = json.loads(line)
+            mt5.symbol_select(name, True)
+            if tick:
+                now, bars = mt5.symbol_info_tick(name), mt5.copy_rates_from_pos(name, CHART_FRAMES[tf][0], 0, 2)
+                ok = now is not None and bars is not None and len(bars)
+                print(json.dumps({"bid": now.bid, "ask": now.ask, "at": int(now.time), "bars": [[int(b["time"]), *(float(b[k]) for k in ("open", "high", "low", "close")), int(b["tick_volume"])] for b in bars]}) if ok else "none", flush=True)
+                continue
+            done = [save(sym, k, bars_of(name, *CHART_FRAMES[k], tries=1 if os.path.exists(os.path.join(out, k, sym + ".csv")) else 3), out) for k in {"1d", tf}]
+            print("ok" if all(done) else "none", flush=True)
+    finally:
+        mt5.shutdown()
+
+
+if __name__ == "__main__":
+    live(sys.argv[2]) if sys.argv[1] == "live" else main(sys.argv[1], sys.argv[2])

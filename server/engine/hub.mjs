@@ -11,6 +11,9 @@ export const NOTIFY_TYPES = [
   "health",
   "options",
   "evening",
+  "ict_fx",
+  "ict_swing",
+  "portfolio",
 ];
 export const UPDATE_MINUTES = [5, 15, 30, 60];
 /** The earliest start: the candle each scanner needs first closes then. */
@@ -22,6 +25,8 @@ export const DEFAULT_HUB = Object.freeze({
   scans: { r1r3: { startAt: EARLIEST.r1r3, every: 5 }, fire: { startAt: EARLIEST.fire, every: 5 } },
   /** Add the matching option strike to lists and signals. */
   strikes: true,
+  /** Chart pictures with signals and follow-ups on Telegram. */
+  pictures: false,
   /** What the evening message holds. */
   rotation: true,
   backtests: true,
@@ -45,7 +50,7 @@ export function mergeHub(saved) {
     ),
     scans: Object.fromEntries(Object.entries(DEFAULT_HUB.scans).map(([k, v]) => [k, { ...v, ...saved?.scans?.[k] }])),
     ...Object.fromEntries(
-      ["strikes", "rotation", "backtests", "eveningAt"].map((k) => [k, saved?.[k] ?? DEFAULT_HUB[k]]),
+      ["strikes", "pictures", "rotation", "backtests", "eveningAt"].map((k) => [k, saved?.[k] ?? DEFAULT_HUB[k]]),
     ),
   };
 }
@@ -59,6 +64,11 @@ export function validateHub(body, current) {
     if (!body.types || typeof body.types !== "object") throw new EngineInputError("types must be an object");
     for (const [type, v] of Object.entries(body.types)) {
       if (!NOTIFY_TYPES.includes(type)) throw new EngineInputError("types holds an unknown message type");
+      if (v?.bot !== undefined) {
+        // "" is every bot; the engine checks that a named one exists.
+        if (typeof v.bot !== "string" || v.bot.length > 20) throw new EngineInputError(`${type}.bot must be a bot id`);
+        next.types[type].bot = v.bot;
+      }
       for (const channel of ["telegram", "webhook"]) {
         if (v?.[channel] === undefined) continue;
         if (typeof v[channel] !== "boolean") throw new EngineInputError(`${type}.${channel} must be true or false`);
@@ -66,7 +76,7 @@ export function validateHub(body, current) {
       }
     }
   }
-  for (const k of ["strikes", "rotation", "backtests"]) {
+  for (const k of ["strikes", "pictures", "rotation", "backtests"]) {
     if (body[k] === undefined) continue;
     if (typeof body[k] !== "boolean") throw new EngineInputError(`${k} must be true or false`);
     next[k] = body[k];

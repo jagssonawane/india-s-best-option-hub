@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { parseColumnarCandles, lookupSecurity, findDuplicateSecurityIds, istDaysAgo, SECURITY_MAP, fetchHistorical } from "@/hooks/useChartData";
+import { parseColumnarCandles, lookupSecurity, findDuplicateSecurityIds, istDaysAgo, SECURITY_MAP, fetchHistorical, rangeToParams, CANDLE_TIMEFRAMES } from "@/hooks/useChartData";
 import { markProxyOffline, resetProxyGate, setProxyGateEnabled } from "@/lib/api/proxyClient";
 
 describe("parseColumnarCandles", () => {
@@ -102,6 +102,15 @@ describe("istDaysAgo", () => {
   });
 });
 
+describe("rangeToParams", () => {
+  it("asks for each candle size within what Yahoo and Dhan serve in one request", () => {
+    const maxDays: Record<string, number> = { "1": 7, "5": 59, "15": 59, "60": 89 };
+    const got = CANDLE_TIMEFRAMES.map((t) => rangeToParams(t));
+    expect(got.map((p) => p.interval)).toEqual(["1", "5", "15", "60"]);
+    for (const p of got) expect(p.daysBack).toBeLessThanOrEqual(maxDays[p.interval]);
+  });
+});
+
 describe("fetchHistorical", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -113,12 +122,26 @@ describe("fetchHistorical", () => {
 
   it("falls back to Yahoo when Dhan has no candles", async () => {
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes("dhan-proxy") ? json({ error: "no keys" }, 502) : json({ close: [100, 101], timestamp: [1779200000, 1779286400] }),
+      /dhan-proxy|source-candles/.test(url) ? json({ error: "no keys" }, 502) : json({ close: [100, 101], timestamp: [1779200000, 1779286400] }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const candles = await fetchHistorical("NIFTY", "1M");
     expect(candles.map((c) => c.close)).toEqual([100, 101]);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("yahoo-chart"))).toBe(true);
+  });
+
+  const called = (m: { mock: { calls: unknown[][] } }) => m.mock.calls.map(([u]) => /source=(\w+)|(dhan-proxy|yahoo-chart)/.exec(String(u))?.slice(1).find(Boolean));
+
+  it("asks Zerodha first and TradingView last", async () => {
+    const down = vi.fn(async () => json({ error: "down" }, 502));
+    vi.stubGlobal("fetch", down);
+    await expect(fetchHistorical("NIFTY", "1 min")).resolves.toEqual([]);
+    expect(called(down)).toEqual(["zerodha", "dhan-proxy", "yahoo-chart", "tradingview"]);
+
+    const up = vi.fn(async () => json({ data: { close: [100], timestamp: [1779200000] } }));
+    vi.stubGlobal("fetch", up);
+    expect(await fetchHistorical("NIFTY", "1 min")).toHaveLength(1);
+    expect(called(up)).toEqual(["zerodha"]);
   });
 
   it("returns no candles without touching the network while the proxy gate is closed", async () => {

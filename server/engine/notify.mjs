@@ -11,6 +11,10 @@ const TELEGRAM_API = "https://api.telegram.org";
 export const TELEGRAM_TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{30,80}$/;
 export const TELEGRAM_CHAT_RE = /^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
 const SEND_TIMEOUT_MS = 10_000;
+const PHOTO_TIMEOUT_MS = 30_000;
+/** Telegram's own limits. */
+export const CAPTION_MAX = 1024;
+export const ALBUM_MAX = 10;
 
 /** Replace every occurrence of each secret in `text` with "***". */
 export function redact(text, secrets) {
@@ -65,9 +69,9 @@ export function eventText(e, test = false) {
   return `${test ? "[TEST] " : ""}${e.title}: ${e.message} (${t} IST)`;
 }
 
-async function timed(fetchImpl, url, init) {
+async function timed(fetchImpl, url, init, timeoutMs = SEND_TIMEOUT_MS) {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), SEND_TIMEOUT_MS);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     return await fetchImpl(url, { ...init, signal: ac.signal });
   } finally {
@@ -79,15 +83,34 @@ async function timed(fetchImpl, url, init) {
  * Send one Telegram message. Resolves { ok: true } or { ok: false, error } and never throws; the
  * token never appears in the result (Telegram's own error text is passed through `redact`).
  */
-export async function sendTelegram({ token, chatId, text }, fetchImpl = globalThis.fetch) {
+export const sendTelegram = ({ token, chatId, text }, fetchImpl = globalThis.fetch) =>
+  callTelegram({ token, chatId }, "sendMessage", () => ({
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: String(chatId).trim(), text: String(text).slice(0, 4000), disable_web_page_preview: true }),
+  }), SEND_TIMEOUT_MS, fetchImpl);
+
+/** Send 1 to 10 JPEGs as one message, with `caption` (≤ 1024 letters) under it. Same result as sendTelegram. */
+export const sendTelegramPhotos = ({ token, chatId, photos, caption = "" }, fetchImpl = globalThis.fetch) =>
+  callTelegram({ token, chatId }, photos.length > 1 ? "sendMediaGroup" : "sendPhoto", () => {
+    const form = new FormData();
+    form.set("chat_id", String(chatId).trim());
+    const file = (p) => new Blob([p], { type: "image/jpeg" });
+    if (photos.length === 1) {
+      form.set("photo", file(photos[0]), "chart.jpg");
+      if (caption) form.set("caption", caption);
+    } else {
+      photos.forEach((p, i) => form.set(`p${i}`, file(p), `chart${i}.jpg`));
+      // A caption on the first picture only is shown under the whole album.
+      form.set("media", JSON.stringify(photos.map((_, i) => ({ type: "photo", media: `attach://p${i}`, ...(i === 0 && caption ? { caption } : {}) }))));
+    }
+    return { body: form };
+  }, PHOTO_TIMEOUT_MS, fetchImpl);
+
+async function callTelegram({ token, chatId }, method, request, timeoutMs, fetchImpl) {
   if (validateTelegram({ token, chatId })) return { ok: false, error: "Telegram is not set up correctly." };
   const secrets = [token, token.split(":")[1]];
   try {
-    const res = await timed(fetchImpl, `${TELEGRAM_API}/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: String(chatId).trim(), text: String(text).slice(0, 4000), disable_web_page_preview: true }),
-    });
+    const res = await timed(fetchImpl, `${TELEGRAM_API}/bot${token}/${method}`, { method: "POST", ...request() }, timeoutMs);
     let json = null;
     try { json = await res.json(); } catch { /* not JSON */ }
     if (res.ok && json?.ok !== false) return { ok: true };
@@ -95,7 +118,7 @@ export async function sendTelegram({ token, chatId, text }, fetchImpl = globalTh
     const hint = res.status === 401 ? " Check the bot token." : res.status === 400 || res.status === 403 ? " Check the chat id, and send /start to your bot (or add it to the group) first." : "";
     return { ok: false, error: redact(`Telegram said: ${why}.${hint}`, secrets), status: res.status };
   } catch (e) {
-    return { ok: false, error: redact(e?.name === "AbortError" ? "Telegram did not answer within 10 s." : `Could not reach Telegram (${e?.message || "network error"}).`, secrets) };
+    return { ok: false, error: redact(e?.name === "AbortError" ? `Telegram did not answer within ${timeoutMs / 1000} s.` : `Could not reach Telegram (${e?.message || "network error"}).`, secrets) };
   }
 }
 

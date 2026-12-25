@@ -1,6 +1,7 @@
 /**
  * React bindings for the flow store plus the small data queries the Flow page needs.
  */
+import { whileTrading } from "@/lib/marketData/policy";
 import { useMemo, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { proxyGet } from "@/lib/api/proxyClient";
@@ -102,7 +103,7 @@ export function useOiSpurts(type: "underlyings" | "contracts") {
       return { rows, meta: env.meta };
     },
     staleTime: 60_000,
-    refetchInterval: 180_000,
+    refetchInterval: whileTrading(180_000),
     retry: 0,
   });
 }
@@ -122,7 +123,7 @@ export function useBanList(enabled: boolean) {
     },
     enabled,
     staleTime: 10 * 60_000,
-    refetchInterval: 30 * 60_000,
+    refetchInterval: whileTrading(30 * 60_000),
     retry: 0,
   });
 }

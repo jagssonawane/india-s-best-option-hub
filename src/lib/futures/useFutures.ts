@@ -12,7 +12,7 @@ import {
 } from "./api";
 import { proxyGet, type ProxyMeta } from "@/lib/api/proxyClient";
 import { istDateString } from "@/lib/options";
-import { isLiveSession } from "@/lib/marketData/policy";
+import { whileTrading } from "@/lib/marketData/policy";
 import { parseLiveFutures, withLiveDay, type LiveFuturesRow } from "./live";
 import { buildViews, historyDatesFor, type FuturesDay, type FuturesView } from "./model";
 import { SAMPLE_SESSIONS, sampleFuturesHistory } from "./sample";
@@ -52,7 +52,7 @@ export function useLiveFutures(symbols: readonly string[], enabled: boolean) {
       return { rows: parseLiveFutures(env.data), meta: env.meta };
     },
     enabled: enabled && key.length > 0,
-    refetchInterval: () => (isLiveSession() ? 5000 : 60000),
+    refetchInterval: whileTrading(5000),
     staleTime: 3000,
     retry: 0,
   });

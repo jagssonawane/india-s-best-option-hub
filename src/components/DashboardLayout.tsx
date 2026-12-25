@@ -19,6 +19,7 @@
  * The shell also honours env(safe-area-inset-*) (notch, home indicator, landscape) and gives every
  * shell control a 44px hit area on coarse pointers.
  */
+import { isLiveSession } from "@/lib/marketData/policy";
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -133,7 +134,7 @@ const SESSION_META: Record<MarketSession, { label: string; short: string; tone: 
  * Workspace pages (tables, chains, charts, boards, builders) use the full width up to 1760px, so a
  * 1920px screen is not left with empty bands either side. Reading pages keep a calm 1280px measure.
  */
-const READING_PAGES = new Set<string>(["/events", "/learn", "/ecosystem", "/broker-settings", "/personalise"]);
+const READING_PAGES = new Set<string>(["/events", "/learn", "/ecosystem", "/broker-settings", "/service-health", "/telegram", "/personalise"]);
 const isReadingPage = (path: string) => READING_PAGES.has(path) || path.startsWith("/learn/");
 
 /** 44px hit area on touch screens (WCAG 2.5.5 / Apple HIG) for every toolbar control. */
@@ -455,7 +456,13 @@ export default function DashboardLayout() {
   // Personalise › Refresh rate: a fixed cadence for live-market queries while the market is in
   // session and the tab is visible. 0 ("Automatic") leaves it to each query's own data policy.
   const refreshSec = usePreferences().defaults.refreshSec;
-  const inSession = session === "open" || session === "pre-open" || session === "closing";
+  const inSession = isLiveSession(session);
+  // Outside the session nothing polls. When it starts, one refetch of what is on screen starts the polls again.
+  const wasInSession = useRef(inSession);
+  useEffect(() => {
+    if (inSession && !wasInSession.current) void queryClient.invalidateQueries();
+    wasInSession.current = inSession;
+  }, [inSession, queryClient]);
   useEffect(() => {
     if (!refreshSec || !inSession) return;
     const id = window.setInterval(() => {
@@ -506,9 +513,9 @@ export default function DashboardLayout() {
   const pageGroup = route?.group ?? "";
   // Data-feed pill: "Live" when index prices are live; "Connected" when the broker feed is up but
   // quiet (market closed); "Delayed" when the proxy answers without a live feed; "Offline" only when
-  // the proxy itself is unreachable. Before, a blocked NSE feed showed "Offline" with Dhan connected.
+  // the proxy itself is unreachable. NSE's own prices are 1 to 3 minutes behind: "Delayed". Before, a blocked NSE feed showed "Offline" with Dhan connected.
   const feedConnected = feedStatus.dhanConnected || feedStatus.zerodhaConnected;
-  const feedState: "live" | "connected" | "delayed" | "sample" | "offline" = isLiveData
+  const feedState: "live" | "connected" | "delayed" | "sample" | "offline" = isLiveData && indicesResult?.source !== "nse"
     ? "live"
     : feedConnected
       ? "connected"

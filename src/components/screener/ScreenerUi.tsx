@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { BuildupBadge as SharedBuildupBadge } from "@/components/ui/buildup-badge";
 import { BUILDUP_KIND } from "@/lib/screener/display";
 import { touchHitArea } from "@/components/ui/touch-target";
+import { sourceDisplayName } from "@/lib/marketData/sourceName";
 
 export function HelpTip({ text, label = "What is this?" }: { text: ReactNode; label?: string }) {
   return (
@@ -52,16 +53,6 @@ export function DerivedBadge({
   );
 }
 
-const SOURCE_NAME: Record<string, string> = {
-  dhan: "Dhan",
-  nse: "NSE",
-  bse: "BSE",
-  yahoo: "Yahoo",
-  cache: "Cache",
-  sample: "Sample",
-  database: "Local DB",
-};
-
 /** Feed source chip: Sample / Live / Last saved, with as-of time and reason in a tooltip. */
 export function FeedBadge({
   meta,
@@ -89,7 +80,7 @@ export function FeedBadge({
       </Tooltip>
     );
   }
-  const name = SOURCE_NAME[meta.source] ?? meta.source.toUpperCase();
+  const name = sourceDisplayName(meta.source);
   const Icon = meta.stale ? Clock : eod ? Database : Radio;
   const variant = meta.stale ? "neutral" : eod ? "info" : "bullish";
   const text = `${label ? `${label} · ` : ""}${meta.stale ? "Last saved" : eod ? "End of day" : "Live"} · ${name}`;

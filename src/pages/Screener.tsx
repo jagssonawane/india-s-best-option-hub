@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionRegion, SectionToggle } from "@/components/ui/section-toggle";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { isLiveSession } from "@/lib/marketData/policy";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { ScreenerTable } from "@/components/screener/ScreenerTable";
 import { ScreenerFilters } from "@/components/screener/ScreenerFilters";
@@ -187,7 +188,7 @@ export default function Screener() {
               source={data.universeSource}
               asOf={data.universeAsOf}
               stale={data.universeStale}
-              isLive={!isSample && !data.universeStale}
+              isLive={!isSample && !data.universeStale && isLiveSession()}
               reason={data.universeReason}
               loading={data.isLoading}
             />

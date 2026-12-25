@@ -1,5 +1,6 @@
 /**
- * Option Hub's market data comes from brokers and exchanges only. These tests guard against the
+ * Live prices come from brokers and exchanges only (the tradingview-scraper container gives candles,
+ * never quotes). These tests guard against the
  * removed TradingView scanner source (/api/tv-scan, scanner.tradingview.com) coming back.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,5 +1,140 @@
 # Changelog
 
+## Unreleased: chart pictures on Telegram
+
+- NK F&O Screener: new signals, R3, S2 or S3 reached and stops hit can come with the stock's 5-minute chart. Switched on under
+  Alerts, Notifications, "Chart pictures"; off by default. Up to ten pictures go out as one album, and when a picture fails its
+  text is sent alone. Drawn by Playwright with its Chromium or an installed Google Chrome.
+
+## Unreleased: full-window charts, indicators and forex backtester
+
+- Every candle chart opens over the full window and keeps refreshing until it is closed: Indian prices every 3 seconds in trading
+  hours, forex every 2 seconds straight from an open MetaTrader 5.
+- Charts draw EMA 50, EMA 200, Bollinger bands, pivot points and VWAP. The choice is remembered. VWAP needs candles shorter than a
+  day and traded volume, which an index does not have.
+- Forex backtester page: a strategy on saved MetaTrader candles with lots, spread, stop and target in pips, buying, selling or
+  both. Results in dollars and pips, by month, pair and trade.
+
+## Unreleased: stock portfolio and stock journal
+
+- Portfolio: several portfolios of shares, filled from broker CSV files, a connected broker or by hand. Holdings show whether a
+  sale is long-term and how many days are left. Splits, bonus shares and dividends come from the company database.
+- Tax: capital gains of the year with set-off and losses carried forward, losses that would lower the tax, gains that fit into
+  the ₹1.25 lakh exemption, and lots that are soon long-term.
+- Portfolio reports: capital gains, tax by year, profit by stock and month, holdings, sectors, dividends and transactions, with CSV.
+- Alerts on portfolio stocks (price, move of a day, a date), checked by the background engine every 5 minutes in trading time and
+  sent as a message type of their own, which can go to its own Telegram bot.
+- Stock journal: setup, stop, target, feeling, confidence, rules, mistakes and lessons for each share trade, with results by each of them.
+- Company figures and statements are read once in 30 days instead of every day and every week. Prices still come daily.
+- The pause between two requests to the TradingView container is random, 3 to 9 seconds.
+
+## Unreleased: UI test fixes
+
+- Max pain and gamma exposure no longer show rupee figures 65 times too large when some strikes hold positions of an older lot size.
+- Futures build-up uses the open interest of all expiries, so rolling in expiry week is no longer called unwinding.
+- Volatility and max pain across expiries use NSE's closing prices when there is no live chain, instead of sample data.
+- Faster ClickHouse reads of daily candles and a faster Sector map. All findings: `docs/UI-TEST-REPORT.md`.
+
+## Unreleased: forex tools, sector table, own strategies and Telegram bots
+
+- Sector performance: sectors and industries over nine periods from 1 day to 5 years, in two tabs: own returns, and against
+  NIFTY. Baskets by market value or equal weight; a row opens to its companies.
+- Forex screener: currency strength meter, top gainers and losers with pips, RSI, volatility and how unusual the move is, and
+  a currency heatmap over six periods. Both forex pages have a search and favourites.
+- A pair's chart shows below it how every strategy did on that pair and its last signals, in rupees at your risk per trade.
+- Forex chart: 1-minute and 5-minute candles. While a chart is open and MetaTrader runs, its candles are copied again every 10 s
+  (1m) or 30 s (others), and order blocks, gaps, structure, liquidity and VWAP are read anew from the chosen candle length.
+- Forex calendar: major and medium events of the week in Indian time.
+- Strategies (Settings): the rules of all built-in forex and swing strategies, and a form for your own. Own strategies
+  also run in the forex screener and the strategy screener.
+- Backtester: Forex and Swing modes for these strategies, with monthly results, results by symbol and the latest trades.
+- Telegram bots (Settings): up to five, each with its chats. Each alert can go to one bot; the bot set up before is kept.
+  Publish buttons on the forex, sector, calendar, screener, scanner and backtest pages and in the alerts log send to the bot you choose.
+- ICT/SMC buy alerts for forex pairs and swing stocks, sent by the background engine. For forex it copies new candles once an
+  hour while MetaTrader 5 is open.
+
+- The TradingView container is asked for one stock at a time, 20 a minute at most. Any error pauses all requests: 5 minutes,
+  doubling up to 4 hours; the stock that failed is left out for a day. ICICIPRULI is asked for under its new name, ICICILIFE.
+- Indian market data is polled in trading time only. After the close the swing engine asks once more from 16:00, and looks
+  hourly until 21:00 for the day files of NSE. Open pages start again by themselves when the market opens.
+
+## Unreleased: company data in ClickHouse
+
+- A small Docker service, `company-sync`, saves figures, statements, index membership, dividends, splits and daily candles
+  of every NSE company to ClickHouse each evening after 18:30, with the app closed too. It catches up after a missed day.
+  Start it with `docker compose -f docker-compose.clickhouse.yml up -d`.
+- The strategy screener and the AI read company figures from there; StockDB is only the backup now. The expected P/E is on
+  this financial year's profit (TradingView), no longer on the year after (Yahoo).
+- Service health shows the company data sync and when it last succeeded.
+
+## Unreleased: service health
+
+- Settings has a Service health page: the proxy, swing engine, desk service, AI model, MetaTrader 5, databases, TradingView
+  scraper, NSE and Yahoo, each with its address, green when running and red when down, with the time the status last changed. The proxy checks them every
+  15 minutes, also with no page open; "Check now" asks at once.
+- Forex: the first copy from MetaTrader could never finish. It needs about 40 seconds a pair, was stopped after 5 minutes and
+  saved nothing before the last pair. Now each pair is saved as it arrives, the main ones first, with a count on the page.
+  A failed copy says why; before, the page kept showing "Copying".
+- Smart money: the moving lights, the glide between readings and the price flashes follow Personalise › Motion. "Full" shows
+  them on a device set to reduce motion; before, that setting had no effect there.
+
+## Unreleased: guided tours
+
+- Every page has a Tour button beside its title. It walks through the sections and tabs one at a time and says what each
+  is for, how it helps, who it is for and which pages to read it with. It starts only on a click; Escape ends it, and the
+  open tab and scroll position come back. The sector map has a tour for each of its three views.
+
+## Unreleased: NSE's MCP servers
+
+- Indices, sectors, F&O share prices and India VIX history come from NSE's two public MCP servers instead of its website,
+  which refuses many networks. No key is needed. They have no option chain, OI, FII/DII, holidays or events: those keep their sources.
+- F&O share prices: a connected Dhan account comes first, then NSE, which is 1 to 3 minutes behind. The feed pill says "Delayed" for NSE.
+- The swing engine uses the same servers, so it asks Yahoo for far fewer prices. After the close the sector map shows
+  NSE's official closes instead of the last trade.
+- Candle store: a split stock that TradingView has not adjusted yet no longer puts the saved history back on the old scale.
+
+## Unreleased: swing trading
+
+Market Lab's swing-trading features, in this site under a new "Swing trading" menu with sub-menus. Its Python
+calculations are copied unchanged (`services/market-lab`), so the numbers are the same.
+
+- Three screens, grouped as in Market Lab: Smart money, Sector map (sector, then stock) and Swing lab (system, radar,
+  kinds of stock, leaderboard), plus an Index journal, which had no screen before.
+- A click on a stock opens its chart, levels, past trades and research note over the page. `?chart=TCS` in the address
+  opens it directly; Back or Escape closes it.
+- Smart money and the chart pop-up look like Market Lab's own, except the candles' levels: the nearest order blocks and fair
+  value gaps, breaks of structure drawn from the swing they broke, volume, and all prices in one label column. "All levels"
+  brings back the rest.
+- The sector map's replay uses real 5-minute index candles, so it covers the whole day even when the swing engine was off
+  for part of it. Market Lab's own replay stands still there. Railways has no candles and keeps the engine's record.
+- The sector map is one page, as in Market Lab: a click on a sector shows its stocks as a web, a click on a stock its own
+  view, and the side panel follows. Old `/sector-map/sector` and `/sector-map/stock` links still work.
+- The radar scans until it has the last close's candles (it could miss a day), then compares its stocks with the live
+  prices every minute of market hours and marks those above their trigger or at their stop. Market Lab only scans once a day.
+- The Swing lab page works like Market Lab's: a click anywhere on a radar or leaderboard row opens the chart, the radar and
+  "What kind of stocks" lists stand side by side, both tables show every year, and the verdict, scan time, "Filter off" label,
+  risk to reward, cash labels and stock selection summary are back.
+- "Company size" in the Swing lab shows small, mid and large caps instead of "Unknown". Market Lab itself still shows "Unknown":
+  it only looked again when the sectors were missing too.
+- NIFTY's daily smart-money chart works: the engine writes a missing VWAP as `NaN`, which browsers refuse.
+- `npm run dev` also starts the swing engine; set it up once with `npm run swing:setup` (Python 3.10+). Docker has it as
+  the `swing-engine` service.
+- Sidebar: a page can have a sub-menu of its parts and sub-pages.
+
+## Unreleased: strategy screener, AI scan and forex
+
+A second Python service, `services/desk` (port 8811), started by `npm run dev`; set it up once with `npm run desk:setup`.
+
+- Strategy screener (Swing trading): Nifty 500 and F&O stocks where one of 23 swing strategies fired in the last 5
+  sessions, with entry, stop, 2R level, the same setup's 5-year record on that stock, and ROE, debt, growth and P/E.
+- Scan using AI, there and in the NK F&O Screener: a request in plain words becomes strategies and number filters. The
+  page shows what each rule removed and which parts of the request it could not check. AI review gives reasons for and
+  against one stock. Built with Agno on the stock-research platform's model settings, keys and stockdb API.
+- NK F&O Screener: the Smart money picture of the stocks the scan lists (latest session only).
+- Forex trading: Forex pairs (currency strength, 57 registered pairs) and Forex screener (30 of Market Lab's strategies,
+  buying and selling, with the record on each pair). Candles are copied from an open MetaTrader 5; Option Hub never opens
+  it and never sends an order. `npm run desk:mt5` installs the reader (Mac).
+
 ## Unreleased: stock scanners and sector rotation
 
 Features taken over from Tradersplatform, rewritten on Option Hub's own data and design
@@ -13,6 +148,15 @@ Features taken over from Tradersplatform, rewritten on Option Hub's own data and
 - Notification hub (Alerts, Notifications): switch each Telegram and webhook message on or off, per chat. New messages:
   morning watchlist, follow-ups at R3 or the stop, timed updates, early warnings, day summary, prices stopped, option
   levels, and one evening message with sector rotation changes and finished backtests.
+- Price chart: 1, 5, 15-minute and 1-hour candles, refreshed every minute in market hours; times are in IST (were UTC).
+- Data sources: Zerodha is listed first and is the first choice for chart candles. The tradingview-scraper container is a
+  backup candle source (`/api/source-candles`), and both show their state in the Data sources lists.
+- Live candles use any connected broker first, and the tradingview-scraper container only when neither a broker nor Yahoo
+  answers. Backtests and replays use the saved candles, and fill missing days from tradingview-scraper first.
+- Option chains from a broker other than Dhan now carry that broker's name on every badge (they said "Dhan").
+- Option chains without a broker: the real listed strikes, closing prices and OI from NSE's daily F&O file, for every F&O
+  stock and NSE index, instead of generated sample strikes. The symbol picker now lists
+  every stock in NSE's current F&O list.
 - Sector rotation: relative rotation graph against NIFTY, sector ranking and leaders.
 - Backtester: EMA 9/21 cross, long and short, one side only, or with modelled option prices.
 - Proxy: `/api/yahoo-chart` takes `priority=background`; new engine routes `scanners`, `hub` and `backtests`.

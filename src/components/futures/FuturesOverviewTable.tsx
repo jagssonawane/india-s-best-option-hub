@@ -104,8 +104,8 @@ function FuturesCard({
           </dd>
           <dt className="text-muted-foreground">Buildup</dt>
           <dd className="text-right">
-            {near?.buildup ? (
-              <BuildupBadge buildup={near.buildup} short />
+            {v.buildup ? (
+              <BuildupBadge buildup={v.buildup} short />
             ) : (
               <span className="text-muted-foreground">—</span>
             )}
@@ -281,8 +281,8 @@ export function FuturesOverviewTable({ snapshots, selected, onSelect, caption }:
                         </div>
                       </td>
                       <td className="px-2 pr-4">
-                        {near?.buildup ? (
-                          <BuildupBadge buildup={near.buildup} short />
+                        {v.buildup ? (
+                          <BuildupBadge buildup={v.buildup} short />
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}

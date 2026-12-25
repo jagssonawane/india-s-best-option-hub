@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MINUTE,
   SECOND,
@@ -7,6 +7,7 @@ import {
   chainMultiRefetchInterval,
   chainRefetchInterval,
   summaryChainRefetchInterval,
+  whileTrading,
   fallbackReason,
   fnoRefetchInterval,
   indicesRefetchInterval,
@@ -56,7 +57,7 @@ describe("summaryChainRefetchInterval", () => {
   it("polls dashboard chains every 30 s live, never faster than the page policy", () => {
     expect(summaryChainRefetchInterval({ isLive: true, source: "dhan" }, true)).toBe(30 * SECOND);
     expect(summaryChainRefetchInterval({ isLive: false, source: "cache" }, true)).toBe(30 * SECOND);
-    expect(summaryChainRefetchInterval(undefined, false)).toBe(5 * MINUTE);
+    expect(summaryChainRefetchInterval(undefined, false)).toBe(false);
   });
 });
 
@@ -72,8 +73,8 @@ describe("chainRefetchInterval", () => {
     expect(chainRefetchInterval(undefined, true)).toBe(15 * SECOND);
   });
   it("slows to 5 min outside the session whatever the source", () => {
-    expect(chainRefetchInterval({ isLive: true, source: "dhan" }, false)).toBe(5 * MINUTE);
-    expect(chainRefetchInterval({ source: "sample" }, false)).toBe(5 * MINUTE);
+    expect(chainRefetchInterval({ isLive: true, source: "dhan" }, false)).toBe(false);
+    expect(chainRefetchInterval({ source: "sample" }, false)).toBe(false);
   });
 });
 
@@ -84,39 +85,39 @@ describe("indicesRefetchInterval", () => {
   it("polls every 15 s live, 60 s offline, 5 min after hours", () => {
     expect(indicesRefetchInterval({ wsConnected: false, live: true, isLive: true })).toBe(15 * SECOND);
     expect(indicesRefetchInterval({ wsConnected: false, live: true, isLive: false })).toBe(MINUTE);
-    expect(indicesRefetchInterval({ wsConnected: false, live: false, isLive: true })).toBe(5 * MINUTE);
+    expect(indicesRefetchInterval({ wsConnected: false, live: false, isLive: true })).toBe(false);
   });
   it("uses the IST clock when live is not given", () => {
     const v = indicesRefetchInterval({ wsConnected: false });
-    expect([MINUTE, 5 * MINUTE]).toContain(v);
+    expect([MINUTE, false]).toContain(v);
   });
 });
 
 describe("other intervals", () => {
   it("all indices", () => {
     expect(allIndicesRefetchInterval({ wsConnected: true, live: true })).toBe(2 * MINUTE);
-    expect(allIndicesRefetchInterval({ wsConnected: false, live: false })).toBe(5 * MINUTE);
+    expect(allIndicesRefetchInterval({ wsConnected: false, live: false })).toBe(false);
     expect(allIndicesRefetchInterval({ wsConnected: false, live: true, isLive: true })).toBe(30 * SECOND);
     expect(allIndicesRefetchInterval({ wsConnected: false, live: true, isLive: false })).toBe(2 * MINUTE);
-    expect([2 * MINUTE, 5 * MINUTE]).toContain(allIndicesRefetchInterval({ wsConnected: false }));
+    expect([2 * MINUTE]).toContain(allIndicesRefetchInterval({ wsConnected: false, live: true }));
   });
   it("market status", () => {
     expect(marketStatusRefetchInterval(true, true)).toBe(15 * SECOND);
-    expect(marketStatusRefetchInterval(true, false)).toBe(MINUTE);
+    expect(marketStatusRefetchInterval(true, false)).toBe(false);
     expect(marketStatusRefetchInterval(false, true)).toBe(MINUTE);
-    expect(marketStatusRefetchInterval(undefined)).toBeGreaterThan(0);
+    expect(marketStatusRefetchInterval(undefined, true)).toBeGreaterThan(0);
   });
   it("multi-expiry chain", () => {
-    expect(chainMultiRefetchInterval(true, false)).toBe(15 * SECOND);
+    expect(chainMultiRefetchInterval(true, true)).toBe(15 * SECOND);
     expect(chainMultiRefetchInterval(false, true)).toBe(MINUTE);
-    expect(chainMultiRefetchInterval(false, false)).toBe(5 * MINUTE);
-    expect(chainMultiRefetchInterval(undefined)).toBeGreaterThan(0);
+    expect(chainMultiRefetchInterval(false, false)).toBe(false);
+    expect(chainMultiRefetchInterval(undefined, true)).toBeGreaterThan(0);
   });
   it("F&O movers", () => {
     expect(fnoRefetchInterval(true, true)).toBe(30 * SECOND);
     expect(fnoRefetchInterval(false, true)).toBe(2 * MINUTE);
-    expect(fnoRefetchInterval(true, false)).toBe(5 * MINUTE);
-    expect(fnoRefetchInterval(undefined)).toBeGreaterThan(0);
+    expect(fnoRefetchInterval(true, false)).toBe(false);
+    expect(fnoRefetchInterval(undefined, true)).toBeGreaterThan(0);
   });
 });
 
@@ -150,5 +151,15 @@ describe("fallbackReason", () => {
     expect(fallbackReason(new Error("x".repeat(400))).length).toBe(160);
     expect(fallbackReason(undefined)).toBe("Proxy offline");
     expect(fallbackReason(null, "fallback")).toBe("fallback");
+  });
+});
+
+describe("whileTrading", () => {
+  it("polls in the session and not at night, on a holiday or at the weekend", () => {
+    vi.useFakeTimers();
+    const at = (iso: string) => (vi.setSystemTime(new Date(iso)), whileTrading(5000)());
+    expect(at("2026-12-24T10:00:00+05:30")).toBe(5000);
+    for (const t of ["2026-12-24T15:31:00+05:30", "2026-12-24T22:00:00+05:30", "2026-12-25T11:00:00+05:30", "2026-12-26T11:00:00+05:30"]) expect(at(t)).toBe(false);
+    vi.useRealTimers();
   });
 });

@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { addHoldings, addTrades, fromBroker, fromDhanHistory, readBrokerCsv, withSymbols, type TradeRow } from "./import";
+import { closedTrades, DEFAULT_RULES, groupTrades, openRisk, stockTrades, streakOf } from "./journal";
+import { buildLedger, isEquity, longFrom, type StockInfo } from "./ledger";
+import { buildReports, holdingsOf, xirr } from "./reports";
+import { mergeTxns, parsePortfolios, type Portfolio, type Txn } from "./store";
+import { harvestPlan, taxByYear } from "./tax";
+
+const TODAY = "2026-12-24";
+let n = 0;
+const t = (symbol: string, side: "BUY" | "SELL", qty: number, price: number, date: string, more: Partial<Txn> = {}): Txn => ({ id: `t${++n}`, symbol, side, qty, price, date, charges: 0, stt: 0, source: "", ...more });
+const p = (txns: Txn[], events: Portfolio["events"] = {}): Portfolio => ({ id: "p", name: "P", txns, events });
+const info = (symbol: string, more: Partial<StockInfo> = {}): StockInfo => ({ symbol, isin: `INE${symbol}`, name: symbol, sector: "IT", kind: "stock", price: 100, prev: 99, day: TODAY, high2018: null, actions: [], ...more });
+const map = (...list: StockInfo[]) => new Map(list.map((i) => [i.symbol, i]));
+const ledger = (txns: Txn[], i = map(), events = {}) => buildLedger([p(txns, events)], i, TODAY);
+const row = (x: Txn, isin = ""): TradeRow => ({ ...x, isin });
+
+describe("matching", () => {
+  it("sells the oldest shares first, and long-term starts after 12 months", () => {
+    const l = ledger([t("A", "BUY", 10, 100, "2025-01-10", { charges: 10 }), t("A", "BUY", 10, 120, "2025-12-01"), t("A", "SELL", 15, 150, "2026-01-11", { charges: 15 })]);
+    expect(l.gains.map((g) => [g.qty, g.term, Math.round(g.net)])).toEqual([[10, "long", 480], [5, "short", 145]]);
+    expect(l.lots).toMatchObject([{ qty: 5, price: 120 }]);
+    expect([longFrom("2025-01-10"), longFrom("2024-02-29")]).toEqual(["2026-01-11", "2025-03-01"]);
+  });
+  it("matches a purchase and sale of one day first", () => {
+    const l = ledger([t("A", "BUY", 10, 100, "2025-01-10"), t("A", "SELL", 4, 130, "2026-03-02"), t("A", "BUY", 4, 125, "2026-03-02")]);
+    expect(l.gains).toMatchObject([{ term: "intraday", net: 20, qty: 4 }]);
+    expect(l.lots).toMatchObject([{ qty: 10, date: "2025-01-10" }]);
+  });
+  it("keeps the date and lowers the price for a split; a bonus is new shares at no cost", () => {
+    const i = map(info("A", { actions: [{ day: "2025-06-01", kind: "split", value: 2 }] }));
+    const buys = [t("A", "BUY", 10, 100, "2025-01-10")];
+    expect(ledger(buys, i, { "A|2025-06-01": "split" }).lots).toMatchObject([{ qty: 20, price: 50, date: "2025-01-10" }]);
+    expect(ledger(buys, i).lots).toMatchObject([{ qty: 10, price: 100, date: "2025-01-10" }, { qty: 10, price: 0, date: "2025-06-01", bonus: true }]);
+  });
+  it("reports a sale without shares and counts dividends of shares held before the ex-date", () => {
+    const i = map(info("A", { actions: [{ day: "2025-02-01", kind: "dividend", value: 3 }, { day: "2025-06-01", kind: "split", value: 2 }] }));
+    const l = ledger([t("A", "BUY", 10, 100, "2025-01-10"), t("A", "BUY", 5, 100, "2025-02-01"), t("A", "SELL", 40, 90, "2025-07-01")], i);
+    expect(l.dividends).toMatchObject([{ qty: 10, perShare: 6, amount: 60 }]); // ₹3 on today's scale was ₹6 before the 1:1 bonus
+    expect(l.missing).toEqual([{ symbol: "A", date: "2025-07-01", qty: 10 }]);
+  });
+  it("uses the price of 31 January 2018 as cost, but never to make a loss", () => {
+    const buy = t("A", "BUY", 10, 100, "2015-01-01");
+    const i = map(info("A", { high2018: 200 }));
+    const gain = (price: number) => ledger([buy, t("A", "SELL", 10, price, "2026-05-01")], i).gains[0].taxable;
+    expect([gain(300), gain(150), gain(80)]).toEqual([1000, 0, -200]);
+  });
+  it("knows funds that are not taxed like shares", () => {
+    expect([isEquity(info("G", { kind: "fund", name: "Nippon India ETF Gold BeES" })), isEquity(info("N", { kind: "fund", name: "Nippon India ETF Nifty BeES" }))]).toEqual([false, true]);
+  });
+});
+
+describe("tax", () => {
+  const sale = (qty: number, buy: number, sell: number, bought: string, sold: string, symbol = `S${++n}`) => [t(symbol, "BUY", qty, buy, bought), t(symbol, "SELL", qty, sell, sold)];
+  const years = (...x: Txn[][]) => taxByYear(ledger(x.flat()).gains, "FY 2026-27");
+  it("taxes short-term at 20% and long-term at 12.5% above 1.25 lakh, plus cess", () => {
+    const [y] = years(sale(1000, 100, 200, "2026-04-02", "2026-06-01"), sale(1000, 100, 325, "2024-04-02", "2026-06-01"));
+    expect(y).toMatchObject({ fy: "FY 2026-27", short: 100_000, long: 225_000, exempt: 125_000, exemptLeft: 0 });
+    expect(y.tax).toBeCloseTo((20_000 + 12_500) * 1.04);
+  });
+  it("uses the older rates before 23 July 2024", () => {
+    expect(years(sale(1000, 100, 200, "2024-04-02", "2024-07-22"))[0].tax).toBeCloseTo(15_000 * 1.04);
+    expect(years(sale(1000, 100, 200, "2024-04-02", "2024-07-23"))[0].tax).toBeCloseTo(20_000 * 1.04);
+  });
+  it("sets long-term losses off against long-term gains only and carries the rest for 8 years", () => {
+    const [a, b] = years(sale(1000, 200, 100, "2023-04-03", "2025-06-01"), sale(1000, 100, 150, "2025-04-03", "2025-06-01"), sale(1000, 100, 400, "2023-04-03", "2026-06-01"));
+    expect(a).toMatchObject({ taxableShort: 50_000, carryLong: 100_000, carryShort: 0 });
+    expect(b).toMatchObject({ used: 100_000, taxableLong: 200_000, carryLong: 0 });
+    const old = years(sale(1000, 200, 100, "2016-04-01", "2018-04-05"), sale(1000, 100, 400, "2023-04-03", "2026-06-01")).at(-1)!;
+    expect(old.used).toBe(100_000);
+    expect(taxByYear(ledger([...sale(1000, 200, 100, "2016-04-01", "2018-04-05"), ...sale(1000, 100, 400, "2023-04-03", "2027-06-01")]).gains, "FY 2027-28").at(-1)!.used).toBe(0);
+  });
+  it("finds losses to book, gains that are free, and lots worth waiting for", () => {
+    const txns = [...sale(1000, 100, 200, "2026-04-02", "2026-06-01"), t("LOSS", "BUY", 100, 300, "2026-08-01"), t("OLD", "BUY", 5000, 50, "2024-01-01"), t("SOON", "BUY", 100, 50, "2026-01-10"), t("NODATE", "BUY", 5, 500, TODAY, { dateUnknown: true })];
+    const i = map(...["LOSS", "OLD", "SOON", "NODATE"].map((s) => info(s)));
+    const l = ledger(txns, i);
+    const plan = harvestPlan(l.lots, l.gains, i, () => true, TODAY);
+    expect(plan.losses).toHaveLength(1);
+    expect(plan.losses[0]).toMatchObject({ gain: -20_000 });
+    expect(plan.losses[0].saves).toBeCloseTo(4000 * 1.04);
+    expect(plan.free).toMatchObject([{ sell: 2500, takes: 125_000, symbol: "OLD" }]);
+    expect(plan.waiting).toMatchObject([{ longOn: "2027-01-11", lot: { symbol: "SOON" } }]);
+  });
+  it("counts the older shares that must be sold before a lot at a loss", () => {
+    const i = map(info("A"), info("B"));
+    const l = ledger([...sale(1000, 100, 200, "2026-04-02", "2026-06-01"), t("A", "BUY", 10, 90, "2026-05-01"), t("A", "BUY", 10, 150, "2026-06-02"), t("B", "BUY", 100, 50, "2026-05-01"), t("B", "BUY", 10, 150, "2026-06-02")], i);
+    expect(harvestPlan(l.lots, l.gains, i, () => true, TODAY).losses).toMatchObject([{ sell: 20, result: -400, lot: { symbol: "A", qty: 10 } }]);
+  });
+});
+
+describe("import", () => {
+  it("reads tradebooks of several brokers and leaves derivatives out", () => {
+    const zerodha = readBrokerCsv("symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time\nINFY,INE009A01021,2025-05-02,NSE,EQ,EQ,buy,false,10.000000,1500.500000,1,2,2025-05-02T09:20:00\nNIFTY25MAY24000CE,,2025-05-02,NSE,FO,,buy,false,75,100,1,2,2025-05-02T09:20:00");
+    expect(zerodha).toMatchObject({ derivatives: 1, issues: [], trades: [{ symbol: "INFY", isin: "INE009A01021", side: "BUY", qty: 10, price: 1500.5, date: "2025-05-02" }] });
+    const groww = readBrokerCsv("Name,Someone\nOrder history\n\nStock name,Symbol,ISIN,Type,Quantity,Value,Exchange,Exchange Order Id,Execution date and time,Order status\nInfosys Ltd,INFY,INE009A01021,SELL,10,\"16,000\",NSE,9,02-05-2025 10:15 AM,Executed\nInfosys Ltd,INFY,INE009A01021,BUY,10,0,NSE,9,02-05-2025 10:15 AM,Rejected");
+    expect(groww.trades).toMatchObject([{ symbol: "INFY", side: "SELL", price: 1600, date: "2025-05-02" }]);
+    expect(readBrokerCsv("Date,Scrip,Buy/Sell,Qty,Rate,Brokerage,GST,STT\n02/05/2025,TCS-EQ,B,1,3000,20,3.6,3").trades).toMatchObject([{ symbol: "TCS", charges: 23.6, stt: 3 }]);
+    expect(readBrokerCsv("Date,Scrip,Buy/Sell,Qty,Rate\nsoon,TCS,B,1,3000").issues).toHaveLength(1);
+    expect(readBrokerCsv("hello\nworld").issues[0]).toMatch(/No table/);
+  });
+  it("reads holdings lists", () => {
+    expect(readBrokerCsv('"Instrument","Qty.","Avg. cost","LTP","Invested"\n"INFY",10,1400.5,1500,14005').holdings).toEqual([{ symbol: "INFY", isin: "", qty: 10, price: 1400.5 }]);
+  });
+  it("reads Dhan's history and another broker's lists", () => {
+    const dhan = fromDhanHistory([{ exchangeSegment: "NSE_EQ", transactionType: "BUY", tradedQuantity: 1, tradedPrice: 12.97, isin: "INE669E01016", customSymbol: "Vodafone Idea", brokerageCharges: 1, stampDuty: 0.5, stt: 0.01, exchangeTime: "2026-11-13 09:15:03" }, { exchangeSegment: "NSE_FNO" }]);
+    expect(dhan).toMatchObject({ derivatives: 1, trades: [{ isin: "INE669E01016", charges: 1.5, stt: 0.01, date: "2026-11-13" }] });
+    expect(withSymbols(dhan.trades, map(info("IDEA", { isin: "INE669E01016" })))).toMatchObject({ rows: [{ symbol: "IDEA" }], unknown: [] });
+    expect(fromBroker("x", { data: [{ tradingSymbol: "INFY-EQ", exchange: "NSE", side: "BUY", qty: 1, price: 5, tradedAt: null }, { tradingSymbol: "X", exchange: "NFO" }] }, { data: [{ tradingSymbol: "TCS", isin: null, qty: 3, avgPrice: 9 }] }, TODAY)).toMatchObject({ derivatives: 1, trades: [{ symbol: "INFY", date: TODAY }], holdings: [{ symbol: "TCS", qty: 3 }] });
+  });
+  it("adds a file twice only once, but keeps equal fills of one file", () => {
+    const fill = t("A", "BUY", 1, 10, "2025-01-01");
+    const once = mergeTxns([], [fill, fill]);
+    expect([once.added, mergeTxns(once.txns, [fill, fill]).added]).toEqual([2, 0]);
+    expect(new Set(once.txns.map((x) => x.id)).size).toBe(2);
+  });
+  it("lets real trades replace shares from a holdings list", () => {
+    const first = addHoldings(p([]), [{ symbol: "A", isin: "", qty: 10, price: 100 }], map(), TODAY, "file");
+    expect(first.portfolio.txns).toMatchObject([{ qty: 10, dateUnknown: true, date: TODAY }]);
+    expect(addHoldings(first.portfolio, [{ symbol: "A", isin: "", qty: 10, price: 100 }], map(), TODAY, "file")).toMatchObject({ added: 0, known: 1 });
+    const next = addTrades(first.portfolio, [row(t("A", "BUY", 6, 90, "2025-01-01"))], map());
+    expect(next.portfolio.txns.map((x) => [x.qty, !!x.dateUnknown])).toEqual([[6, false], [4, true]]);
+    const all = addTrades(next.portfolio, [row(t("A", "BUY", 5, 90, "2025-02-01"))], map());
+    expect(all.portfolio.txns.map((x) => x.qty)).toEqual([6, 5]);
+    expect(addHoldings(all.portfolio, [{ symbol: "A", isin: "", qty: 10, price: 100 }], map(), TODAY, "file").fewer).toEqual(["A"]);
+  });
+});
+
+describe("reports and journal", () => {
+  const txns = [t("A", "BUY", 10, 100, "2025-01-10"), t("A", "SELL", 10, 150, "2025-03-10"), t("A", "BUY", 10, 80, "2025-12-01"), t("B", "BUY", 5, 100, "2025-04-10"), t("B", "SELL", 5, 90, "2025-06-10")];
+  const i = map(info("A"), info("B"));
+  const l = ledger(txns, i);
+  it("adds up", () => {
+    expect(holdingsOf(l, i, TODAY)).toMatchObject([{ symbol: "A", qty: 10, value: 1000, gain: 200, day: 10, long: 10, short: 0 }]);
+    const all = buildReports({ ledger: l, info: i, txns, today: TODAY, year: "all" });
+    for (const r of all) for (const x of [...r.rows, ...(r.total ? [r.total] : [])]) expect(x, r.id).toHaveLength(r.head.length);
+    expect(all.find((r) => r.id === "pnl")!.total).toEqual(["Total", 450, 0, 200, 650]);
+    expect(buildReports({ ledger: l, info: i, txns, today: TODAY, year: "FY 2025-26" }).find((r) => r.id === "capital-gains")!.rows).toHaveLength(1);
+  });
+  it("calculates the yearly return", () => {
+    expect(xirr([{ date: "2025-01-01", amount: -100 }, { date: "2026-01-01", amount: 110 }])).toBeCloseTo(10, 3);
+    expect(xirr([{ date: "2025-01-01", amount: -100 }, { date: "2025-01-05", amount: 110 }])).toBeNull();
+  });
+  it("makes one entry from the first purchase to the last sale", () => {
+    const id = `p:${txns[0].id}`;
+    const j = { version: 1 as const, rules: DEFAULT_RULES, entries: { [id]: { stop: 90, setup: "Breakout", kept: DEFAULT_RULES }, [`p:${txns[2].id}`]: { stop: 70 } } };
+    const trades = stockTrades(l, i, j.entries, TODAY);
+    expect(trades.map((x) => [x.symbol, x.exitDate, x.net, x.r])).toEqual([["A", null, 0, 2], ["B", "2025-06-10", -50, null], ["A", "2025-03-10", 500, 5]]);
+    expect(closedTrades(trades)).toHaveLength(2);
+    expect(streakOf(trades)).toBe(-1);
+    expect(groupTrades(trades, "setup", j, i).map((g) => [g.key, g.net, g.avgR])).toEqual([["Breakout", 500, 5], ["Not noted", -50, null]]);
+    expect(groupTrades(trades, "rules", j, i)[0].key).toBe("All kept");
+    expect(openRisk(trades, j.entries, i)).toEqual({ risk: 300, value: 1000, noStop: [], high: [{ symbol: "A", risk: 300 }] });
+  });
+  it("reads back only what is valid", () => {
+    expect(parsePortfolios("{}")).toBeNull();
+    expect(parsePortfolios(JSON.stringify({ version: 1, active: "gone", portfolios: [{ id: "a", name: "A", txns: [txns[0], { id: 1 }] }] }))).toMatchObject({ active: "a", portfolios: [{ txns: [{ qty: 10 }] }] });
+  });
+});

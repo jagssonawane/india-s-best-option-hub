@@ -1,0 +1,61 @@
+/** Which smart-money levels the chart draws, and where their labels go so that none covers another. */
+import type { Candle, Dir, LabChart, Zone } from "@/lib/swing/api";
+
+export interface BreakLine {
+  type: string;
+  dir: Dir;
+  level: number;
+  from: number;
+  to: number;
+}
+export interface Tag {
+  /** Height of the price it names. */
+  y: number;
+  text: string;
+  token: string;
+  strong?: boolean;
+}
+
+/** The two nearest zones above the price and the two nearest below it. */
+export function nearZones(zones: readonly Zone[]): Zone[] {
+  const side = (keep: (z: Zone) => boolean) => zones.filter(keep).sort((a, b) => Math.abs(a.dist_pct) - Math.abs(b.dist_pct)).slice(0, 2);
+  return [...side((z) => z.dist_pct > 0), ...side((z) => z.dist_pct <= 0)];
+}
+
+/** Each break of structure as a line from the swing it broke to the candle that broke it. */
+export function breakLines(candles: readonly Candle[], events: NonNullable<LabChart["read"]>["chart"]["events"], limit: number): BreakLine[] {
+  const at = new Map(candles.map((c, i) => [c.time, i]));
+  return (events ?? []).slice(-limit).flatMap((e) => {
+    const end = at.get(e.time);
+    if (end === undefined) return [];
+    let i = end - 1;
+    while (i >= 0 && Math.abs((e.dir === "bull" ? candles[i].high : candles[i].low) - e.level) > e.level * 1e-6) i--;
+    return [{ type: e.type, dir: e.dir, level: e.level, from: candles[i >= 0 ? i : Math.max(0, end - 8)].time, to: e.time }];
+  });
+}
+
+/** Labels in one column, in price order, each at its price or as near as its neighbours allow. Prices off the pane get none. */
+export function stackTags(tags: readonly Tag[], height: number, gap: number): (Tag & { at: number })[] {
+  const out = tags
+    .filter((t) => t.y >= 0 && t.y <= height)
+    .sort((a, b) => a.y - b.y)
+    .map((t) => ({ ...t, at: t.y }));
+  // Neighbours that touch become one block, centred on its members' own heights.
+  const blocks: { items: typeof out; mid: number }[] = [];
+  const span = (b: { items: unknown[] }) => (b.items.length * gap) / 2;
+  const place = (items: typeof out) => {
+    const half = (items.length * gap) / 2;
+    const mid = items.reduce((a, t) => a + t.y, 0) / items.length;
+    return { items, mid: Math.max(half, Math.min(height - half, mid)) };
+  };
+  for (const t of out) {
+    let b = place([t]);
+    for (let p = blocks.at(-1); p && p.mid + span(p) > b.mid - span(b); p = blocks.at(-1)) {
+      blocks.pop();
+      b = place([...p.items, ...b.items]);
+    }
+    blocks.push(b);
+  }
+  for (const b of blocks) b.items.forEach((t, i) => (t.at = b.mid - span(b) + gap * (i + 0.5)));
+  return out;
+}

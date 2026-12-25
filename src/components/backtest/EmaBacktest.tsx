@@ -47,9 +47,9 @@ async function run(c: EmaConfig) {
   const daily = c.timeframe === "D";
   const from = addCalendarDays(istDateString(), daily ? -DAILY_LOOKBACK_DAYS : -INTRADAY_LOOKBACK_DAYS);
   const [main, vix] = await Promise.all([
-    loadSeries({ symbols: [c.symbol], interval: daily ? "D" : c.timeframe === "5" ? "5" : "15", from }),
+    loadSeries({ symbols: [c.symbol], interval: daily ? "D" : c.timeframe === "5" ? "5" : "15", from, history: true }),
     isOptionMode(c.mode)
-      ? loadSeries({ symbols: ["INDIAVIX"], interval: "D", from: addCalendarDays(from, -10) })
+      ? loadSeries({ symbols: ["INDIAVIX"], interval: "D", from: addCalendarDays(from, -10), history: true })
       : null,
   ]);
   const bars = finishedBars(adjustGaps(main.series).series.get(c.symbol) ?? []);
@@ -93,6 +93,7 @@ export function EmaBacktest({ modeSwitch }: { modeSwitch: ReactNode }) {
     <div className="space-y-3 pb-4">
       <PageHeader
         variant="compact"
+        tour="/backtest?ema"
         title="Backtester"
         description="EMA 9/21 crossover on past index and stock candles: in at the next bar's open, out on the opposite cross. Net of charges and slippage."
         source={job.data ? <SourceBadge source={job.data.source} asOf={job.data.asOf} /> : undefined}

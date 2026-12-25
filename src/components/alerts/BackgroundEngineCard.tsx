@@ -210,16 +210,20 @@ export function BackgroundEngineCard() {
                 <Button size="sm" variant="outline" disabled={busy} onClick={onTest}>
                   <Send aria-hidden="true" /> Send test message
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await clearTelegram()) toast.success("Telegram removed from the proxy");
-                  }}
-                >
-                  Remove
-                </Button>
+                {(status.telegram.bots?.length ?? 1) > 1 ? (
+                  <p className="self-center text-body-sm text-muted-foreground">Several bots: change them under Settings, Telegram bots.</p>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await clearTelegram()) toast.success("Telegram removed from the proxy");
+                    }}
+                  >
+                    Remove
+                  </Button>
+                )}
               </div>
             ) : (
               <form className="mt-2 grid gap-2 sm:grid-cols-[1fr_12rem_auto]" onSubmit={onSaveTelegram}>

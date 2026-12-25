@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
-import { createChart, ColorType, CandlestickSeries, HistogramSeries, LineSeries, LineStyle, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type SeriesType, type Time } from "lightweight-charts";
+import { createChart, ColorType, CandlestickSeries, HistogramSeries, LineSeries, LineStyle, TickMarkType, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type SeriesType, type Time } from "lightweight-charts";
 import { rangePillClass, rangePillGroupClass, resolveTokenColor } from "@/lib/chartTheme";
-import { formatDateIST, formatINR, formatNumberIN } from "@/lib/options";
+import { formatDateIST, formatINR, formatNumberIN, formatTimeIST } from "@/lib/options";
 import { expectedMoveCone } from "@/components/option-chain/chartOverlays";
 import { KeyLevelChips, KeyLevelLadder, LevelLabelLayer } from "@/components/option-chain/KeyLevels";
 import {
@@ -20,15 +20,24 @@ import {
   type SessionHLC,
 } from "@/lib/levels";
 import { cn } from "@/lib/utils";
-import { useChartData } from "@/hooks/useChartData";
+import { CANDLE_TIMEFRAMES, istDaysAgo, rangeToParams, useChartData } from "@/hooks/useChartData";
+import { FullWindowButton } from "@/components/chart/FullWindowButton";
+import { StudyLayer, useStudies } from "@/components/chart/studyLayer";
+import { STUDIES, pivotLevels, studyLines } from "@/lib/chart/studies";
+import { isLiveSession } from "@/lib/marketData/policy";
+import { barDay } from "@/lib/stockScan/indicators";
+import { useLab, type LabTf, type Quote } from "@/lib/swing/api";
+import { applyQuote } from "@/lib/swing/calc";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useChartThemeKey, getChartColors } from "@/hooks/useIsDark";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { BarChart3, Loader2, CandlestickChart, LineChart } from "lucide-react";
 
-const TIME_RANGES = ["1W", "1M", "3M", "6M", "1Y"] as const;
+const TIME_RANGES = [...CANDLE_TIMEFRAMES, "1W", "1M", "3M", "6M", "1Y"] as const;
 type TimeRange = (typeof TIME_RANGES)[number];
+const TF_OF: Record<string, LabTf> = { "1": "1m", "5": "5m", "15": "15m", "60": "60m", D: "1d" };
 
 export interface ExpectedMoveBand {
   /** ISO expiry the band belongs to. */
@@ -264,7 +273,7 @@ interface StockChartProps extends ChartOverlays {
 
 function ChartCore({
   symbol,
-  height = 340,
+  height: ownHeight = 340,
   expectedMoveBands,
   levels,
   expectedMoveCone: cone,
@@ -272,16 +281,43 @@ function ChartCore({
   overlayNote,
   keyLevels,
   defaultRange = "3M",
+  onExitFull,
 }: {
   symbol: string;
   height?: number;
   defaultRange?: TimeRange;
+  /** Given when this chart fills the window: it then follows the live price and takes the height it has. */
+  onExitFull?: () => void;
 } & ChartOverlays) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const [range, setRange] = useState<TimeRange>(defaultRange);
   const [chartType, setChartType] = useState<"candle" | "line">("candle");
-  const { data: candles, isLoading, error } = useChartData(symbol, range);
+  const full = !!onExitFull;
+  const [enlarged, setEnlarged] = useState(false);
+  const [studies, toggleStudy] = useStudies();
+  const roomRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    if (!full || !roomRef.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setRoom(Math.floor(e.contentRect.height)));
+    ro.observe(roomRef.current);
+    return () => ro.disconnect();
+  }, [full]);
+  const height = full ? Math.max(200, room) : ownHeight;
+  const { interval, daysBack } = rangeToParams(range);
+  const { data: fetched, isLoading, error, dataUpdatedAt } = useChartData(symbol, range, true, { warm: true, live: full });
+  const quote = useLab<Quote>("sm/quote", { sym: symbol.toUpperCase() }, { every: 3000, enabled: full });
+  const candles = useMemo(() => {
+    const live = full && fetched?.length && quote.data ? applyQuote(fetched, quote.data, TF_OF[interval]) : null;
+    if (!live || !fetched) return fetched;
+    return live.time > fetched[fetched.length - 1].time ? [...fetched, live] : [...fetched.slice(0, -1), live];
+  }, [full, fetched, quote.data, interval]);
+  /** Older candles are there for the averages; the chart opens on the chosen range. */
+  const firstShown = useMemo(() => {
+    const from = istDaysAgo(daysBack);
+    return Math.max(0, candles?.findIndex((c) => barDay(c) >= from) ?? 0);
+  }, [candles, daysBack]);
   const themeKey = useChartThemeKey();
   const isDark = themeKey.startsWith("dark");
   // Stable key so new array identities (and tick-level float noise) do not redraw the overlays.
@@ -317,6 +353,7 @@ function ChartCore({
   const [placed, setPlaced] = useState<{ labels: PlacedLabel<KeyLevel>[]; right: number } | null>(null);
 
   const mainSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const studyRef = useRef<StudyLayer | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const coneSeriesRef = useRef<ISeriesApi<"Line">[]>([]);
@@ -336,6 +373,7 @@ function ChartCore({
     // Solid, faint vertical crosshair with an ink price/time label (orange stays the brand accent, not price).
     const crosshairColor = resolveTokenColor("foreground", fb.muted, 0.3);
     const inkLabel = resolveTokenColor("foreground", fb.muted);
+    const intraday = rangeToParams(range).interval !== "D";
 
     const chart = createChart(container, {
       width: container.clientWidth,
@@ -358,12 +396,24 @@ function ChartCore({
         borderVisible: false,
         scaleMargins: { top: 0.1, bottom: 0.25 },
       },
+      // The library labels times in UTC unless told otherwise.
+      localization: {
+        timeFormatter: (t: Time) => {
+          const ms = Number(t) * 1000;
+          return intraday ? `${formatDateIST(ms)}, ${formatTimeIST(ms)}` : formatDateIST(ms);
+        },
+      },
       timeScale: {
         borderVisible: false,
-        timeVisible: range === "1W",
+        timeVisible: intraday,
+        tickMarkFormatter: (t: Time, type: TickMarkType) => {
+          const ms = Number(t) * 1000;
+          if (type === TickMarkType.Time) return formatTimeIST(ms).replace(" IST", "");
+          return type === TickMarkType.DayOfMonth ? formatDateIST(ms).split(" ")[0] : null;
+        },
         secondsVisible: false,
         rightOffset: 3,
-        minBarSpacing: range === "1W" ? 3 : 4,
+        minBarSpacing: intraday ? 3 : 4,
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true },
       handleScale: { mouseWheel: true, pinch: true },
@@ -414,6 +464,7 @@ function ChartCore({
     });
     volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
     volumeSeriesRef.current = volumeSeries;
+    studyRef.current = new StudyLayer(chart, mainSeriesRef.current);
     fittedRef.current = false;
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -428,6 +479,7 @@ function ChartCore({
       chartRef.current = null;
       mainSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      studyRef.current = null;
       priceLinesRef.current = [];
       coneSeriesRef.current = [];
       keyLinesRef.current = [];
@@ -446,7 +498,7 @@ function ChartCore({
     if (chartType === "candle") {
       main.setData(candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close })));
     } else {
-      const isPositive = candles[candles.length - 1].close >= candles[0].close;
+      const isPositive = candles[candles.length - 1].close >= candles[firstShown].close;
       main.applyOptions({ color: isPositive ? colors.bullish : colors.bearish });
       main.setData(candles.map((c) => ({ time: c.time as Time, value: c.close })));
     }
@@ -462,7 +514,13 @@ function ChartCore({
     volumeSeriesRef.current?.setData(volumeData);
 
     if (visible) chart.timeScale().setVisibleLogicalRange(visible);
-    else {
+    else if (firstShown > 0) {
+      const bars = candles.length - firstShown;
+      const width = chart.timeScale().width();
+      const pad = keyModeRef.current && width > 240 ? Math.min(Math.ceil(120 / chart.timeScale().options().minBarSpacing), Math.ceil((120 * bars) / (width - 120))) : 3;
+      chart.timeScale().setVisibleLogicalRange({ from: firstShown, to: candles.length - 1 + pad });
+      fittedRef.current = true;
+    } else {
       chart.timeScale().fitContent();
       // Key levels: leave room on the right for the capsule column so it does not cover the
       // latest candles (about 120 px, in bars at the fitted spacing).
@@ -477,6 +535,15 @@ function ChartCore({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild deps re-run this after a new chart
   }, [candles, chartType, themeKey, hasCandles, height, range, symbol]);
+
+  const dayPivots = useMemo(() => (studies.pivots && !keySpec ? pivotLevels(previousSessionFromCandles(candles)) : []), [studies.pivots, keySpec, candles]);
+  const lines = useMemo(() => studyLines(candles ?? [], { ...studies, vwap: studies.vwap && interval !== "D" }, (time) => barDay({ time })), [candles, studies, interval]);
+  useEffect(() => {
+    const fb = TOKEN_FALLBACK[isDark ? "dark" : "light"].muted;
+    const c = (token: string, alpha?: number) => resolveTokenColor(token, fb, alpha);
+    studyRef.current?.show(lines, dayPivots, { ema50: c("chart-3"), ema200: c("chart-4"), bb: c("muted-foreground", 0.7), vwap: c("chart-2"), pivots: c("foreground", 0.55) }, 2);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild deps re-run this after a new chart
+  }, [lines, dayPivots, themeKey, hasCandles, height, chartType, range, symbol]);
 
   // 3. Redraw price lines and the cone on the existing chart when overlays change.
   useEffect(() => {
@@ -546,14 +613,14 @@ function ChartCore({
   }, [keySpec, shownKeyLevels, candles, themeKey, hasCandles, height, chartType, range, symbol]);
 
   const lastCandle = candles?.[candles.length - 1];
-  const firstCandle = candles?.[0];
+  const firstCandle = candles?.[firstShown];
   const priceChange =
     lastCandle && firstCandle
       ? ((lastCandle.close - firstCandle.close) / firstCandle.close) * 100
       : 0;
 
   return (
-    <div className="space-y-2">
+    <div className={full ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -585,6 +652,14 @@ function ChartCore({
               <LineChart className="h-3.5 w-3.5" />
             </ToggleGroupItem>
           </ToggleGroup>
+
+          <ToggleGroup type="multiple" value={STUDIES.filter((s) => studies[s.key]).map((s) => s.key)} className={rangePillGroupClass} aria-label="Indicators">
+            {STUDIES.filter((s) => !(keySpec && s.key === "pivots")).map((s) => (
+              <ToggleGroupItem key={s.key} value={s.key} title={s.key === "vwap" && interval === "D" ? "VWAP needs candles shorter than a day" : s.title} disabled={s.key === "vwap" && interval === "D"} onClick={() => toggleStudy(s.key)} className={rangePillClass}>
+                {s.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </div>
 
         <div className="flex items-center gap-2">
@@ -597,10 +672,13 @@ function ChartCore({
                 {priceChange >= 0 ? "+" : "−"}
                 {Math.abs(priceChange).toFixed(2)}%
               </span>
-              <span className="text-[12px] text-muted-foreground">{range}</span>
+              <span className="text-[12px] text-muted-foreground">
+                {firstCandle && (CANDLE_TIMEFRAMES as readonly string[]).includes(range) ? `since ${formatDateIST(firstCandle.time * 1000)}` : range}
+              </span>
             </>
           )}
           {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+          <FullWindowButton full={full} onChange={() => (onExitFull ? onExitFull() : setEnlarged(true))} />
         </div>
       </div>
 
@@ -617,8 +695,23 @@ function ChartCore({
         />
       )}
 
+      {full && (
+        <p className="text-[12px] text-muted-foreground" role="status">
+          {isLiveSession() ? (
+            <>
+              <b className="text-bullish">Live</b> · price every 3 seconds, candles every minute, until you close the chart
+              {quote.data ? "" : ` · no live price for ${symbol} right now`}
+            </>
+          ) : (
+            "The market is closed, so prices stand still. They move again by themselves when it opens."
+          )}
+          {dataUpdatedAt ? ` · candles from ${formatTimeIST(dataUpdatedAt)}` : ""}
+        </p>
+      )}
+      {studies.vwap && interval !== "D" && hasCandles && !lines.some((l) => l.key === "vwap") && <p className="text-[12px] text-muted-foreground">No VWAP: these candles have no volume. An index never has any.</p>}
+
       {/* Chart Container */}
-      <div className="relative">
+      <div ref={roomRef} className={cn("relative", full && "min-h-0 flex-1 overflow-hidden")}>
         {isLoading && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60 backdrop-blur-sm rounded-lg">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -671,6 +764,27 @@ function ChartCore({
           {overlayNote && <li className="basis-full text-[10.5px]">{overlayNote}</li>}
         </ul>
       )}
+      {full ? null : (
+        <Dialog open={enlarged} onOpenChange={setEnlarged}>
+          <DialogContent className="flex h-dvh max-h-none max-w-none flex-col gap-2 rounded-none p-3 sm:left-0 sm:top-0 sm:max-h-none sm:w-full sm:translate-x-0 sm:rounded-none">
+            <DialogTitle>{symbol}</DialogTitle>
+            <DialogDescription className="sr-only">Price chart of {symbol} over the whole window</DialogDescription>
+            {enlarged && (
+              <ChartCore
+                symbol={symbol}
+                defaultRange={range}
+                expectedMoveBands={expectedMoveBands}
+                levels={levels}
+                expectedMoveCone={cone}
+                breakevens={breakevens}
+                overlayNote={overlayNote}
+                keyLevels={keyLevels}
+                onExitFull={() => setEnlarged(false)}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -698,7 +812,7 @@ export function StockChart({
   if (asSheet) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="h-[480px]">
+        <SheetContent side="bottom" className="h-auto max-h-[92dvh] overflow-y-auto sm:h-[480px]">
           <SheetHeader>
             <SheetTitle className="flex items-center gap-2 text-base">
               <BarChart3 className="h-4 w-4 text-primary" />

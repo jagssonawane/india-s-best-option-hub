@@ -31,6 +31,7 @@ import { EmptyState, ExpiryPills, ModuleHeader, Segmented, StatTile } from "@/co
 import { PageSampleContext } from "@/components/oi/pageSample";
 import { EDU_NOTE, fmtOI, fmtOIChange, fmtRatio, fmtStrike } from "@/components/oi/format";
 import { useExpiryList, useLiveOptionChain } from "@/hooks/useMarketData";
+import { isLiveSession } from "@/lib/marketData/policy";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { axisProps, barCursor, chartColors, gridProps, legendStyle, tokenColor, tooltipCursor, tooltipStyle } from "@/lib/chartTheme";
 import { inferOiUnit } from "@/lib/gexData";
@@ -384,7 +385,7 @@ export default function OIAnalysis() {
       {afterHours && (
         <div className="flex items-center gap-2 rounded-tile bg-wash-warning/60 px-3 py-2 text-warning" role="status">
           <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <p className="text-body-sm font-medium">Market closed. {hasData ? "Showing the last available OI from the closing session." : "No saved chain yet; data appears when the market opens."}</p>
+          <p className="text-body-sm font-medium">{isLiveSession() ? "Not live." : "Market closed."} {hasData ? `Showing the last available OI from the closing session.${liveData?.reason ? ` ${liveData.reason}.` : ""}` : "No saved chain yet; data appears when the market opens."}</p>
         </div>
       )}
 

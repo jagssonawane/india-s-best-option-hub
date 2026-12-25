@@ -207,7 +207,7 @@ export interface TodayEvents {
   closed: null | "weekend" | "holiday";
   nextTradingDay: string;
   /** The nearest NIFTY expiry, for the "no expiry today" line. */
-  nextNifty: string | null;
+  nextNifty: { date: string; type: "weekly" | "monthly" } | null;
   /** Past the 15:30 IST close. */
   afterClose: boolean;
 }
@@ -226,13 +226,13 @@ export function eventsToday(now: Date, symbols: readonly string[] = DASHBOARD_IN
   }
   const nifty = getExpiries("NIFTY", now, 1)[0];
   const ist = nowIST(now);
-  return { expiries, closed, nextTradingDay: nextTradingDay(today), nextNifty: nifty?.date ?? null, afterClose: ist.hh * 60 + ist.mm >= 15 * 60 + 30 };
+  return { expiries, closed, nextTradingDay: nextTradingDay(today), nextNifty: nifty ?? null, afterClose: ist.hh * 60 + ist.mm >= 15 * 60 + 30 };
 }
 
 export function eventsLine(i: BriefInputs): BriefItem {
   const base = { key: "events" as const, label: "Events today", to: "/expiry-day", sample: false, available: true };
   const ev = eventsToday(i.now);
-  const next = ev.nextNifty ? `NIFTY weekly expiry ${short(ev.nextNifty)} (${dteLabel(ev.nextNifty, i.now)})` : "";
+  const next = ev.nextNifty ? `NIFTY ${ev.nextNifty.type} expiry ${short(ev.nextNifty.date)} (${dteLabel(ev.nextNifty.date, i.now)})` : "";
   if (ev.closed) {
     return {
       ...base,

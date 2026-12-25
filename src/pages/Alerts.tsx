@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { NotificationHub } from "@/components/alerts/NotificationHub";
 import { BellRing, Download, FlaskConical, Lightbulb, Plus, Search, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -58,6 +58,7 @@ export default function Alerts() {
   const engine = useAlertEngine();
   const { rules, log, runtime, settings } = engine;
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const [tab, setTab] = useState(() => (params.get("tab") === "notifications" ? "notifications" : rules.length === 0 ? "ideas" : "rules"));
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
@@ -428,7 +429,7 @@ export default function Alerts() {
         </TabsContent>
 
         <TabsContent value="notifications" className="mt-4">
-          <NotificationHub onSetUp={() => setTab("channels")} />
+          <NotificationHub onSetUp={() => navigate("/telegram")} />
         </TabsContent>
 
         <TabsContent value="channels" className="mt-4 space-y-4">

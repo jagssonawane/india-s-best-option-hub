@@ -22,7 +22,7 @@ export const CANDLE_SCHEMA = [
   ) ENGINE = ReplacingMergeTree(saved_at) PARTITION BY toYYYYMM(ts) ORDER BY (symbol, ts)`,
   `CREATE TABLE IF NOT EXISTS candles_1d (
     symbol LowCardinality(String), day Date32, ${PRICES}, volume UInt64, source LowCardinality(String), saved_at DateTime DEFAULT now()
-  ) ENGINE = ReplacingMergeTree(saved_at) ORDER BY (symbol, day)`,
+  ) ENGINE = ReplacingMergeTree(saved_at) ORDER BY (symbol, day) SETTINGS index_granularity = 256`, // the usual 8192 rows span three companies: a read of one year scanned 25 times too much
   `CREATE TABLE IF NOT EXISTS candle_days (
     symbol LowCardinality(String), day Date32, step UInt8, bars UInt16, source LowCardinality(String), saved_at DateTime DEFAULT now()
   ) ENGINE = ReplacingMergeTree(saved_at) ORDER BY (symbol, day)`,
@@ -64,9 +64,9 @@ export function createCandleStore(db) {
       ready = null;
       throw e;
     }));
-  const ask = async (sql, params) => {
+  const ask = async (sql, params, settings = NEWEST) => {
     await prepare();
-    return jsonLines(await query(`${sql} ${NEWEST} FORMAT JSONCompactEachRow`, { params, timeoutMs: READ_MS }));
+    return jsonLines(await query(`${sql} ${settings} FORMAT JSONCompactEachRow`, { params, timeoutMs: READ_MS }));
   };
   const insert = async (table, rows) => {
     if (!rows.length) return;
@@ -123,9 +123,9 @@ export function createCandleStore(db) {
       return out;
     },
 
-    /** Symbol → time of its newest 1-minute candle of `day`. */
+    /** Symbol → time of its newest 1-minute candle of `day`. Older versions of a candle cannot change a maximum, so they need no removing. */
     async newestMinutes(symbols, day) {
-      return new Map(await ask("SELECT symbol, toUnixTimestamp(max(ts)) FROM candles_1m WHERE symbol IN {symbols:Array(String)} AND ts >= toDateTime({from:UInt32}) AND ts < toDateTime({to:UInt32}) GROUP BY symbol", { symbols: list(symbols), from: midnight(day), to: midnight(day) + 86_400 }));
+      return new Map(await ask("SELECT symbol, toUnixTimestamp(max(ts)) FROM candles_1m WHERE symbol IN {symbols:Array(String)} AND ts >= toDateTime({from:UInt32}) AND ts < toDateTime({to:UInt32}) GROUP BY symbol", { symbols: list(symbols), from: midnight(day), to: midnight(day) + 86_400 }, ""));
     },
 
     /** Symbol → its complete days from `from` on. */
@@ -156,7 +156,7 @@ export function createCandleStore(db) {
 
     /** Newest daily candle per symbol. */
     async lastDays(symbols) {
-      return new Map(await ask("SELECT symbol, toString(max(day)) FROM candles_1d WHERE symbol IN {symbols:Array(String)} GROUP BY symbol", { symbols: list(symbols) }));
+      return new Map(await ask("SELECT symbol, toString(max(day)) FROM candles_1d WHERE symbol IN {symbols:Array(String)} GROUP BY symbol", { symbols: list(symbols) }, ""));
     },
 
     async coverage() {

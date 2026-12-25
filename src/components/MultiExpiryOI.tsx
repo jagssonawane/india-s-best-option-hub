@@ -1,3 +1,4 @@
+import { whileTrading } from "@/lib/marketData/policy";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -6,7 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { buildSampleChainData, isLiveSession, type OptionChainHookData } from "@/hooks/useMarketData";
+import { buildSampleChainData, type OptionChainHookData } from "@/hooks/useMarketData";
 import { fetchLiveOptionChain } from "@/lib/marketApi";
 import { axisProps, barCursor, gridProps, legendStyle, tokenColor, tooltipStyle } from "@/lib/chartTheme";
 import { findATMStrike, formatDateIST, modalStrikeStep, normalizeExpiry } from "@/lib/options";
@@ -46,7 +47,7 @@ function useSecondaryChain(symbol: string, expiry: string | undefined, enabled: 
       return { chain: s.chain, source: "sample", expiry: s.expiry };
     },
     enabled: enabled && !!symbol && !!expiry,
-    refetchInterval: () => (isLiveSession() ? 45_000 : 300_000),
+    refetchInterval: whileTrading(45_000),
     staleTime: 30_000,
     retry: 0,
   });

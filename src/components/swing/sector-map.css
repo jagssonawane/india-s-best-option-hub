@@ -1,0 +1,58 @@
+/* The sector map's frame and its sector and stock views, after Market Lab's sector.html (MIT, see NOTICE.md). Colours come from smart-money.css. */
+.ml .map{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px}
+.ml .map>*{background:var(--ml-card);border:1px solid var(--ml-line);border-radius:14px;min-width:0}
+.ml .view{position:relative;height:690px;border-bottom:1px solid var(--ml-line)}
+.ml .vt{position:absolute;left:14px;top:12px;right:56px;z-index:2;pointer-events:none}
+.ml .vt h2{font-size:14px;font-weight:600}
+.ml .vt p{font-size:12px;color:var(--ml-muted)}
+.ml .legend{position:absolute;left:14px;bottom:8px;right:14px;font-size:11px;color:var(--ml-muted);pointer-events:none}
+.ml .side{padding:14px;overflow:auto;max-height:900px;font-size:12.5px}
+.ml .side h3{margin:18px 0 6px;font-size:13px;font-weight:600;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ml .side h3:first-child{margin-top:0}
+.ml .side h3 small,.ml .fcard h3 small{font-weight:500;color:var(--ml-muted);font-size:11px}
+.ml .scard{border:1px solid var(--ml-line);border-radius:12px;padding:10px 12px;background:var(--ml-soft)}
+.ml .scard h3{font-size:18px}
+.ml .cells{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+.ml .cells.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ml .cells>div{border:1px solid var(--ml-line);background:var(--ml-card);border-radius:8px;padding:6px 8px;font-size:11px;color:var(--ml-muted)}
+.ml .cells b{display:block;font-size:15px;color:var(--ml-ink)}
+.ml .cells b.up{color:var(--ml-up)}.ml .cells b.down{color:var(--ml-down)}
+.ml .kv{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.ml .kv .muted{font-size:11px}
+.ml .prog{height:6px;background:var(--ml-line);border-radius:3px;overflow:hidden;margin:3px 0 8px}
+.ml .prog i{display:block;height:100%;background:var(--ml-up);border-radius:3px;transition:width .7s}
+.ml .prog.blue i{background:var(--ml-blue)}
+.ml .badge{font-size:11px;font-weight:600;background:var(--ml-upbg);color:var(--ml-up);border-radius:5px;padding:2px 7px}
+.ml .map a:hover b,.ml .kv a:hover{color:var(--ml-blue)}
+/* sector web */
+.ml .node{cursor:pointer;transition:transform .5s cubic-bezier(.22,.9,.24,1)}
+.ml .node:hover circle,.ml .node:focus-visible circle{stroke:var(--ml-ink);stroke-width:2}
+.ml .node:focus-visible{outline:none}
+.ml .flow{stroke-dasharray:2 11;stroke-linecap:round;animation:ml-flow 2s linear infinite}
+@keyframes ml-flow{to{stroke-dashoffset:-26}}
+.ml .view svg{display:block;overflow:visible}
+.ml .fin{animation:ml-fin .45s ease}
+@keyframes ml-fin{from{opacity:0}to{opacity:1}}
+/* a name stays readable where a line passes behind it */
+.ml .halo{paint-order:stroke;stroke:var(--ml-card);stroke-width:4px;stroke-linejoin:round}
+/* stock up close, and the headline cards */
+.ml .fcard{background:var(--ml-card);border:1px solid var(--ml-line);border-radius:12px;padding:10px 12px;font-size:12px;min-width:0}
+.ml .fcard h3{margin-bottom:6px;font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.ml .fcard .big{font-size:22px;font-weight:600}
+.ml .fcard table{width:100%}.ml .fcard th,.ml .fcard td{padding:2px;text-align:right;font-weight:400;font-size:11.5px}.ml .fcard th:first-child{text-align:left}
+.ml .fcard thead th{color:var(--ml-muted);font-size:11px}
+.ml .fn{padding:5px 0;border-top:1px solid var(--ml-line)}.ml .fn:first-of-type{border-top:0}
+.ml .fn a{font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ml .fn p{font-size:11px;color:var(--ml-muted);display:flex;justify-content:space-between;gap:6px}
+.ml .webnews{position:absolute;left:14px;top:60px;width:250px;z-index:1}
+.ml .close{position:absolute;right:12px;top:10px;z-index:3;width:28px;height:28px;border:1px solid var(--ml-line);background:var(--ml-card);border-radius:8px;display:grid;place-items:center}
+.ml .up3{position:relative;height:100%;display:grid;grid-template-columns:236px minmax(0,1fr) 246px;padding:56px 14px 12px}
+.ml .up3>.colm{display:grid;grid-template-rows:repeat(3,minmax(0,1fr));align-items:center;z-index:1}
+.ml .peers{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;padding:0 10px}
+.ml .peer{border:1px solid var(--ml-line);background:var(--ml-card);border-radius:6px;padding:3px 7px;font-size:11px;font-weight:600;text-align:center;line-height:1.35}
+.ml .peer:hover{border-color:var(--ml-blue)}
+.ml .peer span{display:block}
+.ml .go{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;padding:8px 12px;font-weight:600;border:1px solid var(--ml-line)}
+.ml .go.main{background:var(--ml-blue);border-color:var(--ml-blue);color:var(--ml-on);flex:1}
+@container (max-width:1040px){.ml .map{grid-template-columns:minmax(0,1fr)}.ml .side{max-height:none}}
+@container (max-width:700px){.ml .up3{height:auto;grid-template-columns:minmax(0,1fr);gap:10px}.ml .up3>.colm{display:flex;flex-direction:column;align-items:stretch;gap:10px}.ml .up3>.mid{order:-1}.ml .view.stock{height:auto}.ml .up3 .wires{display:none}}

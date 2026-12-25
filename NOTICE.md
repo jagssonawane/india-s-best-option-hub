@@ -18,6 +18,10 @@ The Docker setup (`Dockerfile`, `.dockerignore` and the Docker section of the RE
 >
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Market Lab
+
+`services/market-lab` is a copy of the Market Lab project's calculations, under the MIT License. Its copyright and permission notice is in [services/market-lab/LICENSE](services/market-lab/LICENSE). The "Swing trading" pages are based on its screens.
+
 ## Third-party libraries
 
 Option Hub depends on open-source packages (React, Vite, Tailwind CSS, Radix UI, Recharts, Lightweight Charts, TanStack Query, Workbox and others). Each keeps its own licence, which ships with the package in `node_modules`. Run `npx license-checker --summary` to list them.

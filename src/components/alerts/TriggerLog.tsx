@@ -6,6 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { formatDateIST, formatINR, formatNumberIN, formatTimeIST } from "@/lib/options";
 import { fmtRs, type AlertSnapshot, type ChannelKey, type DeliveryOutcome, type TriggerLogEntry } from "@/lib/alerts";
 import { cn } from "@/lib/utils";
+import { PublishButton } from "@/components/desk/PublishButton";
 import { ToneDot } from "./alertUi";
 
 const CHANNEL_SHORT: Record<ChannelKey, string> = {
@@ -118,6 +119,7 @@ function LogItem({ e, detailed }: { e: TriggerLogEntry; detailed: boolean }) {
             </>
           ) : null}
         </div>
+        {detailed ? <PublishButton compact title={e.title} text={e.message} /> : null}
       </div>
     </li>
   );

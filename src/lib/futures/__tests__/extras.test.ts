@@ -142,6 +142,16 @@ describe("build-up scanner", () => {
     expect(rows.find((r) => r.symbol === "AAA")).toMatchObject({ priceChgPct: 2, oi: 110, chgOi: 10, oiChgPct: 10 });
   });
 
+  it("counts OI rolled to the next month: a near month that empties before expiry is no unwinding", () => {
+    const next = { symbol: "AAA", expiry: "2026-11-24" };
+    const r = scanFromBhav(
+      [bhav({ symbol: "AAA", close: 98, oi: 600, chgOi: -400 }), bhav({ ...next, close: 99, oi: 700, chgOi: 500 })],
+      [bhav({ symbol: "AAA", close: 100, oi: 1000 }), bhav({ ...next, close: 101, oi: 200 })],
+      "2026-10-16", "2026-10-15", () => 10,
+    );
+    expect(r[0]).toMatchObject({ buildup: "SHORT_BUILDUP", oi: 130, chgOi: 10 });
+  });
+
   it("leaves build-up unknown without the previous day, and OI null without a lot size", () => {
     const r = scanFromBhav(latest, null, "2026-10-16", null, () => undefined);
     expect(r.every((x) => x.buildup === null && x.priceChgPct === null && x.oi === null)).toBe(true);

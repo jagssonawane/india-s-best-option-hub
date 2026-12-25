@@ -69,6 +69,12 @@ export async function getTrades(creds, orderId) {
   return dhanFetch(path, null, "GET", creds?.clientId, creds?.accessToken);
 }
 
+/** GET /trades/{from}/{to}/{page}: fills of past days with their charges, 0-based pages, [] after the last. */
+export async function getTradeHistory(creds, from, to, page = 0) {
+  if (!Number.isInteger(page) || page < 0 || page > 500) throw new Error("page must be 0 to 500");
+  return dhanFetch(`/trades/${encodeURIComponent(from)}/${encodeURIComponent(to)}/${page}`, null, "GET", creds?.clientId, creds?.accessToken);
+}
+
 /**
  * Pure request-body builder for PUT /orders/{orderId}, separated from
  * modifyOrder() the same way dhanOrders.mjs separates buildOrderBody() from

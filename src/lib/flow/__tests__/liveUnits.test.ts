@@ -14,6 +14,12 @@ describe("Dhan quantity units (recorded live chains)", () => {
     }
   });
 
+  it("still reads quantity when a few strikes hold positions of an older lot size", () => {
+    const oi = Array.from({ length: 100 }, (_, i) => (i < 8 ? 75 * (2 * i + 1) : 65 * (i + 3)));
+    expect(inferQtyUnit(oi, 65)).toBe("qty");
+    expect(inferQtyUnit(Array.from({ length: 100 }, (_, i) => 1000 + i), 65)).toBe("contracts");
+  });
+
   it("chain premium traded is units × LTP, not units × lot × LTP", () => {
     const f = liveChain("NIFTY");
     const m = buildChainModel(f.chain, { spot: f.spot, expiry: f.expiry, lotSize: f.lotSize, symbol: "NIFTY", now: new Date(f.asOf) });

@@ -33,11 +33,13 @@ export interface Summary {
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
-function exitSort(t: RoundTrip): number {
+type Result = Pick<RoundTrip, "gross" | "charges" | "net" | "exitDate" | "exitTs">;
+
+function exitSort(t: Result): number {
   return t.exitTs ?? Date.parse(`${t.exitDate}T10:00:00Z`);
 }
 
-export function summarise(trips: RoundTrip[]): Summary {
+export function summarise(trips: Result[]): Summary {
   const n = trips.length;
   const wins = trips.filter((t) => t.net > 0);
   const losses = trips.filter((t) => t.net <= 0);

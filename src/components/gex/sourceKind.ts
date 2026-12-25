@@ -1,7 +1,7 @@
-import type { DataSource } from "@/lib/types/market";
+import type { ChainSource } from "@/lib/types/market";
 
 export interface SourceInfo {
-  source: DataSource | "none";
+  source: ChainSource | "none";
   isLive: boolean;
   stale?: boolean;
   afterHours?: boolean;

@@ -11,18 +11,23 @@
  *   POST scanners               { r1r3, fire, level, require, symbols, sectors }
  *   POST hub                    part of the notification settings (server/engine/hub.mjs), chats: [on, …]
  *   POST backtests              { title, summary }   a finished backtest, for the evening message
+ *   POST stock-alerts           { alerts: [{ id, symbol, kind, value, note, enabled }] } of the portfolio page (stockAlerts.mjs)
+ *   POST holdings               { symbols, isins }   names, prices, splits and dividends of these stocks; changes nothing
  *   POST enable                 { enabled }
- *   POST telegram               { token, chatId: "id, id" } | { clear: true }   (token is never echoed)
- *   POST telegram/test          sends a test message
+ *   POST telegram               { id?, name?, token?, chatId: "id, id" } | { clear: true, id? }   a bot (token is never echoed);
+ *                               without an id the first bot, with "new" another one
+ *   POST telegram/test          { bot? } sends a test message
+ *   POST telegram/publish       { bot, title, text } sends what the user wrote, now
  *
  * Answers use the /api/x envelope: { data, meta: { source: "engine", asOf } }.
  */
 import { EngineInputError } from "./rules.mjs";
+import { parseHoldingsQuery } from "./holdings.mjs";
 import { SYMBOL_RE } from "./candleStore.mjs";
 import { MAX_RECORD_DAYS, isDay, parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
-export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test"]);
+export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings"]);
 export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
@@ -70,6 +75,16 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
           return fail(503, "NO_DATABASE", String(e?.message || e).slice(0, 200), now);
         }
       }
+      case "stock-alerts":
+        return ok(engine.setStockAlerts(body), now);
+      case "holdings": {
+        const q = parseHoldingsQuery(body);
+        try {
+          return ok(await engine.readHoldings(q), now);
+        } catch (e) {
+          return fail(503, "NO_DATABASE", String(e?.message || e).slice(0, 200), now);
+        }
+      }
       case "alerts":
         return ok(engine.syncAlerts(body), now);
       case "paper":
@@ -86,7 +101,11 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
       case "telegram":
         return ok(engine.setTelegram(body), now);
       case "telegram/test": {
-        const out = await engine.testTelegram();
+        const out = await engine.testTelegram(body?.bot);
+        return ok({ ok: out.ok, error: out.ok ? undefined : out.error }, now);
+      }
+      case "telegram/publish": {
+        const out = await engine.publish(body);
         return ok({ ok: out.ok, error: out.ok ? undefined : out.error }, now);
       }
       default:

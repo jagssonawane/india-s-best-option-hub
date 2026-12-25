@@ -69,6 +69,17 @@ describe("legacy proxy routes answering with a last saved copy", () => {
     expect(result.current.data?.allStocks).toHaveLength(1);
   });
 
+  it("useFnOStocks prefers a live broker to NSE's minutes-old list, and dates NSE's list by its own time", async () => {
+    const nse = { data: [{ symbol: "SBIN", lastPrice: 800, pChange: 1 }], cachedAt: SAVED_AT };
+    let dhan: unknown = { data: { stocks: [{ symbol: "SBIN", ltp: 801, changePercent: 1.1 }] }, meta: { source: "dhan", asOf: 5, stale: false } };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => json(String(input).includes("fno-quotes") ? dhan : nse)));
+    const withBroker = renderHook(() => useFnOStocks(), { wrapper: wrapper() });
+    await waitFor(() => expect(withBroker.result.current.data).toMatchObject({ source: "dhan", isLive: true }));
+    dhan = { data: null, meta: { source: "dhan", asOf: 5, stale: true, reason: "No Dhan keys" } };
+    const without = renderHook(() => useFnOStocks(), { wrapper: wrapper() });
+    await waitFor(() => expect(without.result.current.data).toMatchObject({ source: "nse", isLive: true, asOf: SAVED_AT }));
+  });
+
   it("useExpiryList names NSE when the Dhan expiry list is unavailable", async () => {
     const { result } = renderHook(() => useExpiryList("NIFTY"), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.data).toBeDefined());

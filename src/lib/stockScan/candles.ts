@@ -1,7 +1,8 @@
 /**
  * Candles for a whole list of stocks: from the proxy's database, and for stocks it does not have from the
- * `/api/yahoo-chart` route the charts use, in the proxy's background lane. Daily candles are kept in this browser's candle store until the next session,
- * so opening a scanner again does not download two years of prices again.
+ * `/api/yahoo-chart` route the charts use, in the proxy's background lane. Daily candles are kept in this browser's
+ * candle store until the next session, so opening a scanner again does not download two years of prices again.
+ * With `history` (backtests, replays), days missing in the database come from the TradingView scraper first.
  */
 import { proxyFetchJSON, SAMPLE_DATA_MODE, shouldTryProxy } from "@/lib/api/proxyClient";
 import { parseColumnarCandles } from "@/hooks/useChartData";
@@ -26,7 +27,7 @@ export interface SeriesResult {
   series: SeriesMap;
   /** Symbols without usable candles. */
   failed: string[];
-  source: "stored" | "yahoo" | "sample";
+  source: "stored" | "tradingview" | "yahoo" | "sample";
   asOf: number;
 }
 
@@ -35,6 +36,8 @@ export interface LoadOptions {
   interval: ScanInterval;
   from: string;
   to?: string;
+  /** Finished days only matter: fill every gap, TradingView (15 minutes late) before Yahoo. */
+  history?: boolean;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
 }
@@ -50,6 +53,10 @@ const STORED_BATCH = 15;
 /** Per worker: 20 requests a second in all, under the proxy's limit of 25 when it answers from its cache. */
 const MIN_REQUEST_MS = 300;
 const LIVE_CACHE_MS = 15 * 60_000;
+/** How many days back TradingView's 5,000 candles reach. */
+const TV_REACH_DAYS: Record<ScanInterval, number> = { D: 5000, "15": 280, "5": 90 };
+/** First year of the holiday calendar: before it, a holiday would look like a gap. */
+const CALENDAR_FROM = "2025-01-01";
 
 /** One candle per IST day: Yahoo can add a second, live one for today. */
 export function oneBarPerDay(bars: readonly Bar[]): Bar[] {
@@ -116,6 +123,51 @@ function writeDaily(symbol: string, bars: readonly Bar[]): void {
   }).catch(() => undefined); // no storage: the next visit downloads again
 }
 
+/** The days `bars` holds from the open to the close. */
+function wholeDays(bars: readonly Bar[], daily: boolean): Set<string> {
+  if (daily) return new Set(bars.map(barDay));
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  for (const b of bars) {
+    const day = barDay(b);
+    if (!first.has(day)) first.set(day, barMinute(b));
+    last.set(day, barMinute(b));
+  }
+  return new Set([...first].filter(([day, m]) => m < 570 && (last.get(day) ?? 0) >= 900).map(([day]) => day));
+}
+
+/** True when a finished trading day is missing that TradingView can still give. */
+export function hasGaps(bars: readonly Bar[], o: Pick<LoadOptions, "interval" | "from" | "to">, now = new Date()): boolean {
+  if (!bars.length) return true;
+  const daily = o.interval === "D";
+  const whole = wholeDays(bars, daily);
+  // Daily candles start at the listing; days before the first one do not exist.
+  const start = [o.from, CALENDAR_FROM, addCalendarDays(istDateString(now), -TV_REACH_DAYS[o.interval]), daily ? barDay(bars[0]) : ""].sort().pop() as string;
+  const end = [o.to ?? "9999", lastFinishedDay(now)].sort()[0];
+  for (let d = start; d <= end; d = addCalendarDays(d, 1)) if (isTradingDay(d) && !whole.has(d)) return true;
+  return false;
+}
+
+/** `bars` with the days it lacks, or has only a part of, taken from `extra`. */
+export function fillDays(bars: readonly Bar[], extra: readonly Bar[], daily: boolean): Bar[] {
+  const keep = wholeDays(bars, daily);
+  const have = new Set(bars.map(barDay));
+  const better = wholeDays(extra, daily);
+  const added = extra.filter((b) => !keep.has(barDay(b)) && (better.has(barDay(b)) || !have.has(barDay(b))));
+  const replaced = new Set(added.map(barDay));
+  return [...bars.filter((b) => !replaced.has(barDay(b))), ...added].sort((a, b) => a.time - b.time);
+}
+
+async function fetchTradingview(symbol: string, o: LoadOptions): Promise<Bar[]> {
+  const json = await proxyFetchJSON<{ data?: ColumnarCandlesDTO }>(
+    "/api/source-candles",
+    { source: "tradingview", symbol, interval: o.interval, fromDate: o.from, toDate: o.to ?? istDateString() },
+    { withDhan: false, signal: o.signal, timeoutMs: 50_000 },
+  );
+  const bars = parseColumnarCandles(json?.data).filter((b) => b.close > 0);
+  return o.interval === "D" ? oneBarPerDay(bars) : bars.filter((b) => barMinute(b) < 930);
+}
+
 async function fetchOne(symbol: string, o: LoadOptions): Promise<Bar[]> {
   const daily = o.interval === "D";
   if (daily) {
@@ -138,7 +190,7 @@ async function fetchOne(symbol: string, o: LoadOptions): Promise<Bar[]> {
 }
 
 /** The part of the list the database holds up to the last session asked for. */
-async function loadStored(o: LoadOptions, got: SeriesMap): Promise<void> {
+async function loadStored(o: LoadOptions, got: SeriesMap, partial: SeriesMap): Promise<void> {
   const to = o.to ?? istDateString();
   const needed = [to, o.interval === "D" ? lastFinishedDay() : istDateString()].sort()[0];
   const last = isTradingDay(needed) ? needed : previousTradingDay(needed);
@@ -151,7 +203,8 @@ async function loadStored(o: LoadOptions, got: SeriesMap): Promise<void> {
       off ||= !answer;
       for (const [symbol, columns] of Object.entries(answer ?? {})) {
         const bars = parseColumnarCandles(columns);
-        if (bars.length && barDay(bars[bars.length - 1]) >= last) got.set(symbol, bars);
+        if (o.history ? !hasGaps(bars, o) : bars.length && barDay(bars[bars.length - 1]) >= last) got.set(symbol, bars);
+        else partial.set(symbol, bars);
       }
       o.onProgress?.(got.size, o.symbols.length);
     }
@@ -164,16 +217,23 @@ export async function loadSeries(o: LoadOptions): Promise<SeriesResult> {
   const sample = (): SeriesResult => ({ series: sampleSeries(o), failed: [], source: "sample", asOf: Date.now() });
   if (SAMPLE_DATA_MODE || !shouldTryProxy()) return sample();
   const got = new Map<string, Bar[]>();
-  await loadStored(o, got);
+  const partial: SeriesMap = new Map();
+  await loadStored(o, got, partial);
   const stored = got.size;
+  let fromTv = 0;
   const queue = o.symbols.filter((s) => !got.has(s));
   let done = stored;
   const worker = async () => {
     for (let symbol = queue.shift(); symbol !== undefined; symbol = queue.shift()) {
       o.signal?.throwIfAborted();
       try {
-        const bars = await fetchOne(symbol, o);
+        const tv = o.history ? await fetchTradingview(symbol, o).catch(() => []) : [];
+        o.signal?.throwIfAborted();
+        const kept = o.history ? (partial.get(symbol) ?? []) : [];
+        const extra = tv.length ? tv : await fetchOne(symbol, o).catch(() => []);
+        const bars = kept.length ? fillDays(kept, extra, o.interval === "D") : extra;
         if (bars.length) got.set(symbol, bars);
+        if (tv.length) fromTv += 1;
       } catch {
         // Listed in `failed` below.
       }
@@ -186,14 +246,14 @@ export async function loadSeries(o: LoadOptions): Promise<SeriesResult> {
   o.signal?.throwIfAborted();
   if (got.size === 0) {
     if (!shouldTryProxy()) return sample();
-    throw new Error("Yahoo Finance returned no candles. Try again in a minute.");
+    throw new Error("No source returned candles. Try again in a minute.");
   }
   // In the list's order, not the order the answers came in.
   const series: SeriesMap = new Map(o.symbols.flatMap((s) => (got.has(s) ? [[s, got.get(s) as Bar[]]] : [])));
   return {
     series,
     failed: o.symbols.filter((s) => !series.has(s)),
-    source: stored * 2 >= got.size ? "stored" : "yahoo",
+    source: stored * 2 >= got.size ? "stored" : fromTv * 2 >= got.size - stored ? "tradingview" : "yahoo",
     asOf: Date.now(),
   };
 }

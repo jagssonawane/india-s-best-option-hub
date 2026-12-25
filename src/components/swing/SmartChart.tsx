@@ -1,0 +1,363 @@
+/** Candles with the smart-money layers and the backtested trades, drawn from the engine's reading. */
+import { useEffect, useRef } from "react";
+import {
+  CandlestickSeries,
+  ColorType,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  TickMarkType,
+  createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type IPrimitivePaneRenderer,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type ISeriesPrimitive,
+  type SeriesAttachedParameter,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
+import { StudyLayer } from "@/components/chart/studyLayer";
+import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
+import { breakLines, nearZones, stackTags, type Tag } from "./chartLevels";
+import { useInk, type Ink } from "./useCanvas";
+
+export type Layer = "ob" | "fvg" | "structure" | "liquidity" | "vwap" | "trades";
+export type Layers = Record<Layer, boolean>;
+
+const VISIBLE: Record<LabTf | "4h", number> = { "4h": 110, "1m": 150, "5m": 120, "15m": 110, "60m": 110, "1d": 85 };
+/** Free space right of the last candle, where the labels stand. */
+const gutter = (w: number) => (w < 520 ? 78 : 172);
+const AXIS_W = 66;
+const TAG_H = 17;
+const ist = (t: Time, o: Intl.DateTimeFormatOptions) => new Date(Number(t) * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
+const tick = (t: Time, type: TickMarkType) =>
+  ist(
+    t,
+    type === TickMarkType.Year
+      ? { year: "numeric" }
+      : type === TickMarkType.Month
+        ? { month: "short" }
+        : type === TickMarkType.DayOfMonth
+          ? { day: "numeric", month: "short" }
+          : { hour: "2-digit", minute: "2-digit", hour12: false },
+  );
+
+interface Scene {
+  data: Omit<LabChart, "tf"> & { tf: LabTf | "4h" };
+  layers: Layers;
+  /** Every level the engine found, not only those near the price. */
+  all: boolean;
+  trades: TradesAnswer | null;
+  hot: Trade | null;
+  ink: Ink;
+}
+
+/** Zones, trade boxes and a waiting setup's levels, painted by the chart itself so they move with it. */
+class Overlay implements ISeriesPrimitive<Time> {
+  scene: Scene | null = null;
+  private at: SeriesAttachedParameter<Time> | null = null;
+  attached(p: SeriesAttachedParameter<Time>) {
+    this.at = p;
+  }
+  detached() {
+    this.at = null;
+  }
+  show(scene: Scene) {
+    this.scene = scene;
+    this.at?.requestUpdate();
+  }
+  paneViews() {
+    return [
+      {
+        renderer: () => ({
+          draw: (target: Parameters<IPrimitivePaneRenderer["draw"]>[0]) =>
+            target.useMediaCoordinateSpace(({ context, mediaSize }) => this.paint(context, mediaSize.width, mediaSize.height)),
+        }),
+      },
+    ];
+  }
+  private paint(x: CanvasRenderingContext2D, w: number, h: number) {
+    if (!this.scene || !this.at) return;
+    const { data, layers, all, trades, hot, ink } = this.scene;
+    const { chart, series } = this.at;
+    const px = (t: number) => chart.timeScale().timeToCoordinate(t as UTCTimestamp);
+    const py = (p: number) => series.priceToCoordinate(p);
+    const short = w < 520;
+    const edge = w - gutter(w) + 8; // The label column starts here; zones and lines end here.
+    const tags: Tag[] = [];
+    x.font = "600 11px Inter, sans-serif";
+    x.textBaseline = "middle";
+    const line = (x1: number, y1: number, x2: number, y2: number, token: string, dash: number[] = [], width = 1) => {
+      x.setLineDash(dash);
+      x.strokeStyle = ink(token);
+      x.lineWidth = width;
+      x.beginPath();
+      x.moveTo(x1, y1);
+      x.lineTo(x2, y2);
+      x.stroke();
+      x.setLineDash([]);
+    };
+    const level = (price: number | null | undefined, from: number, token: string, text: string, dash: number[], strong = false) => {
+      const y = price === null || price === undefined ? null : py(price);
+      if (y === null) return;
+      line(Math.min(from, edge), y, edge, y, token, dash, strong ? 1.5 : 1);
+      tags.push({ y, text: short ? text : `${text} ${price}`, token, strong });
+    };
+
+    const read = data.read;
+    const zones = (list: Zone[] | undefined, kind: string, token: (z: Zone) => string) => {
+      for (const z of all ? (list ?? []) : nearZones(list ?? [])) {
+        const a = Math.max(0, px(z.time) ?? 0);
+        const y1 = py(z.hi);
+        const y2 = py(z.lo);
+        if (y1 === null || y2 === null) continue;
+        const used = z.tested || z.status === "touched, not filled"; // Price has been back once: a weaker level.
+        x.fillStyle = ink(token(z), used ? 0.1 : 0.2);
+        x.fillRect(a, y1, Math.max(0, edge - a), Math.max(2, y2 - y1));
+        x.fillStyle = ink(token(z), used ? 0.5 : 1);
+        x.fillRect(a, y1, a < edge ? 2 : 0, Math.max(2, y2 - y1));
+        tags.push({ y: (y1 + y2) / 2, text: short ? kind : `${kind} ${z.lo}–${z.hi}`, token: token(z) });
+      }
+    };
+    if (layers.fvg) zones(read?.chart.fvgs, "FVG", () => "zone");
+    if (layers.ob) zones(read?.chart.obs, "OB", (z) => (z.dir > 0 ? "up" : "down"));
+
+    if (layers.structure) {
+      const placed: { a: number; b: number; y: number }[] = [];
+      for (const e of breakLines(data.candles, read?.chart.events, all ? 40 : 6).reverse()) {
+        const a = px(e.from);
+        const b = px(e.to);
+        const y = py(e.level);
+        if (a === null || b === null || y === null || b < 0 || a > w) continue;
+        const token = e.dir === "bull" ? "up" : "down";
+        const turn = e.type !== "BOS";
+        line(a, y, b, y, token, turn ? [] : [4, 3], turn ? 1.8 : 1.2);
+        // The newest names go first; an older one that would cover them stays a bare line.
+        const half = x.measureText(e.type).width / 2;
+        const mid = (a + b) / 2;
+        const ty = y + (e.dir === "bull" ? -8 : 9);
+        if (placed.some((p) => mid - half < p.b + 4 && mid + half > p.a - 4 && Math.abs(p.y - ty) < 13)) continue;
+        placed.push({ a: mid - half, b: mid + half, y: ty });
+        x.lineWidth = 3;
+        x.strokeStyle = ink("card");
+        x.strokeText(e.type, mid - half, ty);
+        x.fillStyle = ink(token);
+        x.fillText(e.type, mid - half, ty);
+      }
+    }
+
+    const lq = read?.liquidity;
+    if (layers.liquidity && lq) {
+      const from = Math.max(0, edge - (w - gutter(w)) * 0.35);
+      level(lq.pdh, from, "gold", "PDH", [2, 3]);
+      level(lq.pdl, from, "gold", "PDL", [2, 3]);
+      // On daily candles the opening range is only today's high and low.
+      if (data.tf !== "1d") {
+        level(lq.or_hi, from, "muted", short ? "ORH" : "Open range", [2, 3]);
+        level(lq.or_lo, from, "muted", short ? "ORL" : "Open range", [2, 3]);
+      }
+    }
+
+    if (layers.trades && trades?.sym === data.sym) {
+      const from = (price: number, base: number) => {
+        const p = (price / base - 1) * 100;
+        return `${p > 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%`;
+      };
+      const st = trades.state;
+      if (st?.state === "FORMING") {
+        const mid = Math.max(0, edge - (w - gutter(w)) * 0.35);
+        level(st.trigger, mid, "blue", "Buy above", [6, 4], true);
+        level(st.stop, mid, "down", "Stop", [6, 4], true);
+        level(st.target, mid, "up", "Target", [6, 4], true);
+      }
+      const lastBar = data.candles[data.candles.length - 1];
+      for (const t of trades.trades) {
+        const open = t.status !== "CLOSED";
+        const a = t.status === "SIGNAL" && lastBar ? px(lastBar.time) : px(t.t_in);
+        const end = open ? edge : t.t_out === undefined ? null : px(t.t_out);
+        const yE = py(t.p_in);
+        const yS = py(t.stop);
+        if (a === null || end === null || yE === null || yS === null) continue;
+        const b = open ? Math.max(a, end) : Math.max(a + 6, end);
+        if (!open && (b < 0 || a > w)) continue;
+        const yT = t.target === null ? null : py(t.target);
+        const won = (t.R ?? 0) > 0;
+        const token = open ? "blue" : won ? "up" : "down";
+        // A finished trade is a path and its result; its box shows while its row is pointed at.
+        if (open || hot === t) {
+          if (yT !== null) {
+            x.fillStyle = ink("up", 0.16);
+            x.fillRect(a, Math.min(yE, yT), b - a, Math.abs(yT - yE));
+          }
+          x.fillStyle = ink("down", 0.16);
+          x.fillRect(a, Math.min(yE, yS), b - a, Math.abs(yS - yE));
+        }
+        if (open) {
+          level(t.p_in, a, "blue", t.side > 0 ? "Buy" : "Sell", [], true);
+          level(t.stop, a, "down", short ? "Stop" : `Stop ${from(t.stop, t.p_in)}`, [], true);
+          level(t.target, a, "up", short || t.target === null ? "Target" : `Target ${from(t.target, t.p_in)}`, [], true);
+          continue;
+        }
+        const yX = t.p_out === undefined ? null : py(t.p_out);
+        if (yX === null) continue;
+        line(a, yE, b, yX, token, [3, 3], hot === t ? 2.2 : 1.4);
+        const text = `${t.side > 0 ? "" : "Short "}${won ? "+" : ""}${t.R}R${hot === t && t.pct !== undefined ? ` · ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}`;
+        const tw = x.measureText(text).width + 10;
+        const left = Math.max(2, Math.min(b - tw / 2, w - tw - 2));
+        const top = Math.max(2, Math.min(h - TAG_H - 2, yX + (won === t.side > 0 ? -TAG_H - 14 : 14)));
+        x.fillStyle = ink(token);
+        x.fillRect(left, top, tw, TAG_H - 1);
+        x.fillStyle = ink("card");
+        x.fillText(text, left + 5, top + TAG_H / 2);
+      }
+    }
+
+    for (const t of stackTags(tags, h, TAG_H)) {
+      const left = edge + 12;
+      if (Math.abs(t.at - t.y) > 1 || !t.strong) line(edge, t.y, left, t.at, t.token);
+      else line(edge, t.y, left, t.y, t.token);
+      const tw = Math.min(x.measureText(t.text).width + 10, w - left - 1);
+      x.fillStyle = ink(t.strong ? t.token : "card");
+      x.fillRect(left, t.at - TAG_H / 2 + 0.5, tw, TAG_H - 1);
+      x.fillStyle = ink(t.strong ? "card" : t.token);
+      x.fillText(t.text, left + 5, t.at + 0.5, w - left - 8);
+    }
+  }
+}
+
+/** Prices of a waiting or running trade: the price scale always keeps them in view. */
+function livePrices(s: Scene | null): number[] {
+  if (!s?.layers.trades || s.trades?.sym !== s.data.sym) return [];
+  const st = s.trades.state;
+  return [...s.trades.trades.filter((t) => t.status !== "CLOSED").flatMap((t) => [t.stop, t.target, t.p_in]), ...(st?.state === "FORMING" ? [st.stop, st.target] : [])].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+}
+
+export interface SmartChartProps extends Omit<Scene, "ink"> {
+  /** The candle being formed, from the newest price. */
+  live: Candle | null;
+  studies: Studies;
+  /** Decimals of a price, when not the two of a rupee. */
+  digits?: number;
+  /** Bring this trade into view. */
+  goTo: Trade | null;
+}
+
+export function SmartChart({ data, layers, all, trades, hot, live, goTo, studies, digits = 2 }: SmartChartProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const ink = useInk();
+  const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
+
+  useEffect(() => {
+    if (!box.current) return;
+    const chart = createChart(box.current, {
+      autoSize: true,
+      timeScale: { timeVisible: true, tickMarkFormatter: tick },
+      crosshair: { mode: 0 },
+      localization: { timeFormatter: (t: Time) => ist(t, { day: "2-digit", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" }) },
+    });
+    const overlay = new Overlay();
+    const candles = chart.addSeries(CandlestickSeries, {
+      borderVisible: false,
+      autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } | null } | null) => {
+        const r = original();
+        const extra = livePrices(overlay.scene);
+        if (!r?.priceRange || !extra.length) return r;
+        return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...extra), maxValue: Math.max(r.priceRange.maxValue, ...extra) } };
+      },
+    });
+    candles.attachPrimitive(overlay);
+    const volume = chart.addSeries(HistogramSeries, { priceScaleId: "volume", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false });
+    volume.priceScale().applyOptions({ scaleMargins: { top: 0.87, bottom: 0 } });
+    chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.06, bottom: 0.15 } });
+    const vwap = chart.addSeries(LineSeries, { lineWidth: 1, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false });
+    api.current = { chart, candles, vwap, marks: createSeriesMarkers(candles, []), lines: new StudyLayer(chart, candles), overlay, volume };
+    return () => {
+      api.current = null;
+      chart.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    a.chart.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: ink("card") }, textColor: ink("muted"), fontFamily: "Inter, system-ui, sans-serif", fontSize: 11 },
+      grid: { vertLines: { visible: false }, horzLines: { color: ink("line") } },
+      timeScale: { borderColor: ink("line") },
+      rightPriceScale: { borderColor: ink("line") },
+    });
+    a.candles.applyOptions({ upColor: ink("up"), wickUpColor: ink("up"), downColor: ink("down"), wickDownColor: ink("down") });
+    a.vwap.applyOptions({ color: ink("blue") });
+  }, [ink]);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    a.candles.setData(data.candles.map(({ time, open, high, low, close }) => ({ time: time as UTCTimestamp, open, high, low, close })));
+    a.volume.setData(
+      data.candles.flatMap((c) => (c.volume ? [{ time: c.time as UTCTimestamp, value: c.volume, color: ink(c.close >= c.open ? "up" : "down", 0.35) }] : [])),
+    );
+    a.candles.applyOptions({ priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits } });
+    a.chart.priceScale("right").applyOptions({ autoScale: true });
+  }, [data, ink, digits]);
+
+  // VWAP is the engine's own layer here. The previous day comes from the engine too: these candles may not reach back to its start.
+  useEffect(() => {
+    const lq = data.read?.liquidity;
+    const pivots = studies.pivots ? pivotLevels({ high: lq?.pdh ?? undefined, low: lq?.pdl ?? undefined, close: lq?.pdc ?? undefined }) : [];
+    api.current?.lines.show(studyLines(data.candles, { ...studies, vwap: false }, String), pivots, { ema50: ink("gold"), ema200: ink("zone"), bb: ink("muted"), vwap: ink("blue"), pivots: ink("ink2") }, digits);
+  }, [data, studies, ink, digits]);
+
+  // A refresh of the same chart must not move the view the reader chose.
+  useEffect(() => {
+    const n = data.candles.length;
+    const w = Math.max(200, (box.current?.clientWidth ?? 0) - AXIS_W);
+    const bars = Math.min(n, w < 520 ? 60 : VISIBLE[data.tf]);
+    api.current?.chart.timeScale().setVisibleLogicalRange({ from: n - bars, to: n + (bars * gutter(w)) / (w - gutter(w)) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.sym, data.tf]);
+
+  useEffect(() => {
+    const last = data.candles[data.candles.length - 1];
+    if (live && last && live.time >= last.time) api.current?.candles.update({ time: live.time as UTCTimestamp, open: live.open, high: live.high, low: live.low, close: live.close });
+  }, [live, data]);
+
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    a.overlay.show({ data, layers, all, trades, hot, ink });
+    const read = data.read?.chart;
+    a.vwap.setData(layers.vwap ? (read?.vwap ?? []).map((v) => ({ time: v.time as UTCTimestamp, value: v.value })) : []);
+    const have = new Set(data.candles.map((c) => c.time));
+    const marks: SeriesMarker<Time>[] = [];
+    if (layers.trades && trades?.sym === data.sym)
+      for (const t of trades.trades) {
+        const long = t.side > 0;
+        if (have.has(t.t_in)) marks.push({ time: t.t_in as UTCTimestamp, position: long ? "belowBar" : "aboveBar", color: ink("blue"), shape: long ? "arrowUp" : "arrowDown" });
+        if (t.status === "CLOSED" && t.t_out !== undefined && have.has(t.t_out))
+          marks.push({ time: t.t_out as UTCTimestamp, position: long ? "aboveBar" : "belowBar", color: ink((t.R ?? 0) > 0 ? "up" : "down"), shape: "circle" });
+      }
+    a.marks.setMarkers(marks.sort((p, q) => Number(p.time) - Number(q.time)));
+  }, [data, layers, all, trades, hot, ink]);
+
+  useEffect(() => {
+    if (!goTo) return;
+    const k = data.candles.findIndex((c) => c.time >= goTo.t_in);
+    if (k < 0) return;
+    // Near the newest candle the label column needs its room again.
+    const w = Math.max(200, (box.current?.clientWidth ?? 0) - AXIS_W);
+    const n = data.candles.length;
+    const to = k + 60 < n ? k + 60 : n + ((n - k + 60) * gutter(w)) / (w - gutter(w));
+    api.current?.chart.timeScale().setVisibleLogicalRange({ from: k - 60, to });
+    // Only when a trade is picked: a refresh must not jump back to it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo]);
+
+  return <div ref={box} role="group" aria-label={`${data.sym} candles, ${data.tf}`} className="absolute inset-0" />;
+}

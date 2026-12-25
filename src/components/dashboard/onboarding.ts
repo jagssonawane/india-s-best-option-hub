@@ -45,7 +45,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     id: "learn",
     title: "Learn as you go",
-    body: "Every metric has an info icon with the formula and an Indian example. The Learn hub, by NISMExams.com, walks through options from the basics to Greeks and expiry-day risk.",
+    body: "The Tour button beside a page's title explains each section: what it is for, how it helps and what to read it with. Every metric has an info icon with the formula and an Indian example. The Learn hub, by NISMExams.com, walks through options from the basics to Greeks and expiry-day risk.",
     to: "/learn",
     cta: "Open Learn",
   },

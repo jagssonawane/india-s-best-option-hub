@@ -16,20 +16,14 @@ export interface MarketScanProps {
   onSelect: (symbol: string) => void;
 }
 
-/** Build-up scanner and top movers across F&O stocks (near-month futures, end of day). */
+/** Build-up scanner and top movers across F&O stocks (end of day). */
 export function MarketScan({ mode, overview, stocks, onSelect }: MarketScanProps) {
   const stockSet = useMemo(() => new Set(stocks), [stocks]);
   const snapshots = useMemo(() => overview?.snapshots ?? [], [overview]);
-  // Near monthly expiry from any stock in the overview (stock futures share one monthly expiry).
-  const expiry = useMemo(
-    () => snapshots.find((s) => stockSet.has(s.symbol) && s.latest?.contracts[0])?.latest?.contracts[0]?.expiry ?? null,
-    [snapshots, stockSet],
-  );
   const lots = useLotSizes(mode !== null && mode !== "sample");
   const scan = useFuturesScan({
     mode,
     date: overview?.asOfDate ?? null,
-    expiry,
     snapshots,
     stocks: stockSet,
     lots: lots.data,
@@ -42,7 +36,7 @@ export function MarketScan({ mode, overview, stocks, onSelect }: MarketScanProps
     ) : null;
   const note =
     coverage === "market"
-      ? `${formatNumberIN(rows.length)} stock futures, near month, ${scan.data?.date ? formatDateIST(scan.data.date) : ""} against the session before.`
+      ? `${formatNumberIN(rows.length)} stock futures, ${scan.data?.date ? formatDateIST(scan.data.date) : ""} against the session before.`
       : coverage === "overview"
         ? `The whole-market file could not be loaded, so this covers only the ${formatNumberIN(rows.length)} stocks in the overview.`
         : coverage === "sample"
@@ -59,7 +53,7 @@ export function MarketScan({ mode, overview, stocks, onSelect }: MarketScanProps
           <PanelHeader
             title="Build-up scanner"
             icon={<Layers className="h-4 w-4 text-primary-ink" aria-hidden="true" />}
-            help="Near-month stock futures. Price up with OI up is long build-up; price down with OI up is short build-up; price up with OI down is short covering; price down with OI down is long unwinding. Moves inside ±0.05% count as neutral."
+            help="Near-month price against the open interest of all expiries, so positions rolled to the next month do not count as closed. Price up with OI up is long build-up; price down with OI up is short build-up; price up with OI down is short covering; price down with OI down is long unwinding. Moves inside ±0.05% count as neutral."
           >
             {derived}
           </PanelHeader>
@@ -83,7 +77,7 @@ export function MarketScan({ mode, overview, stocks, onSelect }: MarketScanProps
             <PanelHeader
               title="Top movers by OI change"
               icon={<Activity className="h-4 w-4 text-primary-ink" aria-hidden="true" />}
-              help="Near-month futures OI change against the previous session, percent."
+              help="Futures OI change of all expiries against the previous session, percent."
             />
             {scan.isLoading || !mode ? (
               <Skeleton className="m-4 h-40" />

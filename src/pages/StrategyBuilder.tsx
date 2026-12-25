@@ -1,3 +1,4 @@
+import { whileTrading } from "@/lib/marketData/policy";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
@@ -27,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { isMacPlatform } from "@/hooks/useKeyboardShortcuts";
-import { buildSampleChainData, isLiveSession, useExpiryList, useLiveIndices, useLiveOptionChain } from "@/hooks/useMarketData";
+import { buildSampleChainData, useExpiryList, useLiveIndices, useLiveOptionChain } from "@/hooks/useMarketData";
 import { fetchLiveOptionChain } from "@/lib/marketApi";
 import type { OptionData } from "@/lib/mockData";
 import {
@@ -368,7 +369,7 @@ export default function StrategyBuilder() {
       queryKey: ["sb-chain", symbol, e],
       queryFn: () => fetchChainFor(symbol, e),
       staleTime: 15_000,
-      refetchInterval: isLiveSession() ? 30_000 : 300_000,
+      refetchInterval: whileTrading(30_000),
       retry: 0,
     })),
   });

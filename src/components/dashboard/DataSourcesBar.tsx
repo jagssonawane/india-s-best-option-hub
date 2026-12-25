@@ -3,15 +3,17 @@
  * the status and detail of each feed. Replaces the old always-visible row of pulsing chips.
  */
 import type { ReactNode } from "react";
-import { Activity, Globe, Radio, TrendingUp, Zap } from "lucide-react";
+import { Activity, Globe, LineChart, Radio, TrendingUp, Zap } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAllIndices, useFnOStocks, useLiveOptionChain, useProxyHealth } from "@/hooks/useMarketData";
-import { useWebSocketStatus, useWebSocketVix } from "@/hooks/useWebSocket";
+import { useFeedStatus, useWebSocketStatus, useWebSocketVix } from "@/hooks/useWebSocket";
+import { getZerodhaFeedCredentials } from "@/lib/brokerConfig";
+import { tradingViewStatus, zerodhaStatus } from "@/lib/marketData/sourceStatus";
 import { formatNumberIN } from "@/lib/options";
 import { cn } from "@/lib/utils";
 
-type FeedState = "live" | "degraded" | "offline";
+type FeedState = "live" | "degraded" | "idle" | "offline";
 
 interface SourceStatus {
   name: string;
@@ -20,9 +22,9 @@ interface SourceStatus {
   detail: string;
 }
 
-const DOT: Record<FeedState, string> = { live: "bg-bullish", degraded: "bg-warning", offline: "bg-bearish" };
-const TEXT: Record<FeedState, string> = { live: "text-bullish", degraded: "text-warning", offline: "text-bearish" };
-const LABEL: Record<FeedState, string> = { live: "Connected", degraded: "Partial", offline: "Offline" };
+const DOT: Record<FeedState, string> = { live: "bg-bullish", degraded: "bg-warning", idle: "bg-muted-foreground/50", offline: "bg-bearish" };
+const TEXT: Record<FeedState, string> = { live: "text-bullish", degraded: "text-warning", idle: "text-muted-foreground", offline: "text-bearish" };
+const LABEL: Record<FeedState, string> = { live: "Connected", degraded: "Partial", idle: "Waiting", offline: "Offline" };
 
 export function DataSourcesBar() {
   const { data: health } = useProxyHealth();
@@ -31,6 +33,15 @@ export function DataSourcesBar() {
   const { data: niftyOC } = useLiveOptionChain("NIFTY");
   const wsConnected = useWebSocketStatus();
   const { vix: wsVix } = useWebSocketVix();
+
+  const feed = useFeedStatus();
+  const kite = zerodhaStatus({
+    hasKeys: !!getZerodhaFeedCredentials() || health?.sources?.zerodha === true,
+    feedConnected: !!feed.zerodhaConnected,
+    feedMessage: feed.zerodhaMessage,
+    upstream: health?.upstreams?.zerodha,
+  });
+  const tv = tradingViewStatus(health?.upstreams?.tradingview);
 
   const dhanConfigured = health?.sources?.dhan === true;
   const dhanWS = health?.websocket?.dhanConnected === true;
@@ -41,15 +52,21 @@ export function DataSourcesBar() {
   const nseParts = [
     allIndices?.isLive ? "Indices and sectors" : null,
     fnoLive ? `${formatNumberIN(nStocks)} F&O stocks` : null,
-    ocSource === "nse" ? (allIndices?.isLive ? "option chain fallback" : "Option chain (Dhan unavailable)") : null,
+    ocSource === "nse" ? (allIndices?.isLive ? "option chain fallback" : "Option chain (no broker connected)") : null,
   ].filter((p): p is string => p !== null);
 
   const sources: SourceStatus[] = [
     {
+      name: "Zerodha",
+      icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />,
+      status: kite.state,
+      detail: kite.detail,
+    },
+    {
       name: "Dhan API",
       icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />,
       status: dhanConfigured ? (ocSource === "dhan" ? "live" : dhanWS ? "degraded" : "offline") : "offline",
-      detail: !dhanConfigured ? "No credentials configured on the proxy" : ocSource === "dhan" ? "Primary option chain source" : dhanWS ? "WebSocket only" : "Configured but not responding",
+      detail: !dhanConfigured ? "No credentials configured on the proxy" : ocSource === "dhan" ? "Option chain source" : dhanWS ? "WebSocket only" : "Configured but not responding",
     },
     {
       name: "Dhan WebSocket",
@@ -71,7 +88,13 @@ export function DataSourcesBar() {
       name: "NSE",
       icon: <Globe className="h-3.5 w-3.5" aria-hidden="true" />,
       status: allIndices?.isLive || ocSource === "nse" || fnoLive ? "live" : "offline",
-      detail: nseParts.length > 0 ? nseParts.join(" · ") : fnoSource === "nse" ? `Last saved copy · ${formatNumberIN(nStocks)} F&O stocks` : "No response",
+      detail: nseParts.length > 0 ? `${nseParts.join(" · ")}${allIndices?.isLive || fnoLive ? " · 1 to 3 min late" : ""}` : fnoSource === "nse" ? `Last saved copy · ${formatNumberIN(nStocks)} F&O stocks` : "No response",
+    },
+    {
+      name: "TradingView",
+      icon: <LineChart className="h-3.5 w-3.5" aria-hidden="true" />,
+      status: tv.state,
+      detail: tv.detail,
     },
     {
       name: "India VIX",

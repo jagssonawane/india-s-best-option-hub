@@ -26,7 +26,7 @@ export function MostActiveFnO() {
   const q = useDashFno();
   const d = useDensityClasses();
   const rows = q.data?.mostActive ?? [];
-  const hasOI = q.data?.source === "nse" || q.data?.source === "database" || q.data?.source === "sample";
+  const hasOI = rows.some((s) => s.oi > 0);
   const status = statusFrom({ isLoading: q.isLoading, isError: q.isError, hasData: rows.length > 0, source: q.data?.source, stale: q.data?.stale, isLive: q.data?.isLive });
 
   return (
@@ -88,7 +88,7 @@ export function MostActiveFnO() {
             </tbody>
           </table>
         </ScrollRegion>
-        <p className="px-4 py-2 text-body-sm text-muted-foreground">Volume and OI are in shares. Buildup compares today's price change with the OI change.</p>
+        <p className="px-4 py-2 text-body-sm text-muted-foreground">{hasOI ? "Volume and OI are in shares. Buildup compares today's price change with the OI change." : "Volume is in shares."}</p>
       </DataState>
     </Card>
   );

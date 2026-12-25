@@ -53,6 +53,7 @@ Reliability behaviour:
 - In-memory LRU cache (600 entries) with per-route TTLs.
 - `429` responses honour `Retry-After`; while blocked the proxy serves the last good copy with `stale: true`.
 - If `www.nseindia.com` answers `403` (Akamai bot block), times out or refuses the connection, NSE API calls back off for 60 s and queued NSE calls fail at once (before, each waited out its own 8–15 s timeouts, up to about 45 s per call, which delayed every Dhan fallback behind it). NSE archive files (`nsearchives.nseindia.com`) keep working.
+- NSE's two MCP servers are called directly as JSON-RPC (`server/lib/nseMcp.mjs`; `services/market-lab/sx/nse.py` in the swing engine): `https://mcp.nseindia.in/cmmkt/mcp` (live) and `https://mcp.nseindia.in/bhavcopy/cm/mcp` (daily files, five years). No sign-in. Cash market only: option chains, OI, participant data, FII/DII, bans, holidays, events and filings still come from NSE's website and daily files. Daily share prices there are not adjusted for splits, so charts keep their other sources. The Rust proxy does not use them yet.
 - Last-good copies are written atomically to `.cache/` (18 h for live data, 14 days for dated archive files) and reloaded on start using the key stored inside each file.
 
 ## The envelope
@@ -135,7 +136,7 @@ Array<{ symbol: string; mwplPct: number; mwpl?: number; oi?: number; limitNextDa
 `mwplPct = oi / mwpl × 100`. A stock enters the ban at 95 %.
 
 ### `GET /api/x/vix-history?days=`
-Source: NSE `/api/historical/vixhistory` (chunks of 365 days); falls back to Yahoo `^INDIAVIX` (then `meta.source = "yahoo"`). `days` 5–730, default 365.
+Source: NSE's bhavcopy MCP server (`get_index_history`, one year a call); falls back to Yahoo `^INDIAVIX` (then `meta.source = "yahoo"`). `days` 5–730, default 365.
 ```ts
 Array<{ date: string; close: number; open?: number; high?: number; low?: number }>
 ```
@@ -164,8 +165,8 @@ Array<{
 }>
 ```
 
-### `GET /api/x/bhavcopy-fo?date=&symbol=&expiry=`
-Source: UDiFF F&O bhavcopy `content/fo/BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv.zip`. Omit `date` for the latest file. Filter with `symbol` (recommended: the full file is about 50,000 rows) and `expiry`.
+### `GET /api/x/bhavcopy-fo?date=&symbol=&expiry=&type=`
+Source: UDiFF F&O bhavcopy `content/fo/BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv.zip`. Omit `date` for the latest file. Filter with `symbol` (recommended: the full file is about 50,000 rows), `expiry` and `type=FUT` (futures only).
 ```ts
 Array<{
   symbol: string; expiry: string; strike: number /* 0 for futures */; type: "CE" | "PE" | "FUT";
@@ -302,14 +303,22 @@ Errors use the envelope with `data: null`, a `code` and `meta.reason`. Shown in 
 | `GET /api/dhan-proxy?endpoint=option-chain&symbol=&expiry=` | Dhan chain. Empty chains are errors, not "success". On failure: last-good copy with `stale: true, afterHours: true, cachedAt`, else `502 { status: "error", reason }` so the client falls back to NSE. |
 | `GET /api/dhan-proxy?endpoint=expiry-list&symbol=` | `UnderlyingSeg: IDX_I`. ISO dates. |
 | `GET /api/dhan-proxy?endpoint=ltp&symbol=` | Index LTP. |
+| `GET /api/dhan-proxy?endpoint=trade-history&from=&to=&page=` | Past Dhan trades with their charges, pages from 0. |
 | `GET /api/dhan-proxy?endpoint=instruments` | Dhan scrip master, parsed (NSE_EQ, NSE_FNO, IDX_I, BSE_FNO). Cache 1 h. |
 | `GET /api/dhan-proxy?endpoint=historical&securityId=&exchangeSegment=&instrument=&interval=&fromDate=&toDate=` | Intraday ranges clamped to 90 days. |
 | `/api/nse-proxy` with `NSE_SITE=off` | www.nseindia.com is never called: saved copies, else 502. The daily files on nsearchives.nseindia.com are still read. |
 | `GET /api/nse-proxy?endpoint=option-chain&symbol=&expiry=` | option-chain-v3 for one expiry, normalised to the legacy `{ records: { expiryDates, data, underlyingValue }, filtered }` shape; legacy endpoint as fallback. Stale copies carry `stale: true, cachedAt`. |
-| `GET /api/nse-proxy?endpoint=indices\|market-status\|equity-derivatives\|market-data-pre-open\|fii-dii` | Raw NSE JSON. |
+| `GET /api/nse-proxy?endpoint=indices\|equity-derivatives` | From NSE's live MCP server, in the shape of NSE's website JSON, without advances/declines, industry or OI. Refreshed every minute by NSE, 1 to 3 minutes behind; `cachedAt` is the time of the data, `stale: true` when it is over 10 minutes old in the session. After the close, shares get the official close once the daily file is out. |
+| `GET /api/nse-proxy?endpoint=market-status\|market-data-pre-open\|fii-dii` | Raw NSE website JSON. |
+| `GET /api/source-candles?source=zerodha\|<broker>\|tradingview&symbol=&interval=&fromDate=&toDate=` | Candles from Zerodha (`x-broker-credentials` header or `.env` keys), any other broker that offers history (header only), or the tradingview-scraper container (about 15 minutes late). Intervals 1, 5, 15, 60, D. Same columns as `/api/yahoo-chart`. |
+| `GET /api/swing/<route>` | Swing engine answers, unchanged: `status`, `sm/live`, `sm/chart`, `sm/quote`, `research`, `lab/trades`, `lab/swing`, `lab/summary`, `lab/journal`, `horizon`, `sector`, `stock`, `search`, `tick`. Other routes and unknown parameters are refused. `503` with reason `swing-engine-off` when the engine is not running. |
+| `GET /api/desk/<route>` | Desk service answers: `screen`, `company`, `ai/scan`, `ai/review`, `fx/screen`, `fx/chart`, `fx/live` (newest price and last two candles from MetaTrader), `fx/trades`, `fx/market`, `fx/pair`, `fx/bridge`, `fx/sync`, `backtest`, `strategies`, `ict`, `sectors` |
+| `POST /api/desk/strategies` | Save one of your own strategies, or `{ remove: id }`. Trusted clients only |
+| `GET /api/x/forex-calendar` | Major and medium events of the week from Forex Factory's public feed, cached an hour |
 | `GET /api/yahoo-chart?symbol=&interval=&fromDate=&toDate=&priority=` | Yahoo candles; dates are IST calendar days. `priority=background` (stock scans) waits behind chart requests; default `focus`. |
 | `GET /api/test-connection` | Checks the Dhan keys (expiry list for NIFTY). |
 | `GET /health` | See below. |
+| `GET /api/x/service-health?check=1` | Services behind the proxy, checked every 15 minutes: `{ proxy: { version, startedAt }, checkedAt, nextCheckAt, intervalMs, services: [{ id, name, use, where, status ("up"\|"down"\|"unknown"\|"off"), since, error }] }`. `since` is when the status was first seen since the proxy started. `check=1` checks now, at most every 10 seconds. Node proxy only. |
 
 ### `/health`
 ```ts
@@ -356,6 +365,8 @@ loopback; JSON bodies up to 256 KB. The Rust proxy answers `501 {code: "ENGINE_N
 | `POST /api/x/engine/paper` | Sync paper positions with SL or target and open LIMIT orders; the reply carries pending server fills to acknowledge. |
 | `POST /api/x/engine/scanners` | NK F&O Screener alerts: `{ r1r3, fire, require, level: "r1"\|"r2", symbols (max 250), sectors }`. |
 | `POST /api/x/engine/hub` | Change part of the notification settings: `{ types: { <type>: { telegram, webhook } }, scans: { r1r3\|fire: { startAt ("09:30"\|"10:15" to "15:00"), every (5, 15, 30, 60) } }, strikes, rotation, backtests, eveningAt ("16:00" to "23:59"), chats: [on, …] }`. Types: `alerts`, `paper`, `health`, `options`, `evening`, and for each scanner `r1r3_` or `fire_` with `list`, `signals`, `outcomes`, `update`, `warnings`, `summary`. |
+| `POST /api/x/engine/holdings` | `{ symbols, isins }` (up to 1000): name, sector, last two closes, high of 31 Jan 2018, splits and dividends of each stock. Changes nothing. |
+| `POST /api/x/engine/stock-alerts` | `{ alerts: [{ id, symbol, kind: "above"\|"below"\|"move"\|"date", value, note, enabled }] }` (up to 100): replaces the alerts on portfolio stocks. |
 | `POST /api/x/engine/backtests` | `{ title, summary }`: a finished backtest, kept for the next evening message (last 20). |
 | `GET /api/x/engine/status` | On/off, last sync, rule counts, market state, last check, masked Telegram status. |
 | `GET /api/x/engine/records?scanner=&level=&require=&from=&to=` | Daily record from ClickHouse, 186 days at most: `{ days: [{ day, complete }], rows: [{ row, first, seenAt }], error }`. `first` is the signal as first seen live. |

@@ -21,13 +21,25 @@ import type { AlertRule, ChannelSettings } from "./types";
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
 
 export type ScanMessage = "list" | "signals" | "outcomes" | "update" | "warnings" | "summary";
-export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening";
+export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening" | "ict_fx" | "ict_swing" | "portfolio";
+
+/** An alert on a stock of the portfolio (server/engine/stockAlerts.mjs). `value` is a price, a percentage or, for a date, yyyy-mm-dd. */
+export interface StockAlert {
+  id: string;
+  symbol: string;
+  kind: "above" | "below" | "move" | "date";
+  value: number | string;
+  enabled: boolean;
+  note: string;
+}
 
 export interface HubSettings {
-  types: Record<NotifyType, { telegram: boolean; webhook: boolean }>;
+  types: Record<NotifyType, { telegram: boolean; webhook: boolean; /** A bot id; absent or "" is every bot. */ bot?: string }>;
   /** When each scanner starts (IST, "09:30") and how often its update comes (minutes). */
   scans: Record<"r1r3" | "fire", { startAt: string; every: number }>;
   strikes: boolean;
+  /** Chart pictures with signals and follow-ups. Absent on older proxies. */
+  pictures?: boolean;
   rotation: boolean;
   backtests: boolean;
   eveningAt: string;
@@ -35,7 +47,7 @@ export interface HubSettings {
 /** Any part of the settings; `chats` switches the saved Telegram chats, in their order. */
 export type HubPatch = Partial<Omit<HubSettings, "types" | "scans">> & {
   scans?: Partial<Record<"r1r3" | "fire", { startAt?: string; every?: number }>>;
-  types?: Partial<Record<NotifyType, { telegram?: boolean; webhook?: boolean }>>;
+  types?: Partial<Record<NotifyType, { telegram?: boolean; webhook?: boolean; bot?: string }>>;
   chats?: boolean[];
 };
 
@@ -52,7 +64,8 @@ export type CandleStatus =
       total: number;
       lastRunAt: number | null;
       lastLiveAt: number | null;
-      liveSource: "zerodha" | "yahoo" | null;
+      /** A broker id, "yahoo" or "tradingview". */
+      liveSource: string | null;
       zerodha: boolean;
       /** Days of single stocks no source could complete. */
       open: number;
@@ -72,6 +85,19 @@ export interface ScanRecords {
   rows: ScanRecord[];
 }
 
+export interface TelegramChat {
+  label: string;
+  kind: "private" | "group";
+  on: boolean;
+}
+export interface TelegramBot {
+  id: string;
+  name: string;
+  /** Telegram's own number of the bot (public, unlike its token). */
+  botId: string;
+  chats: TelegramChat[];
+}
+
 export interface EngineStatus {
   available: boolean;
   enabled: boolean;
@@ -88,8 +114,12 @@ export interface EngineStatus {
   /** Absent on proxies older than the candle store. */
   candles?: CandleStatus;
   /** Absent on proxies older than the notification hub. */
-  hub?: HubSettings & { optionNote: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
-  telegram: { configured: boolean; chat?: string; chats?: Array<{ label: string; kind: "private" | "group"; on: boolean }> };
+  hub?: HubSettings & { optionNote: string | null; pictureError?: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
+  /** The last look for smart-money buy setups; null before the first. */
+  ict?: Record<"fx" | "swing", { at: number; checked?: number; setups?: number; error: string | null } | null>;
+  /** Absent on proxies older than the portfolio. `hits`: alert id → the day it came. */
+  stocks?: { alerts: StockAlert[]; hits: Record<string, string>; checkedAt: number | null; error: string | null };
+  telegram: { configured: boolean; chat?: string; chats?: TelegramChat[]; bots?: TelegramBot[] };
   webhook: { configured: boolean; enabled: boolean; host: string | null };
 }
 
@@ -98,7 +128,7 @@ export type EngineDelivery = "sent" | "failed" | "off" | "browser" | "pending" |
 export interface EngineLogEntry {
   seq: number;
   id: string;
-  kind: "alert" | "paper" | "test" | "scan";
+  kind: "alert" | "paper" | "test" | "scan" | "publish";
   ruleId: string;
   type?: string;
   symbol: string;
@@ -316,6 +346,13 @@ export async function saveHub(patch: HubPatch): Promise<{ ok: boolean; error?: s
   return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the setting." };
 }
 
+/** Replaces the alerts on portfolio stocks. */
+export async function saveStockAlerts(alerts: StockAlert[]): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<EngineStatus>("stock-alerts", { method: "POST", body: { alerts } });
+  if (r.ok && r.data) setState({ status: r.data });
+  return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the alerts." };
+}
+
 /** Tell the engine a backtest finished, for its evening message. Quiet when there is no engine. */
 export function reportBacktest(title: string, o: { trades: number; winRate: number | null; result: string }): void {
   if (!proxyWorthTrying()) return;
@@ -369,16 +406,31 @@ export async function saveTelegram(token: string, chatId: string): Promise<{ ok:
   return { ok: false, error: r.reason ?? "The proxy did not accept the Telegram settings." };
 }
 
-export async function clearTelegram(): Promise<boolean> {
-  const r = await call<EngineStatus>("telegram", { method: "POST", body: { clear: true } });
+/** Add a bot (id "new") or change one; an empty token or chat list keeps the saved one. */
+export async function saveBot(body: { id: string; name: string; token: string; chatId: string }): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<EngineStatus>("telegram", { method: "POST", body });
+  if (r.ok && r.data) setState({ status: r.data });
+  return r.ok ? { ok: true } : { ok: false, error: r.reason ?? "The proxy did not accept the bot." };
+}
+
+/** Remove one bot, or without an id all of them. */
+export async function clearTelegram(id?: string): Promise<boolean> {
+  const r = await call<EngineStatus>("telegram", { method: "POST", body: { clear: true, id } });
   if (r.ok && r.data) setState({ status: r.data });
   return r.ok;
 }
 
-export async function sendTelegramTest(): Promise<{ ok: boolean; error?: string }> {
-  const r = await call<{ ok: boolean; error?: string }>("telegram/test", { method: "POST", body: {} });
+export async function sendTelegramTest(bot?: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<{ ok: boolean; error?: string }>("telegram/test", { method: "POST", body: { bot } });
   if (r.ok && r.data) return r.data;
   return { ok: false, error: r.reason ?? "The proxy could not send the test message." };
+}
+
+/** Send a message now to one bot, or with "" to all of them. */
+export async function publishTelegram(body: { bot: string; title: string; text: string }): Promise<{ ok: boolean; error?: string }> {
+  const r = await call<{ ok: boolean; error?: string }>("telegram/publish", { method: "POST", body });
+  if (r.ok && r.data) return r.data;
+  return { ok: false, error: r.reason ?? "The proxy could not send the message." };
 }
 
 export interface PaperBookPayload {
