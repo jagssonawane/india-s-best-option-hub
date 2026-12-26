@@ -90,25 +90,31 @@ function buildLeg(quote, { spot, strike, daysToExpiry, type }) {
 }
 
 export async function fetchOptionChain(creds, symbol, expiry) {
+  const { spot, chains } = await fetchOptionChains(creds, symbol, (all) => [expiry || all[0]]);
+  return { status: "success", data: { oc: [...chains.values()][0] ?? {}, last_price: spot } };
+}
+
+/** Several expiries of one symbol in as few quote calls as possible. `pick` chooses from the listed ones. */
+export async function fetchOptionChains(creds, symbol, pick) {
   const all = await getOptionRows(creds, symbol);
-  const targetExpiry = expiry || distinctExpiriesAscending(all)[0];
-  const rows = all.filter((r) => r.expiry === targetExpiry);
-  if (!targetExpiry || rows.length === 0) return { status: "success", data: { oc: {}, last_price: 0 } };
+  const expiries = pick(distinctExpiriesAscending(all));
+  const rows = all.filter((r) => expiries.includes(r.expiry));
+  if (rows.length === 0) return { spot: 0, expiries, chains: new Map() };
 
   const { exchange, spotKey } = optionUnderlying(symbol);
   const quotes = await quoteByKeys(creds, [spotKey, ...rows.map((r) => `${exchange}:${r.tradingsymbol}`)]);
   const spot = Number(quotes[spotKey]?.last_price) || 0;
-  const daysToExpiry = daysBetween(new Date(), targetExpiry);
-
-  const oc = {};
+  const now = new Date();
+  const chains = new Map();
   for (const row of rows) {
     const quote = quotes[`${exchange}:${row.tradingsymbol}`];
     if (!quote) continue;
     const strike = Number(row.strike);
     const type = row.instrument_type === "CE" ? "CE" : "PE";
-    (oc[String(strike)] ||= {})[type.toLowerCase()] = buildLeg(quote, { spot, strike, daysToExpiry, type });
+    const oc = chains.get(row.expiry) ?? chains.set(row.expiry, {}).get(row.expiry);
+    (oc[String(strike)] ||= {})[type.toLowerCase()] = buildLeg(quote, { spot, strike, daysToExpiry: daysBetween(now, row.expiry), type });
   }
-  return { status: "success", data: { oc, last_price: spot } };
+  return { spot, expiries, chains };
 }
 
 /**

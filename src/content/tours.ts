@@ -83,6 +83,7 @@ export const TOURS: Record<string, PageTour> = {
     steps: [
       { title: "NK F&O Screener", at: HEADER, purpose: "Two fixed intraday setups. R1 to R3 breakout looks for strength, Fire and Forget for strong opens that fail and turn down.", helps: "Fixed rules keep emotion out. Choose the setup with the switch on the right." },
       { title: "Day's summary", at: "[data-page-header] ~ dl", purpose: "How many signals came, how many won after charges and the net result with \u20b910,000 in each.", helps: "Look at several past days, not only at today. One good day proves nothing." },
+      { title: "Backtest these signals", purpose: "Choose Backtest above for past days, or Saved days for signals recorded live: what the signals earned with your own amount, stop, target and exit time.", helps: "Look at the two halves of the period. A plan that earned only in one of them is not reliable." },
       { title: "Scan using AI", purpose: "Type what you want in plain words and the AI sorts the stocks this scan found.", helps: "Useful for combining chart and company facts. It reads the same data you see and can be wrong, so check its reasons.", with: ["/strategy-screener"] },
       { title: "Smart money", purpose: "The smart-money picture for only the stocks in this scan: how far each moved since the open.", helps: "Shows which signals have real strength behind them and which are already stretched.", with: ["/smart-money"] },
       { title: "Scan results", at: '[aria-label="Scan results"]', purpose: "Each stock with its state, signal time, entry, stop, target and result.", helps: "\u201cOn the watchlist\u201d is not a signal yet. Click a stock to see its levels on the chart." },
@@ -94,7 +95,7 @@ export const TOURS: Record<string, PageTour> = {
     with: ["/sector-map", "/stock-scanner"],
     steps: [
       { title: "Sector rotation", at: HEADER, purpose: "Shows which sectors money moves into and out of, measured against NIFTY.", helps: "Choosing the right sector first makes choosing the stock easier. Switch between daily and weekly on the right." },
-      { title: "Rotation graph", at: "#rot-graph", purpose: "Right means stronger than NIFTY, up means that strength is growing. Sectors usually travel clockwise: Improving, Leading, Weakening, Lagging. The tail is the recent path.", helps: "Look for sectors moving from Improving to Leading for longs, and be careful with those turning into Weakening. Leading does not mean the price rises: the sector can simply fall less than NIFTY." },
+      { title: "Rotation graph", at: "#rot-graph", purpose: "Right means stronger than NIFTY, up means that strength is growing. Sectors usually travel clockwise: Improving, Leading, Weakening, Lagging. The arrow shows where a sector is heading, the tail where it came from, and Play goes through the last ten days.", helps: "Look for sectors moving from Improving to Leading for longs, and be careful with those turning into Weakening. Leading does not mean the price rises: the sector can simply fall less than NIFTY." },
       { title: "Sectors", at: "#rot-table", purpose: "The same reading in numbers: rank, score, return against NIFTY over 1 week to 6 months, and breadth.", helps: "Breadth is the share of the sector's stocks that take part. High rank with high breadth is healthier than one big stock pulling the rest." },
       { title: "Top stock in each sector", at: "#rot-leaders", purpose: "The strongest stock of every sector.", helps: "A quick list of leaders to study. Leaders of leading sectors are the usual first choice.", with: ["/stock-scanner"] },
     ],
@@ -107,7 +108,7 @@ export const TOURS: Record<string, PageTour> = {
     steps: [
       { title: "Smart money", at: HEADER, purpose: "Every F&O stock's move since the open, strongest to weakest, with the price levels where large orders may sit.", helps: "Shows at once whether buying is broad or in a few names, and which stocks lead. \u201cSmart money\u201d is a way of reading charts, not proof of who traded." },
       { title: "Index cards", at: ".ml .cards", purpose: "NIFTY, BANKNIFTY and SENSEX with their structure. BOS (break of structure): the trend continued. CHoCH (change of character): the first sign that it may turn.", helps: "Trade stocks in the direction of the index when you can. The arrow gives the direction of the last break." },
-      { title: "Ranked board", at: ".ml .stage", purpose: "Bullish stocks on one side, bearish on the other, the strongest in front. The chips group them by sector.", helps: "Point at a sector to follow only its stocks. Click a stock for its chart with the order block (the last candle before a strong move), the fair value gap (prices skipped in a fast move) and swept highs or lows." },
+      { title: "Ranked board", at: ".ml .stage", purpose: "Bullish stocks on one side, bearish on the other, the strongest in front. The chips group them by sector. More lights and thicker threads mean more volume; the strip below is the money traded in each 5 minutes.", helps: "Point at a sector to follow only its stocks. Click a stock for its chart with the order block (the last candle before a strong move), the fair value gap (prices skipped in a fast move) and swept highs or lows." },
       { title: "All stocks", purpose: "The same stocks as a table. Displacement is the move since the open divided by a normal day's range.", helps: "Displacement above 1 means the stock already made a full day's move, so a late entry has less room left. Use the filter to find one stock." },
     ],
   },
@@ -216,6 +217,24 @@ export const TOURS: Record<string, PageTour> = {
       { title: "Top gainers and losers", purpose: "The pairs that moved most, with pips, RSI, volatility and how unusual the move is.", helps: "A move of more than twice the usual size is rare. It may run on, but it is late for a first entry." },
       { title: "Currency heatmap", purpose: "Each currency over six periods, and every currency against every other.", helps: "A currency that is green in all columns is in a real trend, not only in a short move." },
       { title: "ICT/SMC buy setups", purpose: "Pairs whose last closed 1-hour candle gave a smart-money buy setup, with entry, stop and target.", helps: "The same list is sent to Telegram, if you switched that on in Alerts." },
+    ],
+  },
+  "/forex-smart-money": {
+    who: "Forex traders who read price structure",
+    with: ["/forex-screener", "/forex-playbook"],
+    steps: [
+      { title: "Forex smart money", at: HEADER, purpose: "Every pair's move since the forex day began at 17:00 New York, strongest to weakest.", helps: "Shows in one look which currencies lead the day." },
+      { title: "The stage", at: ".ml .stage", purpose: "The chips are the eight main currencies. Lights and thread width show tick volume: more means busier than usual at this hour.", helps: "Point at a currency to follow only its pairs. A move on low volume fades more easily." },
+      { title: "All pairs", purpose: "The same pairs as a table with volume, spread, RSI, volatility, structure and order block.", helps: "Check the spread first: on exotic pairs it can eat a small move." },
+    ],
+  },
+  "/forex-playbook": {
+    who: "Forex traders who use ICT and smart-money patterns",
+    with: ["/forex-backtest", "/forex-calendar", "/alerts"],
+    steps: [
+      { title: "Forex playbook", at: HEADER, purpose: "Eight named setups, checked on 30 pairs after each closed 5-minute candle.", helps: "It does the watching. You decide whether to take the trade." },
+      { title: "Trade suggestions", purpose: "Setups that are complete: the order, the stop, where to close half and the rest, and the lots for a $100 risk.", helps: "A limit order has an end time. After that the idea is dead, so cancel it." },
+      { title: "How the eight setups did", purpose: "Each setup's past trades on the same pairs, with the spread paid.", helps: "Read the verdict before you trade one. Fewer than 20 trades prove nothing." },
     ],
   },
   "/forex-backtest": {
@@ -615,6 +634,7 @@ export const TOURS: Record<string, PageTour> = {
     with: ["/orders", "/personalise"],
     steps: [
       { title: "Broker settings", at: HEADER, purpose: "Connect your broker so that prices are live.", helps: "The app works without it, but with delayed or saved prices." },
+      { title: "Where prices come from", purpose: "Which source is asked first for live prices, and which for delayed ones.", helps: "With Zerodha Kite CLI you need no paid API key: sign in once a day in a terminal." },
       { title: "Key storage", purpose: "How your broker keys are kept in this browser.", helps: "On a shared computer choose session only or a passphrase." },
       { title: "Your broker", at: '[aria-label="Broker"]', purpose: "Enter the keys and test the connection.", helps: "Never send your keys to anyone, not even to support." },
       { title: "Data sources", at: '[aria-label="Data sources"]', purpose: "Which sources answer now, and when each last did.", helps: "The first place to look when a page shows old prices." },

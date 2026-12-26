@@ -9,10 +9,10 @@ const FIRST_CHECK_MS = 30_000;
 const MIN_GAP_MS = 10_000;
 
 /** Throws unless `url` answers. `anyStatus`: for a service without a health route, any HTTP answer will do. `json`: return the answer. */
-export async function ping(url, { anyStatus = false, json = false, fetchImpl = fetch } = {}) {
+export async function ping(url, { anyStatus = false, json = false, timeoutMs = 5000, fetchImpl = fetch } = {}) {
   let res;
   try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
   } catch {
     throw new Error("Not answering");
   }

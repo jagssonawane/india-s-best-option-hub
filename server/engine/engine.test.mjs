@@ -105,6 +105,36 @@ describe("ICT/SMC buy alerts", () => {
   });
 });
 
+describe("forex playbook", () => {
+  it("sends each new idea once, with its stop, exits and size, and says why it could not look", async () => {
+    const x = setup();
+    const idea = (sym, age, o) => ({ sym, strat: "Unicorn", side: 1, at: OPEN / 1000 - age, order: "limit", entry: 1.1, stop: 1.099, tp1: 1.101, tp2: 1.103, rr: 3, pips: 10, lots: 1, ends: OPEN / 1000 + 3600, why: "gap in a breaker", digits: 5, past: { n: 35, win: 37.1, avgR: 0.27 }, news: null, ...o });
+    let answer = { busy: true };
+    let calls = 0;
+    const make = () => createEngine({ store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, marketFromChain, quoteFromChain: contractQuote, fetchImpl: x.fetchImpl, now: () => x.clock.t, getPlaybook: async () => (calls++, answer) });
+    const engine = make();
+    engine.setTelegram({ token: TOKEN, chatId: "42" });
+    expect((await engine.playbookTick()).reason).toBe("copying");
+    answer = { busy: false, problem: null, checked: 30, ready: [idea("EURUSD", 300, { news: { at: OPEN + 1800_000, title: "CPI m/m" } }), idea("GBPUSD", 3600)] };
+    await engine.playbookTick(); // the same candle again, now that the copy is done
+    expect(x.sent).toHaveLength(1);
+    const { text } = x.sent[0].body;
+    for (const part of ["EURUSD buy, Unicorn", "Buy limit 1.10000, cancel at", "Stop 1.09900 (10 pips)", "Half out at 1.10100, the rest at 1.10300 (3R)", "1.00 lots risk $100", "35 past trades, 37.1% won, average +0.27R", "Stand aside: US news at"]) expect(text).toContain(part);
+    expect((await engine.playbookTick()).ran).toBe(false); // one look per candle
+    x.clock.t += 5 * 60_000;
+    await engine.playbookTick();
+    expect(x.sent).toHaveLength(1);
+    answer = { busy: false, problem: "mt5-closed", checked: 30, ready: [] };
+    x.clock.t += 5 * 60_000;
+    await engine.playbookTick();
+    expect(engine.status().playbook.error).toContain("MetaTrader 5 is closed");
+    const before = calls;
+    x.clock.t = Date.parse("2026-12-26T10:00:00Z"); // Saturday
+    expect((await engine.playbookTick()).ran).toBe(false);
+    expect(calls).toBe(before);
+  });
+});
+
 describe("background engine", () => {
   it("fires a crossing to Telegram and the webhook while the browser is closed, and logs it", async () => {
     const { engine, clock, spot, sent } = setup();
@@ -153,6 +183,14 @@ describe("background engine", () => {
     c.engine.stop();
     expect(await c.engine.tick()).toEqual({ ran: false, reason: "off" });
     expect(c.engine.status().enabled).toBe(false);
+  });
+
+  it("keeps the chosen live source over a restart, and refuses an unknown one", () => {
+    const { engine, store } = setup();
+    expect(engine.liveSource()).toBe("auto");
+    expect(engine.setSource({ live: "kitecli" }).liveSource).toBe("kitecli");
+    expect(() => engine.setSource({ live: "evil" })).toThrow(/live must be one of/);
+    expect(createEngine({ store, log: createTriggerLog(store.logDir), getChain: async () => null, marketFromChain, quoteFromChain: contractQuote }).liveSource()).toBe("kitecli");
   });
 
   it("never returns the token in status, and keeps it only in the 0600 secrets file", () => {

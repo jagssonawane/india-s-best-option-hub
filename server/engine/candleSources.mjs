@@ -42,7 +42,7 @@ export const tvPath = (symbol) => TV_INDEX[symbol] ?? `NSE/${encodeURIComponent(
  * @param {() => Array<{id, adapter, creds}>} [o.otherBrokers] connected brokers besides Zerodha, best first
  * @param {(broker: {id, adapter, creds}) => void} [o.onBrokerRefused] its session ended
  */
-export function createCandleSources({ yahoo, tvUrl = "http://127.0.0.1:8010", kiteCreds = () => null, onKiteRefused = () => undefined, otherBrokers = () => [], onBrokerRefused = () => undefined, fetchImpl = globalThis.fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createCandleSources({ yahoo, tvUrl = "http://127.0.0.1:8010", kiteCreds = () => null, onKiteRefused = () => undefined, otherBrokers = () => [], onBrokerRefused = () => undefined, prefer = () => null, fetchImpl = globalThis.fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const nextSlot = new Map(); // broker → when its next request may start
   const refs = new Map(); // broker → { at, map: symbol → instrument }
 
@@ -105,11 +105,11 @@ export function createCandleSources({ yahoo, tvUrl = "http://127.0.0.1:8010", ki
     }
   }
 
-  /** The connected brokers, best first: { id, load(symbol, interval, from, to) }. */
+  /** The connected brokers, the user's choice first: { id, load(symbol, interval, from, to) }. */
   const brokers = () => [
     ...(kiteCreds() ? [{ id: "zerodha", load: (...a) => zerodha(...a) }] : []),
     ...otherBrokers().map((b) => ({ id: b.id, load: (...a) => broker(b, ...a) })),
-  ];
+  ].sort((a, b) => (b.id === prefer()) - (a.id === prefer()));
 
   let tvLast = Promise.resolve();
   let tvFails = 0;

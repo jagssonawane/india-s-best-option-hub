@@ -89,6 +89,7 @@ export declare function strong(checks: Record<string, ScanCheck> | null): boolea
 export declare function equityIntradayCharges(
   fills: ReadonlyArray<{ side: "BUY" | "SELL"; price: number; qty: number }>,
 ): number;
+export declare function money(side: "BUY" | "SELL", entry: number, exits: ReadonlyArray<readonly [price: number, share: number]>, capital?: number): ScanMoney;
 export declare function scanBreakout(
   o: StockDay & {
     level?: "r1" | "r2";

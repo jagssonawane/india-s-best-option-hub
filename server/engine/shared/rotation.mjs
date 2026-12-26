@@ -34,7 +34,7 @@ export const SETTINGS = {
   daily: { ratio: 30, momentum: 10, returns: [5, 21, 63, 126, 252], averages: [20, 50, 200], volume: 20 },
   weekly: { ratio: 10, momentum: 4, returns: [1, 4, 13, 26, 52], averages: [4, 10, 40], volume: 10 },
 };
-const TRAIL = 10;
+const TRAIL = 30;
 const MIN_MEMBERS = 3;
 const MIN_VALID_SHARE = 0.8;
 

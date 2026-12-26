@@ -496,6 +496,7 @@ flowchart LR
 | **40 other brokers** | Option chain, quotes and more, per the [capability matrix](docs/BROKERS.md) | Yes (your own keys) |
 | **NSE** | Indices, sectors, F&O stock prices and volumes, India VIX history (through its public MCP servers), option chain fallback, participant-wise OI, bhavcopy | No |
 | **Zerodha** | First choice for chart candles; option chain when it is the active broker; index ticks without Dhan keys | Yes (Kite Connect, new access token each day) |
+| **Zerodha Kite CLI** | The same prices, candles, chains and index ticks with your own Zerodha login: `kite auth login` once a day, `npm run kite` once, then choose it in Broker settings | No |
 | **Yahoo Finance** | Historical OHLCV candles for charts | No |
 | **TradingView** | First choice for backtest history that is not saved yet, and backup for live candles, from a local [tradingview-scraper](https://github.com/MrChartist/tradingview-scraper) container, about 15 minutes late | No |
 

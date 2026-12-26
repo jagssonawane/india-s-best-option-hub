@@ -6,13 +6,13 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Focus
 import { createPortal } from "react-dom";
 import { motionReduced } from "@/components/option-chain/tickFlash";
 import type { ShortRead, SmIndex, SmLive, SmStock } from "@/lib/swing/api";
-import { INDICES } from "@/lib/swing/calc";
+import { updatePreferences, usePreferences } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
-import { BEADS_H, beadX, drawBeads, drawLights, drawStage, edgeSectors, geometry, matches, pc, stockAt, type Focus, type Scene } from "./stage";
+import { BEADS_H, NSE_VIEW, beadX, drawBeads, drawLights, drawStage, edgeSectors, geometry, matches, pc, stockAt, type Focus, type Scene, type StageView } from "./stage";
 import { useCanvas, useInk, useWidth, type Ink } from "./useCanvas";
 import "./smart-money.css";
 
-const price = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: 2 });
+const price = (v: number, digits = 2) => v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const tone = (v: number) => (v >= 0 ? "up" : "down");
 const place = (z: { dist_pct: number }) => `${Math.abs(z.dist_pct)}% ${z.dist_pct < 0 ? "below" : "above"}`;
 
@@ -73,7 +73,7 @@ const IndexCard = memo(function IndexCard({ k, i, ink, open }: { k: string; i: S
   const ref = useFlash(i.ltp);
   const swept = i.read?.liq?.swept ?? [];
   return (
-    <button ref={ref} type="button" className={cn("icard", i.pct < 0 && "neg")} onClick={() => open(k)} aria-label={`${k} ${price(i.ltp)}, ${pc(i.pct)}. Open its chart`}>
+    <button ref={ref} type="button" className={cn("icard", i.pct < 0 && "neg")} onClick={() => open(k)} aria-label={`${k} ${price(i.ltp, i.digits)}, ${pc(i.pct)}. Open its chart`}>
       <Ladder bars={i.bars} ink={ink} />
       <span className="lab">
         <b>{k}</b>
@@ -82,14 +82,14 @@ const IndexCard = memo(function IndexCard({ k, i, ink, open }: { k: string; i: S
         <br />
         <StructTag struct={i.read?.struct} />
       </span>
-      <span className="px">{price(i.ltp)} ◂</span>
+      <span className="px">{price(i.ltp, i.digits)} ◂</span>
       <span className="foot">
         <span>
           <span className="muted">OB</span> <b>{i.read?.ob ? place(i.read.ob) : "–"}</b>
           <br />
           <span className="muted">LIQ</span> <b>{swept.length ? `${swept.join(", ")} swept` : "not swept"}</b>
         </span>
-        <span className="exp">{i.expiry ? new Date(`${i.expiry}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "–"}</span>
+        {i.expiry === undefined ? null : <span className="exp">{i.expiry ? new Date(`${i.expiry}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "–"}</span>}
       </span>
     </button>
   );
@@ -103,7 +103,7 @@ const Tile = memo(function Tile({ s, ink, open, dim, on }: { s: SmStock; ink: In
   const strength = Math.max(1, Math.min(5, Math.ceil(Math.abs(s.disp) / 0.8)));
   const side = s.side === "bull" ? "up" : "down";
   return (
-    <button ref={ref} type="button" data-s={s.sym} className={cn("tile", s.side, big && "big", dim && "dim", on && "hl")} onClick={() => open(s.sym)} aria-label={`${s.sym} ${price(s.ltp)}, ${pc(s.pct)}, ${s.side === "bull" ? "strongest" : "weakest"} ${s.rank}. Open its chart`}>
+    <button ref={ref} type="button" data-s={s.sym} className={cn("tile", s.side, big && "big", dim && "dim", on && "hl")} onClick={() => open(s.sym)} aria-label={`${s.sym} ${price(s.ltp, s.digits)}, ${pc(s.pct)}, ${s.side === "bull" ? "strongest" : "weakest"} ${s.rank}. Open its chart`}>
       <Ladder bars={bars} ink={ink} step={big ? 3 : 2.5} />
       <span className="lab">
         {big ? <span className={cn("logo", side)}>{s.sym[0]}</span> : null}
@@ -121,7 +121,7 @@ const Tile = memo(function Tile({ s, ink, open, dim, on }: { s: SmStock; ink: In
         )}
       </span>
       <span className={cn("rk", side)}>{String(s.rank).padStart(2, "0")}</span>
-      {s.rank <= 7 ? <span className="px">{price(s.ltp)}</span> : null}
+      {s.rank <= 7 ? <span className="px">{price(s.ltp, s.digits)}</span> : null}
       {big ? (
         <span className="det">
           ST{" "}
@@ -164,24 +164,35 @@ const COLUMNS = [
 ] as const;
 const SHARES = COLUMNS.reduce((a, c) => a + c.share, 0);
 
-function Tip({ s }: { s: SmStock }) {
+function Tip({ s, view }: { s: SmStock; view: StageView }) {
   const st = s.read?.struct;
   return (
     <>
       <b>{s.sym}</b> <span className="muted">· {s.sector}</span>
-      <br />₹{price(s.ltp)} · <span className={tone(s.pct)}>{pc(s.pct)}</span>
+      <br />
+      {s.digits === undefined ? "₹" : ""}
+      {price(s.ltp, s.digits)} · <span className={tone(s.pct)}>{pc(s.pct)}</span>
       <br />
       Displacement {s.disp > 0 ? "+" : ""}
       {s.disp.toFixed(2)} · {s.side === "bull" ? "bullish" : "bearish"} #{s.rank}
       <br />
       From the open {pc(s.from_open)}
       <br />
+      {s.flow ? (
+        <>
+          Volume {view.amount(s.flow.total)}
+          {s.flow.rel === null ? "" : `, ${s.flow.rel.toFixed(1)}× a normal day`}
+          <br />
+          Net {s.flow.net >= 0 ? "rising" : "falling"} {view.amount(Math.abs(s.flow.net))}
+          <br />
+        </>
+      ) : null}
       Structure {st ? `${st.type} ${st.dir === "bull" ? "↑" : "↓"} ${st.time}` : "–"}
     </>
   );
 }
 
-export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: string) => void; paused: boolean }) {
+export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; open: (symbol: string) => void; paused: boolean; view?: StageView }) {
   const [box, W] = useWidth<HTMLDivElement>();
   const ink = useInk();
   const [focus, setFocusState] = useState<Focus>(null);
@@ -193,7 +204,10 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
   const fx = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Scene | null>(null);
   const by = useMemo(() => new Map(d.stocks.map((s) => [s.sym, s])), [d]);
-  const geo = useMemo(() => (W ? geometry(W, d.stocks.map((s) => s.from_open)) : null), [W, d]);
+  const geo = useMemo(() => (W ? geometry(W, d.stocks.map((s) => s.from_open), view, d.stocks.some((s) => s.flow)) : null), [W, d, view]);
+  // Read again when the user changes the setting; the page then draws or stops the lights at once.
+  usePreferences();
+  const still = motionReduced();
   const picked = focus?.type === "stock" ? by.get(focus.key) : undefined;
 
   const paint = useRef(() => {
@@ -244,7 +258,7 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
   }, [focus]);
 
   useEffect(() => {
-    if (paused || motionReduced()) return;
+    if (paused || still) return;
     let last = 0;
     let id = requestAnimationFrame(function step(now) {
       id = requestAnimationFrame(step);
@@ -263,7 +277,7 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
       drawLights(x, sc, now / 1000);
     });
     return () => cancelAnimationFrame(id);
-  }, [paused]);
+  }, [paused, still]);
 
   const under = (target: EventTarget): Focus | undefined => {
     const el = target instanceof Element ? target : null;
@@ -292,15 +306,23 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
   };
 
   const { lead, lag } = edgeSectors(d);
-  const label = (s: typeof lead, body: ReactNode) => (s && geo ? <div className="slabel" style={{ top: 0, left: Math.max(0, Math.min(geo.beadsW - 250, beadX(s.pct, geo.beadsW) - 120)) }}>{body}</div> : null);
-  const room = geo && !geo.narrow ? Math.max(4, Math.floor((geo.B - geo.T + 2) / 21)) : d.sectors.length;
+  const label = (s: typeof lead, body: ReactNode) => (s && geo ? <div className="slabel" style={{ top: 0, left: Math.max(0, Math.min(geo.beadsW - 250, beadX(s.pct, geo.beadsW, view.beads) - 120)) }}>{body}</div> : null);
+  const room = geo && !geo.narrow ? Math.max(4, Math.floor((geo.H - 18 - geo.T + 2) / 21)) : d.sectors.length;
   const half = geo ? (geo.H - 6) / 2 : 0;
 
   return (
     <>
       <div className="cards">
-        {INDICES.map((k) => (d.indices[k] ? <IndexCard key={k} k={k} i={d.indices[k]} ink={ink} open={open} /> : null))}
+        {view.cards.map((k) => (d.indices[k] ? <IndexCard key={k} k={k} i={d.indices[k]} ink={ink} open={open} /> : null))}
       </div>
+      {still ? (
+        <div className="note" role="status">
+          The moving lights are off because this device or Personalise asks for less motion.{" "}
+          <button type="button" className="motion" onClick={() => updatePreferences((p) => ({ ...p, appearance: { ...p.appearance, motion: "full" } }))}>
+            Turn motion on in this app
+          </button>
+        </div>
+      ) : null}
       <div
         ref={box}
         className={cn("stage", geo?.narrow && "narrow", focus?.type === "stock" && "pick")}
@@ -313,9 +335,9 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
           if (!under(e.target) && focus?.type === "stock") open(focus.key);
         }}
       >
-        <canvas ref={bg} className="bg" role="img" aria-label={`Move since the open of ${d.stocks.length} F&O stocks, ranked: ${d.bull.length} up, ${d.bear.length} down. The table under this picture has the same numbers.`} />
+        <canvas ref={bg} className="bg" role="img" aria-label={`Move since the open of ${d.stocks.length} ${view.noun}, ranked: ${d.bull.length} up, ${d.bear.length} down. The table under this picture has the same numbers.`} />
         <canvas ref={fx} className="fx" aria-hidden="true" style={{ width: geo?.W, height: geo?.H }} />
-        <canvas ref={beads} className="beads" role="img" aria-label="Spread of the moves since the open, from minus 4 to plus 4 percent" style={{ width: geo?.beadsW }} />
+        <canvas ref={beads} className="beads" role="img" aria-label="Spread of the moves since the open, in percent" style={{ width: geo?.beadsW }} />
         {geo ? (
           <>
             {label(
@@ -336,7 +358,7 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
               <div className="down">▼ Bearish</div>
               <div className="n down">{d.bear.length}</div>
             </div>
-            <div className="chips" style={geo.narrow ? undefined : { left: 0, top: geo.T, height: geo.B - geo.T, width: geo.chipsW }}>
+            <div className="chips" style={geo.narrow ? undefined : { left: 0, top: geo.T, height: geo.H - 18 - geo.T, width: geo.chipsW }}>
               {d.sectors.slice(0, room).map((s) => {
                 const on = focus?.type === "sector" && focus.key === s.name;
                 return (
@@ -380,7 +402,7 @@ export function SmartStage({ d, open, paused }: { d: SmLive; open: (symbol: stri
       </div>
       {createPortal(
         <div ref={tip} className="ml tip" aria-hidden="true" style={{ display: tipOn && picked && !paused ? undefined : "none" }}>
-          {picked ? <Tip s={picked} /> : null}
+          {picked ? <Tip s={picked} view={view} /> : null}
         </div>,
         document.body,
       )}

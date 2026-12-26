@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PROXY_BASE, SAMPLE_DATA_MODE } from "@/lib/api/proxyClient";
 import { DhanProxyError, getDhanEndpoint } from "@/lib/dhanProxyClient";
 import { getActiveBroker, getBrokerInfo } from "@/lib/brokerConfig";
+import { getPreferences } from "@/lib/preferences";
 import { fetchBrokerProxy } from "@/lib/marketApi";
 import { fromBroker, fromDhanHistory, type Read } from "./import";
 import type { InfoMap, StockInfo } from "./ledger";
@@ -27,6 +28,7 @@ export const useStocks = (symbols: string[], live: boolean) =>
 
 export function syncBroker(): { id: string; name: string; history: boolean } | null {
   const id = getActiveBroker()?.brokerId;
+  if (!id && getPreferences().sources.live === "kitecli") return { id: "zerodha", name: "Zerodha", history: false };
   const info = id ? getBrokerInfo(id) : null;
   return id && info?.integrated ? { id, name: info.name, history: id === "dhan" } : null;
 }
@@ -37,7 +39,7 @@ export async function readBroker(from: string, today: string): Promise<Read> {
   const broker = syncBroker();
   if (!broker) throw new Error("Connect a broker in Broker settings first.");
   if (!broker.history) {
-    const active = getActiveBroker()!;
+    const active = getActiveBroker() ?? { brokerId: "kitecli", values: {} };
     const [trades, holdings] = await Promise.all([fetchBrokerProxy(active, "trade-book", {}).catch(() => null), fetchBrokerProxy(active, "holdings", {})]);
     const read = fromBroker(broker.id, trades, holdings, today);
     if (trades === null) read.issues.push(`${broker.name} did not send today's trades.`);

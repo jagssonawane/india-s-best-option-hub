@@ -24,7 +24,9 @@ With `VITE_DATA_MODE=sample` the proxy is never contacted and every page shows l
 
 ## Shared data sources
 
-The page tables refer to these by name.
+The page tables refer to these by name. "Where prices come from" in Broker settings (`sources` in `src/lib/preferences.ts`) puts one
+live source first for Chain, Multi-expiry chain, Indices, F&O quotes and Candles, and chooses between Yahoo and TradingView
+for Candles; the orders below are those of "Automatic".
 
 | Name | Hook or module | Proxy route | Upstream, in order |
 |---|---|---|---|
@@ -52,8 +54,8 @@ a heading means renaming the step (`at`).
 | Watchlist `/watchlist` | Own list of indices and F&O stocks | `pages/Watchlist.tsx` | Indices, F&O quotes, Ban list |
 | Events `/events` | Results, dividends and expiries, with past results-day moves | `components/events`, `lib/events` | `/api/x/event-calendar`, Bhavcopy |
 | Stock scanner `/stock-scanner` | 13 daily scans, own scans, and a backtest of any scan | `lib/stockScan`, `components/stockScan` | Stock candles (daily) |
-| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, own list, background alerts, chart pictures on Telegram | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `server/engine/chartPicture.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
-| Sector rotation `/sector-rotation` | Relative rotation graph of sectors against NIFTY, ranking, leaders in each sector | `lib/rotation`, `components/rotation` | Stock candles (daily) |
+| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, backtest with own stop, target and amount, own list, background alerts, chart pictures on Telegram | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `server/engine/chartPicture.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
+| Sector rotation `/sector-rotation` | Relative rotation graph with arrows, tails and playback, a list in words, sector returns on their own and against NIFTY, stocks by strength in their sector (`docs/SCORING.md`) | `lib/rotation`, `components/rotation` | Stock candles (daily) |
 
 ### Swing trading
 
@@ -63,7 +65,7 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 
 | Page | What it does | Data (`/api/swing/…`) |
 |---|---|---|
-| Smart money `/smart-money` | 218 F&O stocks and three indices: move since the open, spread, ranking, sectors, breaks of structure, order blocks, liquidity; every 4 s | `sm/live` |
+| Smart money `/smart-money` | 218 F&O stocks and three indices: move since the open, spread, ranking, sectors, breaks of structure, order blocks, liquidity; every 4 s. Volume as thread width, lights and a strip per 5 minutes | `sm/live`, 5-minute candles |
 | ↳ Chart pop-up `?chart=SYMBOL`, over any swing page | 1m to 1D candles with order blocks, gaps, structure, liquidity, VWAP; trades of 23 swing strategies and 7 exits as risk/reward boxes; research note (results, value, peers, drivers, score); last candle every 3 s | `sm/chart`, `sm/quote`, `lab/trades`, `research` |
 | Sector map `/sector-map` | 20 NSE sectors against NIFTY today, 1 week, 1 and 3 months; replay of the day from 5-minute index candles, themes, rank changes, news | `horizon`, `tick`, Yahoo |
 | ↳ Sector, same page `?name=Energy` | Its stocks as a web around the index, by industry group; every stock in a table; breadth, rank, P/E, movers, news | `sector`, `tick` |
@@ -74,6 +76,8 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | Sector performance `/sector-performance` | Sectors and industries over 9 periods, own returns or against NIFTY, by market value or equal weight, with their companies | `/api/desk/sectors` |
 | Forex pairs `/forex` | Currency strength; 57 pairs with search, favourites, trend, range, spread; smart-money chart with every strategy's performance in rupees | `/api/desk/fx/screen`, `fx/chart`, `fx/pair`, `fx/bridge`, `fx/sync` |
 | Forex screener `/forex-screener` | Strength meter, top gainers and losers, currency heatmap, strategy signals on 15m, 1H and 4H candles, ICT/SMC buy setups | `/api/desk/fx/market`, `fx/screen`, `fx/trades`, `ict` |
+| Forex smart money `/forex-smart-money` | The Smart money stage for 57 pairs since 17:00 New York: move, tick volume, structure, order blocks, currency strength, spread | `/api/desk/fx/stage` (`services/desk/stage.py`) |
+| Forex playbook `/forex-playbook` | Eight ICT and SMC setups on 30 pairs after each 5-minute candle: entry, stop, two exits, lots for $100, patterns still forming, and each setup's past record; Telegram alerts | `/api/desk/playbook`, `playbook/table` (`services/market-lab/lab/playbook.py`, `services/desk/play.py`) |
 | Forex backtester `/forex-backtest` | One strategy on saved candles with lots, spread, stop and target in pips, buy, sell or both; dollars and pips | `/api/desk/backtest` |
 | Forex calendar `/forex-calendar` | Major and medium events of the week in IST | `/api/x/forex-calendar` |
 | Strategies `/strategies` | The rules of every strategy; create your own | `/api/desk/strategies` |

@@ -141,9 +141,9 @@ export function equityIntradayCharges(fills) {
   return brokerage + levies + taxed + 0.18 * (brokerage + taxed);
 }
 
-/** Whole shares for ₹10,000 at the entry; `exits` are [price, share of the position]. */
-function money(side, entry, exits) {
-  const qty = Math.floor(POSITION_INR / entry);
+/** Whole shares for `capital` at the entry; `exits` are [price, share of the position]. */
+export function money(side, entry, exits, capital = POSITION_INR) {
+  const qty = Math.floor(capital / entry);
   if (qty < 1) return { qty: 0, gross: null, charges: null, net: null };
   let left = qty;
   const parts = exits

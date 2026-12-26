@@ -12,9 +12,12 @@ import backtest
 import fx
 import ict
 import market
+import play
 import rules
 import screen
 import sectors
+import stage
+from lab import playbook as P
 
 
 def stock(sym, strat=None, **k):
@@ -296,3 +299,122 @@ def test_own_swing_strategy_is_screened(monkeypatch):
     f = {"n": n, "o": np.full(n, 100.0), "c": np.full(n, 101.0), "h": np.full(n, 102.0), "l": np.full(n, 99.0), "atr": np.full(n, 1.0)}
     monkeypatch.setattr(screen.S, "STRATS", {})
     assert [(s["strat"], s["kind"], s["past"]) for s in screen.signals(f, {}, "X", own)] == [("Mine", "own", None)]
+
+
+def walk(seed, n=24_000):
+    """Random 5-minute candles over four months, with bursts and ten-day trends, without weekends."""
+    r = np.random.default_rng(seed)
+    i = pd.date_range("2026-01-05", periods=n * 2, freq="5min", tz="EET")
+    i = i[i.day_of_week < 5][:n]
+    trend = np.repeat(r.choice([-1, 1], n // 2880 + 1), 2880)[:n] * 1e-5
+    c = 1.1 + np.cumsum(r.normal(0, 0.0002, n) * (1 + 3 * (r.random(n) > 0.95)) + trend)
+    o = np.r_[c[0], c[:-1]]
+    return pd.DataFrame({"open": o, "high": np.maximum(o, c) + r.random(n) * 1e-4, "low": np.minimum(o, c) - r.random(n) * 1e-4, "close": c, "spread": 0.0}, index=i)
+
+
+def signals(x, name, before=10**9):
+    """Every order the setup gave, and every finished trade, up to one candle."""
+    orders = [(o["at"], *(o[k] for k in ("entry", "stop", "tp1", "tp2"))) for o in P.SETUPS[name][0](x) if o and o["at"] < before]
+    return orders, [(o["at"], f["out"], f["R"]) for o, f in P.run(x, name) if f["status"] == "CLOSED" and f["out"] < before]
+
+
+def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
+    count = dict.fromkeys(P.SETUPS, 0)
+    for seed in range(6):
+        d = walk(seed)
+        down = (2.2 - d[["open", "low", "high", "close"]]).set_axis(["open", "high", "low", "close"], axis=1).assign(spread=0.0)
+        whole, part, mirrored = P.build(d, 1, False), P.build(d.iloc[:15001], 1, False), P.build(down, -1, False)
+        for name in P.SETUPS:
+            for a, b in zip(signals(part, name, 15000), signals(whole, name, 15000)):
+                assert len(a) == len(b) and np.allclose(a, b, atol=1e-9), name
+            mine, other = signals(whole, name), signals(mirrored, name)
+            count[name] += len(mine[0])
+            assert [o[0] for o in mine[0]] == [o[0] for o in other[0]], name
+            assert np.allclose([o[1:] for o in mine[0]], [np.array(o[1:]) + 2.2 for o in other[0]], atol=1e-8), name
+    print(count)
+    assert sum(count.values()) > 60 and sum(v > 0 for v in count.values()) >= 6, count
+
+
+def idea(bars, side=1, spread=0.0, **k):
+    """follow() on hand-made candles (open, high, low, close) after the signal candle: a limit at 100, stop 99, exits 101 and 103."""
+    b = np.array([(100.5,) * 4, *bars], float)
+    if side < 0:
+        b = -b[:, [0, 2, 1, 3]]
+    x = {**dict(zip("ohlc", b.T)), "sp": np.full(len(b), spread), "t": np.arange(len(b)) * 300, "n": len(b), "side": side}
+    return P.follow(x, {"at": 0, "entry": side * 100, "stop": side * 100 - 1, "tp1": side * 100 + 1, "tp2": side * 100 + 3, "limit": True, "dead": None, "lost": None, "ends": 3000, "close_at": None, "even": False, **k})
+
+
+def test_playbook_trade_takes_half_at_the_first_exit_and_pays_the_spread():
+    fill = (100.4, 100.4, 99.9, 100.2)
+    assert idea([fill, (100.2, 101.2, 100, 101), (101, 103.5, 101, 103)])["R"] == pytest.approx(0.5 * 1 + 0.5 * 3)
+    assert idea([fill, (100.2, 101.2, 100, 101), (101, 101, 98.9, 99)])["R"] == pytest.approx(0)
+    assert idea([fill, (100.2, 101.2, 100, 101), (101, 101, 98.9, 99)], even=True)["R"] == pytest.approx(0.5)       # the stop moved to the entry
+    assert idea([fill, (100.2, 104, 98, 103)])["R"] == pytest.approx(-1)          # both in one candle: the stop counts
+    assert idea([fill, (98, 98.5, 97, 98)])["R"] == pytest.approx(-2)             # gapped through the stop
+    assert idea([(100.4, 101.1, 100.2, 101), fill]) is None                       # the move left before the entry
+    assert idea([(100.4, 100.4, 100.1, 100.2)])["status"] == "PENDING"
+    assert idea([(100.4, 100.4, 99.95, 100.2)], spread=0.1)["status"] == "PENDING"        # buying costs the spread: 99.95 is 100.05 to a buyer
+    assert idea([fill, (100.2, 100.3, 100, 100)], close_at=600)["how"] == "time"
+    sale = [(99.6, 100.1, 99.6, 99.8), (99.8, 100, 98.95, 99)]                    # a sale at 100, first exit at 99
+    assert idea(sale, side=-1)["half"] and not idea(sale, side=-1, spread=0.1)["half"]       # closing a sale costs the spread
+
+
+def test_playbook_history_is_copied_once_and_then_only_grows(monkeypatch, tmp_path):
+    bar = lambda t: {"time": t, "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15, "tick_volume": 7, "spread": 9}
+    now, asked = [10], []
+
+    def rates(name, frame, first, count):
+        asked.append(count)
+        return [bar(t * 300) for t in range(max(1, now[0] - count + 1), now[0] + 1)]
+    monkeypatch.setitem(sys.modules, "MetaTrader5", types.SimpleNamespace(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, copy_rates_from_pos=rates))
+    monkeypatch.delitem(sys.modules, "mt5_sync", raising=False)
+    import mt5_sync
+    monkeypatch.setattr(mt5_sync.time, "sleep", lambda s: None)
+    file = tmp_path / "play" / "EURUSD.csv"
+    times = lambda: pd.read_csv(file)["time"].tolist()
+    assert mt5_sync.history("EURUSD", "x", str(tmp_path)) and times() == [t * 300 for t in range(1, 10)]       # the open candle is left out
+    now[0] = 12
+    mt5_sync.history("EURUSD", "x", str(tmp_path))
+    mt5_sync.history("EURUSD", "x", str(tmp_path))
+    assert times() == [t * 300 for t in range(1, 12)] and asked[-1] == 1000
+    now[0] = 5000                                 # longer away than the short copy reaches: all of it again, without a hole
+    mt5_sync.history("EURUSD", "x", str(tmp_path))
+    assert np.all(np.diff(times()) == 300) and times()[-1] == 4999 * 300
+    with open(file, "a") as f:
+        f.write("15000,1.1,1")                    # a copy that was cut off
+    mt5_sync.history("EURUSD", "x", str(tmp_path))
+    assert np.all(np.diff(times()) == 300)
+
+
+def test_playbook_setups_are_in_the_strategy_book_with_their_logic():
+    rows = [r for r in rules.listing()["strategies"] if r.get("playbook")]
+    assert len(rows) == 8 and all(len(r["logic"]) > 60 and r["code"] for r in rows)
+
+
+def test_a_closed_metatrader_is_asked_once_per_candle(monkeypatch):
+    asked = []
+    monkeypatch.setattr(play.fx, "ask", lambda *a: (asked.append(a), (None, "mt5-closed"))[1])
+    monkeypatch.setattr(play, "STATE", {**play.STATE, "at": None, "running": False, "problem": None})
+    monkeypatch.setattr(play.threading, "Thread", lambda target, daemon: types.SimpleNamespace(start=target))
+    assert play.update() is False and play.STATE["problem"] == "mt5-closed"
+    play.update()
+    assert len(asked) == 1
+
+
+def test_a_sale_is_described_upside_down():
+    assert play.words("previous day's low swept, close through the gap of the fall", -1) == "previous day's high swept, close through the gap of the rise"
+    assert play.words("equal lows swept", 1) == "equal lows swept"
+
+
+def test_forex_stage_counts_the_same_hours_and_turns_the_second_currency_round():
+    i = pd.date_range("2026-11-02", periods=96 * 21, freq="15min", tz=fx.SERVER_TZ)
+    d = pd.DataFrame({"open": 1.0, "close": 1.0, "volume": 10.0}, index=i).iloc[: 96 * 20 + 8]
+    d.iloc[-8:, 2] = 20
+    d.iloc[-1, 1] = 0.9
+    f = stage.flow(d, np.asarray(d.index.date), d.index[-1].date())
+    assert f["rel"] == 2 and f["total"] == 160 and f["net"] == 120 and f["bars"][0][0] == 15
+    row = lambda sym, pct, begin=5: {"sym": sym, "groups": [sym[:3], sym[3:]], "base": sym[:3], "quote": sym[3:], "pct": pct, "from_open": pct, "disp": pct, "begin": begin, "minute": 60, **{k: None for k in ("ltp", "path", "bars", "read", "digits")}}
+    b = stage.shape([row("EURUSD", 1), row("USDJPY", -1), row("GBPUSD", 2), row("USDCHF", 3, begin=1)], {"EURUSD": {"rsi": 55}})
+    assert b["bull"] == ["GBPUSD", "EURUSD"] and b["bear"] == ["USDJPY"] and b["late"] == ["USDCHF"]
+    usd = next(s for s in b["sectors"] if s["name"] == "USD")
+    assert usd["up"] == 0 and usd["down"] == 3 and next(r for r in b["stocks"] if r["sym"] == "EURUSD")["more"]["rsi"] == 55

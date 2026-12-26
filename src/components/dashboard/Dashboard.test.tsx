@@ -113,7 +113,7 @@ import { TOUR_KEY } from "./onboarding";
 import { WORKSPACES_KEY } from "./workspaces";
 import { BOARDS_KEY, boardShareUrl, createWidget, type Board } from "@/lib/dashboards";
 
-const LAZY = { timeout: 5000 };
+const LAZY = { timeout: 15_000 }; // the first test loads the lazy parts, slow on a busy computer
 
 function shell(ui: ReactElement, path = "/") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

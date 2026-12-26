@@ -5,6 +5,7 @@
 import { whileTrading } from "@/lib/marketData/policy";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { proxyGet } from "@/lib/api/proxyClient";
+import type { SmFlow } from "./flow";
 
 export interface LabMeta {
   source: string;
@@ -57,6 +58,10 @@ export interface SmStock {
   trail?: number | null;
   rank: number;
   side: Dir;
+  flow?: SmFlow | null;
+  /** A currency pair belongs to two groups, its currencies. */
+  groups?: string[];
+  digits?: number;
 }
 export interface SmIndex {
   ltp: number;
@@ -67,6 +72,7 @@ export interface SmIndex {
   read?: ShortRead | null;
   expiry?: string | null;
   delay: number;
+  digits?: number;
 }
 export interface SmSector {
   name: string;

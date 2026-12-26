@@ -1,7 +1,7 @@
 /** The desk service (services/desk) as the proxy passes it on: stock screen, AI scan and review, forex. */
 import { useQuery } from "@tanstack/react-query";
 import { PROXY_BASE, proxyGet } from "@/lib/api/proxyClient";
-import type { Candle, LabChart, LabMeta, Trade } from "@/lib/swing/api";
+import type { Candle, LabChart, LabMeta, Trade, SmLive, SmStock } from "@/lib/swing/api";
 
 export interface Past {
   n: number;
@@ -191,6 +191,17 @@ export interface FxBridge {
   problem: string | null;
 }
 
+/** The Smart money stage of the currency pairs: the newest forex day on 15-minute candles, volume in price changes. */
+export interface FxStage extends Omit<SmLive, "stocks"> {
+  /** 17:00 New York, Unix seconds. */
+  begin: number;
+  /** Minutes from there to the newest candle's end. */
+  minute: number;
+  /** Pairs without a candle on that day. */
+  late: string[];
+  stocks: (SmStock & { more: Record<"rsi" | "vol" | "pos20" | "spread_pips", number | null> })[];
+}
+
 export type FxPeriod = "m15" | "h1" | "h4" | "d1" | "w1" | "m1";
 export interface FxMove {
   chg: number;
@@ -294,6 +305,8 @@ export interface StrategyLogic {
   market: RuleMarket;
   logic: string;
   code: string | null;
+  /** A setup of the ICT and SMC playbook: it brings its own candles, stop and exits. */
+  playbook?: boolean;
   conditions?: Condition[];
   stop?: StrategyDraft["stop"];
 }
@@ -307,6 +320,49 @@ export interface StrategyBook {
 export interface IctAnswer {
   checked: number;
   setups: { sym: string; tf: string; at: number; concepts: string[]; entry: number; stop: number; target: number; digits: number }[];
+}
+/** A trade idea of the playbook on the last closed 5-minute candle. */
+export interface PlayIdea {
+  sym: string;
+  strat: string;
+  side: 1 | -1;
+  status: "PENDING" | "OPEN";
+  at: number;
+  order: "limit" | "market";
+  entry: number;
+  stop: number;
+  tp1: number;
+  tp2: number;
+  rr: number;
+  pips: number;
+  /** For `risk` dollars between entry and stop. */
+  lots: number;
+  /** When a waiting limit order is cancelled. */
+  ends: number | null;
+  why: string;
+  /** Half is out already. */
+  half: boolean;
+  R: number | null;
+  digits: number;
+  past: (FxPast & { err: number | null }) | null;
+  news?: { at: number; title: string } | null;
+}
+export interface Playbook {
+  busy: boolean;
+  done: number;
+  of: number;
+  problem: string | null;
+  checked: number;
+  last: number | null;
+  risk: number;
+  ready: PlayIdea[];
+  forming: { sym: string; strat: string; side: 1 | -1; at: number; ends: number; what: string }[];
+  states: Record<string, "Uptrend" | "Downtrend" | "Range" | "No trade">;
+}
+export interface PlayTable {
+  rows: { strat: string; logic: string; summary: FxPast; first: number; second: number; err: number | null }[];
+  pairs: number;
+  from: number;
 }
 export type SectorReturns = Record<string, number | null>;
 export interface SectorTable {

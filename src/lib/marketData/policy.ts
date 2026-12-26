@@ -36,13 +36,13 @@ export interface ChainPollState {
 }
 
 /**
- * Option chain polling: 3 s while a live chain streams in session, 15 s when the last answer was a
+ * Option chain polling: 3 s while a live chain streams in session (10 s from the Kite CLI), 15 s when the last answer was a
  * cached chain, 20 s while showing sample data (keep trying a live source) and no polling
  * outside the session (the chain will not change).
  */
 export function chainRefetchInterval(data: ChainPollState | undefined, live: boolean = isLiveSession()): number | false {
   if (!live) return false;
-  if (data?.isLive) return 3 * SECOND;
+  if (data?.isLive) return data.source === "kitecli" ? 10 * SECOND : 3 * SECOND; // its service renews an answer every 8 to 15 s
   if (data?.source === "sample") return 20 * SECOND;
   return 15 * SECOND;
 }

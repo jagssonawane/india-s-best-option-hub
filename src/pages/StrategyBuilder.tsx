@@ -111,7 +111,7 @@ const BANNER_KEY = "mc_sb_sebi_banner_v1";
 const MAX_LEGS = 10;
 const SEBI_STUDY_URL =
   "https://www.sebi.gov.in/reports-and-statistics/research/sep-2024/updated-sebi-study-reveals-93-of-individual-traders-incurred-losses-in-equity-fando-between-fy22-and-fy24-amounting-to-rs-1-8-lakh-crores-over-three-years_86906.html";
-const QUICK_TEMPLATES = ["iron-condor", "short-strangle", "bull-call-spread", "bear-put-spread", "long-straddle", "call-calendar"];
+const QUICK_TEMPLATES = ["iron-condor", "short-strangle", "bull-call-spread", "bull-call-condor", "bear-put-spread", "long-straddle", "call-calendar"];
 
 const PRICE_MODES = [
   { value: "mid", label: "Mid", title: "Midpoint of bid and ask" },

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { generateSampleChain, greeks76, forwardFromSpot, timeToExpiryYears, type Leg } from "@/lib/options";
+import { generateSampleChain, greeks76, forwardFromSpot, strategyValueAt, timeToExpiryYears, type Leg } from "@/lib/options";
 import {
   STRATEGY_TEMPLATES,
   TEMPLATE_VIEWS,
@@ -86,6 +86,17 @@ describe("strategy templates", () => {
         if (l.type !== "FUT") expect(l.strike % 50, t.id).toBe(0);
       }
     }
+  });
+
+  it("bullish call condor: the strikes, loss, profit and breakevens of docs/tradestrategy.mp4", () => {
+    const legs = resolveTemplate(getTemplate("bull-call-condor")!, { ...ctx, spot: 25630, chainFor: undefined });
+    expect(legs.map((l) => `${l.side} ${l.strike} ${l.type}`)).toEqual(["BUY 25900 CE", "BUY 26500 CE", "SELL 26100 CE", "SELL 26300 CE"]);
+    const paid: Record<number, number> = { 25900: 19.1, 26100: 5.5, 26300: 2.6, 26500: 1.7 };
+    const priced = legs.map((l) => ({ ...l, premium: paid[l.strike] }));
+    const atExpiry = (S: number) => strategyValueAt(priced, S, { now: NOW, atDate: new Date(`${EXP1}T10:00:00Z`) });
+    expect([25630, 26000, 26200, 26400, 26600].map((S) => Math.trunc(atExpiry(S)))).toEqual([-825, 5674, 12174, 5674, -825]);
+    expect(atExpiry(25912.7)).toBeCloseTo(0, 6);
+    expect(atExpiry(26487.3)).toBeCloseTo(0, 6);
   });
 
   it("iron condor: short strikes near 0.16 delta, wings outside, ordered", () => {

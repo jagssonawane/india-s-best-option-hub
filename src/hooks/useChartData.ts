@@ -3,6 +3,7 @@ import { proxyFetchJSON, shouldTryProxy } from "@/lib/api/proxyClient";
 import { getZerodhaFeedCredentials } from "@/lib/brokerConfig";
 import { activeOtherBroker, encodeCredsHeader } from "@/lib/marketApi";
 import { getMarketSession, istDateString } from "@/lib/options";
+import { getPreferences } from "@/lib/preferences";
 import type { ColumnarCandlesDTO, InstrumentMasterDTO } from "@/lib/types/market";
 
 export interface OHLCVCandle {
@@ -263,56 +264,34 @@ async function fetchYahooHistorical(symbol: string, range: string, warm = false)
 }
 
 /**
- * Fetches OHLCV candle data with graceful degradation:
- *   Zerodha (with Kite keys) → Dhan (known symbol + keys) → Yahoo Finance → TradingView scraper.
+ * Fetches OHLCV candle data with graceful degradation: the live source chosen in Broker settings or the active
+ * broker, Zerodha (with Kite keys), Dhan (known symbol + keys), then the two delayed ones, Yahoo Finance and the
+ * TradingView scraper, in the chosen order.
  * Always returns candles when the proxy is reachable, even without broker keys.
  */
 export async function fetchHistorical(symbol: string, range: string, warm = false): Promise<OHLCVCandle[]> {
   // Proxy known to be down (inside the reachability backoff): skip every source at once.
   if (!shouldTryProxy()) return [];
+  const { live, delayed } = getPreferences().sources;
   const active = activeOtherBroker();
-  if (active && active.brokerId !== "zerodha") {
-    try {
-      const candles = await fetchSourceCandles(active.brokerId, symbol, range, active.values, warm);
-      if (candles.length > 0) return candles;
-    } catch {
-      // This broker offers no candles, or its session ended.
-    }
-  }
-  try {
-    const kite = await fetchSourceCandles("zerodha", symbol, range, getZerodhaFeedCredentials(), warm);
-    if (kite.length > 0) return kite;
-  } catch {
-    // No keys, an ended session or no historical-data plan: the next source.
-  }
+  const zerodha = () => fetchSourceCandles("zerodha", symbol, range, getZerodhaFeedCredentials(), warm);
   // Dhan for symbols we can resolve instantly (no 30MB CSV download).
   const mapped = lookupSecurity(symbol);
-  if (mapped) {
+  const dhan = mapped ? [() => fetchDhanHistorical({ securityId: mapped.secId, exchangeSegment: mapped.exchSeg, instrument: mapped.instrument }, range, warm)] : [];
+  const late = [() => fetchYahooHistorical(symbol, range, warm), () => fetchSourceCandles("tradingview", symbol, range, null, warm)];
+  const sources = [
+    // Daily candles do not need the Kite CLI login: it is kept for prices that move.
+    ...(active && active.brokerId !== "zerodha" && !(active.brokerId === "kitecli" && rangeToParams(range, warm).interval === "D") ? [() => fetchSourceCandles(active.brokerId, symbol, range, active.values, warm)] : []),
+    ...(live === "dhan" ? [...dhan, zerodha] : [zerodha, ...dhan]),
+    ...(delayed === "tradingview" ? late.reverse() : late),
+  ];
+  for (const load of sources) {
     try {
-      const candles = await fetchDhanHistorical(
-        { securityId: mapped.secId, exchangeSegment: mapped.exchSeg, instrument: mapped.instrument },
-        range,
-        warm,
-      );
+      const candles = await load();
       if (candles.length > 0) return candles;
     } catch {
-      // Dhan unavailable (no keys / rate limit) — fall through to Yahoo.
+      // No keys, an ended session, no history or not running: the next source.
     }
-  }
-
-  // Universal fallback — works for everyone, no broker keys required.
-  try {
-    const yahoo = await fetchYahooHistorical(symbol, range, warm);
-    if (yahoo.length > 0) return yahoo;
-  } catch {
-    // Yahoo unreachable too.
-  }
-
-  try {
-    const tv = await fetchSourceCandles("tradingview", symbol, range, null, warm);
-    if (tv.length > 0) return tv;
-  } catch {
-    // The container does not run, or does not know the symbol.
   }
 
   // Last resort for non-mapped stocks: resolve via instrument master, then Dhan.

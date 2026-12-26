@@ -1,0 +1,39 @@
+# Zerodha's official `kite` program as a read-only source of live prices (server/kitecli). No Kite Connect app needed.
+#   1. Sign in on this computer, once a day:  kite auth login     (install: https://github.com/zerodha/kite-cli)
+#   2. Start the service, once:               npm run kite
+#   3. Choose "Zerodha Kite CLI" under Broker settings, Where prices come from.
+# The container reads the folder of that sign-in and cannot change it. On Linux set KITE_CONFIG_DIR=$HOME/.config/kite in .env.
+name: optionhub-kite
+services:
+  kite-cli:
+    build: server/kitecli
+    image: optionhub/kite-cli:local
+    container_name: optionhub-kite
+    user: "${KITE_UID:-1000}"
+    environment:
+      KITE_CONFIG: /session/config.json
+      HOME: /tmp
+    ports:
+      # This computer only: the service can read your account.
+      - "127.0.0.1:8812:8812"
+    volumes:
+      # The folder, not the file: a login replaces the file.
+      - type: bind
+        source: ${KITE_CONFIG_DIR:-${HOME}/Library/Application Support/kite}
+        target: /session
+        read_only: true
+    healthcheck:
+      # Whether the program runs; this address does not ask Kite. Whether you are signed in is shown in the app.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8812/').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

@@ -5,6 +5,7 @@
  *   fill()       twice a day (see runKey): daily candles, splits, and every finished day that is not complete
  */
 import { splitOf } from "./candleStore.mjs";
+import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
 import { istDateOf } from "./store.mjs";
 
 const DAY_MS = 86_400_000;
@@ -28,6 +29,13 @@ const isoBack = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) - n * DAY_MS
 const at = (day, minute = 0) => Date.parse(`${day}T00:00:00+05:30`) / 1000 + minute * 60;
 const minuteOf = (sec) => Math.floor(((sec + 19_800) % 86_400) / 60);
 const dayOf = (sec) => istDateOf(sec * 1000);
+
+/** The day itself when NSE trades on it, else the trading day before. */
+function lastSession(day) {
+  const closed = (d) => [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()) || !!NSE_HOLIDAYS[d.slice(0, 4)]?.includes(d);
+  while (closed(day)) day = isoBack(day, 1);
+  return day;
+}
 
 /** Which of the two daily runs is due: "2026-12-23 am" from 09:16, "… pm" from 16:00 until the next morning. */
 export function runKey(ms) {
@@ -204,9 +212,11 @@ export function createCandleSync({ store, sources, getSymbols, now = () => Date.
       const symbols = getSymbols();
       const today = istDateOf(now());
       const last = key === `${today} pm` ? today : isoBack(today, 1);
-      // After a restart the evening run comes again: ask only for the symbols it has not saved yet.
-      const saved = key.endsWith("pm") ? await store.lastDays(symbols) : new Map();
-      const late = symbols.filter((s) => !(saved.get(s) >= last));
+      // After a restart, on weekends and holidays: ask only for the symbols whose last session is not saved.
+      // The morning of a trading day always asks, because a split of that day changes the older prices.
+      const morning = key.endsWith("am") && lastSession(today) === today;
+      const saved = morning ? new Map() : await store.lastDays(symbols);
+      const late = symbols.filter((s) => !(saved.get(s) >= lastSession(last)));
       const got = symbols.length - late.length + (late.length ? await daily(late, today, last, tv) : 0);
       if (got < symbols.length / 2) throw new Error("daily candles are not available");
       const from = isoBack(today, LOOK_BACK_DAYS);

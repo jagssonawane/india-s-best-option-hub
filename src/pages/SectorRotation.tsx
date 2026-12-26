@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
-import { ScrollRegion } from "@/components/ScrollRegion";
+import { heat, scaleOf } from "@/components/desk/heat";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { RotationGraph } from "@/components/rotation/RotationGraph";
 import { RowActions } from "@/components/screener/RowActions";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/section-toggle";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { downloadText } from "@/lib/download";
 import { formatDateIST } from "@/lib/options";
@@ -29,14 +30,17 @@ import { useDailySeries } from "@/lib/stockScan/useSeries";
 import { cn } from "@/lib/utils";
 
 const SYMBOLS = ["NIFTY", ...STATIC_FNO_STOCKS];
-type SectorKey = "rank" | "sector" | "ratio" | "momentum" | "breadth" | "r0" | "r1" | "r2" | "r3";
+type SectorKey = "rank" | "sector" | "ratio" | "momentum" | "breadth" | "r0" | "r1" | "r2" | "r3" | "r4";
 type LeaderKey = "score" | "symbol" | "r0" | "r1" | "r2" | "vsSector" | "vsNifty" | "relVolume";
 
-const sectorValue = (r: SectorRow, k: SectorKey) =>
+type View = "own" | "nifty";
+const PERIODS = [0, 1, 2, 3, 4] as const;
+
+const sectorValue = (view: View) => (r: SectorRow, k: SectorKey) =>
   k === "breadth"
     ? r.breadth[1]
     : k[0] === "r" && k.length === 2
-      ? r.relative[Number(k[1])]
+      ? (view === "own" ? r.returns : r.relative)[Number(k[1])]
       : (r[k as "rank" | "sector" | "ratio" | "momentum"] ?? null);
 const leaderValue = (r: LeaderRow, k: LeaderKey) =>
   k[0] === "r" && k.length === 2 ? r.returns[Number(k[1])] : (r[k as "score" | "symbol"] ?? null);
@@ -45,6 +49,7 @@ export default function SectorRotation() {
   useDocumentTitle("Sector rotation");
   const daily = useDailySeries(SYMBOLS);
   const [period, setPeriod] = useState<Period>("daily");
+  const [view, setView] = useState<View>("own");
   const [selected, setSelected] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort<SectorKey>>({ key: "rank", desc: false });
   const [leaderSort, setLeaderSort] = useState<Sort<LeaderKey>>({ key: "score", desc: true });
@@ -65,6 +70,8 @@ export default function SectorRotation() {
         leaderValue,
       )
     : [];
+  // Colours compare the sectors within one column.
+  const scales = PERIODS.map((i) => scaleOf(data?.sectors.map((s) => (view === "own" ? s.returns : s.relative)[i]) ?? []));
   const toggle = (s: string) => setSelected((c) => (c === s ? null : s));
   const sample = daily.data?.source === "sample";
 
@@ -100,11 +107,9 @@ export default function SectorRotation() {
         <>
           <section className={cn(PANEL, "p-4")} aria-labelledby="rot-graph">
             <h2 id="rot-graph" className="mb-2 font-display text-headline">
-              Rotation on {formatDateIST(data.day)}
+              Rotation up to {formatDateIST(data.day)}
             </h2>
-            <ScrollRegion label="Relative rotation graph" className="mx-auto max-w-[1040px]">
-              <RotationGraph sectors={data.sectors} selected={selected} onSelect={toggle} />
-            </ScrollRegion>
+            <RotationGraph key={period} sectors={data.sectors} selected={selected} onSelect={toggle} unit={period === "daily" ? "days" : "weeks"} />
           </section>
 
           <section className={PANEL} aria-labelledby="rot-table">
@@ -112,6 +117,12 @@ export default function SectorRotation() {
               <h2 id="rot-table" className="font-display text-headline">
                 Sectors
               </h2>
+              <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+                <TabsList aria-label="Returns shown">
+                  <TabsTrigger value="own">Own performance</TabsTrigger>
+                  <TabsTrigger value="nifty">Against NIFTY</TabsTrigger>
+                </TabsList>
+              </Tabs>
               <Button
                 size="pill"
                 variant="secondary"
@@ -126,6 +137,7 @@ export default function SectorRotation() {
                         "score",
                         "rs_ratio",
                         "rs_momentum",
+                        ...RETURN_LABELS.map((l) => `return_${l}`),
                         ...RETURN_LABELS.map((l) => `vs_nifty_${l}`),
                         "above_short",
                         "above_medium",
@@ -138,6 +150,7 @@ export default function SectorRotation() {
                         s.score?.toFixed(1),
                         s.ratio.toFixed(2),
                         s.momentum.toFixed(2),
+                        ...s.returns.map((v) => v?.toFixed(2)),
                         ...s.relative.map((v) => v?.toFixed(2)),
                         ...s.breadth.map((v) => v?.toFixed(0)),
                       ]),
@@ -162,7 +175,7 @@ export default function SectorRotation() {
                     className="px-3 text-right"
                     title="0–100 against the other sectors: strength 30%, momentum 25%, breadth 20%, performance 15%, volume 10%"
                   >
-                    Score
+                    Sector score
                   </TableHead>
                   <SortHead<SectorKey> id="ratio" sort={sort} onSort={setSort}>
                     RS-Ratio
@@ -170,15 +183,15 @@ export default function SectorRotation() {
                   <SortHead<SectorKey> id="momentum" sort={sort} onSort={setSort}>
                     RS-Mom
                   </SortHead>
-                  {RETURN_LABELS.slice(0, 4).map((l, i) => (
+                  {RETURN_LABELS.map((l, i) => (
                     <SortHead<SectorKey>
                       key={l}
                       id={`r${i}` as SectorKey}
                       sort={sort}
                       onSort={setSort}
-                      title={`${l} return minus NIFTY's, percentage points`}
+                      title={view === "own" ? `The sector's own ${l} return` : `${l} return minus NIFTY's, percentage points`}
                     >
-                      vs NIFTY {l}
+                      {view === "own" ? l : `vs NIFTY ${l}`}
                     </SortHead>
                   ))}
                   <SortHead<SectorKey>
@@ -192,7 +205,7 @@ export default function SectorRotation() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sortRows(data.sectors, sort, sectorValue).map((s) => (
+                {sortRows(data.sectors, sort, sectorValue(view)).map((s) => (
                   <TableRow key={s.sector} data-state={selected === s.sector ? "selected" : undefined}>
                     <TableCell className="px-3 py-2">{num(s.rank, 0)}</TableCell>
                     <TableCell className="px-3 py-2">
@@ -214,8 +227,8 @@ export default function SectorRotation() {
                     <TableCell className="px-3 py-2 text-right font-semibold">{num(s.score, 0)}</TableCell>
                     <TableCell className="px-3 py-2 text-right">{num(s.ratio)}</TableCell>
                     <TableCell className="px-3 py-2 text-right">{num(s.momentum)}</TableCell>
-                    {s.relative.slice(0, 4).map((v, i) => (
-                      <TableCell key={RETURN_LABELS[i]} className={cn("px-3 py-2 text-right", toneOf(v))}>
+                    {(view === "own" ? s.returns : s.relative).map((v, i) => (
+                      <TableCell key={RETURN_LABELS[i]} className="px-3 py-2 text-right" style={heat(v, scales[i])}>
                         {pct(v, 1)}
                       </TableCell>
                     ))}
@@ -249,9 +262,9 @@ export default function SectorRotation() {
                     id="score"
                     sort={leaderSort}
                     onSort={setLeaderSort}
-                    title="0–100 within the sector: against the sector 30%, NIFTY 20%, trend 20%, volume 15%, momentum 15%"
+                    title="Price strength only, 0–100 against the other stocks of the same sector: against the sector 30%, NIFTY 20%, trend 20%, volume 15%, momentum 15%. Not the company score of the research note."
                   >
-                    Score
+                    Strength in sector
                   </SortHead>
                   <TableHead className="px-3 text-right">Price</TableHead>
                   {(["r0", "r1", "r2"] as const).map((k, i) => (
@@ -318,6 +331,11 @@ export default function SectorRotation() {
               A sector is the average daily return of its F&amp;O stocks, each with the same weight. RS is the sector
               divided by NIFTY; RS-Ratio compares RS with its own average, and RS-Momentum compares RS-Ratio with its
               average. Above 100 is stronger than usual.
+            </p>
+            <p>
+              The strength of a stock compares its price with the other stocks of its sector. The company score in the
+              research note is mostly about sales, profit, debt and valuation. The two answer different questions, so
+              the same stock can have a high one and a low other.
             </p>
             <p>
               These are open formulas that approximate the original RRG measures, so values differ from paid tools. A

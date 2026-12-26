@@ -28,6 +28,12 @@ export const BACKTEST_PRESETS: readonly BacktestPreset[] = [
     patch: { templateId: "short-strangle", series: "nearest", timing: "dte", dte: 5, weekdays: [], strikeMode: "atm", atmOffset: 2, profitPct: 50, stopPct: null, maxDaysHeld: null, exitDte: 1 },
   },
   {
+    id: "bullish-call-condor",
+    label: "Weekly bullish call condor",
+    description: "Buy the call condor 5 strikes above ATM, 3 days before expiry. Take profit at 3 times the premium paid; no stop, because the premium is the most it can lose.",
+    patch: { templateId: "bull-call-condor", series: "nearest", timing: "dte", dte: 3, weekdays: [], strikeMode: "template", profitPct: 300, stopPct: null, maxDaysHeld: null, exitDte: null },
+  },
+  {
     id: "monday-straddle",
     label: "Monday long straddle",
     description: "Buy the ATM straddle every Monday into the nearest expiry, hold 2 sessions.",

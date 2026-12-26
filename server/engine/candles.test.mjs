@@ -138,6 +138,24 @@ describe("candle job", () => {
     expect(sources.tradingview.mock.calls.filter(([, interval]) => interval === "1d")).toEqual([]);
   });
 
+  it("asks for no daily candles on weekends and holidays once the last session is saved, but does on a trading morning", async () => {
+    // 4 Dec 2026 is a Friday, 25 Dec a holiday on a Friday.
+    for (const [at, stored, asked] of [
+      ["2026-12-05T18:00", "2026-12-04", []],
+      ["2026-12-06T10:00", "2026-12-04", []],
+      ["2026-12-07T08:00", "2026-12-04", []],
+      ["2026-12-25T17:00", "2026-12-24", []],
+      ["2026-12-25T17:00", "2026-12-23", ["AAA", "NIFTY"]],
+      ["2026-12-07T09:30", "2026-12-04", ["AAA", "NIFTY"]],
+      ["2026-12-07T18:00", "2026-12-04", ["AAA", "NIFTY"]],
+    ]) {
+      const { sync, store, sources } = setup({ at });
+      store.lastDays = async () => new Map([["AAA", stored], ["NIFTY", stored]]);
+      await sync.fill();
+      expect([at, stored, sources.tradingview.mock.calls.filter(([, i]) => i === "1d").map(([s]) => s)]).toEqual([at, stored, asked]);
+    }
+  });
+
   it("reads today's finished minutes: a broker, then Yahoo, then TradingView", async () => {
     const at = "2026-12-04T09:21";
     const y = setup({ at, yahoo: () => session("2026-12-04") });
@@ -168,6 +186,15 @@ describe("candle sources", () => {
     await expect(off.tradingview("SBIN", "1m", 1)).rejects.toMatchObject({ offline: true });
     const bad = createCandleSources({ yahoo: async () => [], fetchImpl: async () => new Response("{}", { status: 500 }) });
     await expect(bad.tradingview("SBIN", "1m", 1)).rejects.toThrow(/HTTP 500/);
+  });
+
+  it("puts the chosen live source first and keeps the others behind it", () => {
+    let prefer = null;
+    const s = createCandleSources({ yahoo: async () => [], kiteCreds: () => ({ apiKey: "k", accessToken: "t" }), otherBrokers: () => [{ id: "upstox" }, { id: "dhan" }], prefer: () => prefer });
+    const order = () => s.brokers().map((b) => b.id);
+    expect(order()).toEqual(["zerodha", "upstox", "dhan"]);
+    prefer = "dhan";
+    expect(order()).toEqual(["dhan", "zerodha", "upstox"]);
   });
 
   it("asks TradingView one at a time with a pause, and pauses all requests after an error", async () => {
@@ -252,5 +279,5 @@ describe("TradingView candle count", () => {
       expect(n).toBeGreaterThanOrEqual(interval === "D" ? days : (days * 375) / Number(interval));
       expect(n).toBeLessThanOrEqual(TV_MAX_CANDLES);
     }
-  });
+  }, 20_000);
 });

@@ -27,7 +27,7 @@ import { SYMBOL_RE } from "./candleStore.mjs";
 import { MAX_RECORD_DAYS, isDay, parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
-export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings"]);
+export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings", "source"]);
 export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
@@ -98,6 +98,8 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
       case "enable":
         if (typeof body?.enabled !== "boolean") throw new EngineInputError("enabled must be true or false");
         return ok(engine.setEnabled(body.enabled), now);
+      case "source":
+        return ok(engine.setSource(body), now);
       case "telegram":
         return ok(engine.setTelegram(body), now);
       case "telegram/test": {

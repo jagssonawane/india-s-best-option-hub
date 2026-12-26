@@ -11,12 +11,19 @@
  * Errors become KiteApiError (a 502 BrokerError, "the upstream refused") with a contract code:
  * UPSTREAM_AUTH for TokenException/403, UPSTREAM_RATE_LIMIT for 429, UPSTREAM_INPUT for InputException,
  * UPSTREAM_ERROR otherwise. Kite's error messages never contain the token; we add no credential to them.
+ *
+ * With KITE_CLI as credentials the same reads go through the Kite CLI service (server/kitecli), which
+ * holds the user's own sign-in, so no Kite Connect app is needed. That way there are reads only.
  */
 
 import { BrokerError, brokerFetch, BrokerInputError } from "./contract.mjs";
 
 export const KITE_BASE = "https://api.kite.trade";
 export const KITE_LOGIN_URL = "https://kite.zerodha.com/connect/login";
+
+/** "Credentials" that mean: ask the Kite CLI service. Compared by identity, so no request can bring its own. */
+export const KITE_CLI = Object.freeze({ via: "kitecli" });
+export const kiteCliUrl = () => (process.env.KITE_CLI_URL || "http://127.0.0.1:8812").replace(/\/+$/, "");
 
 export class KiteApiError extends BrokerError {
   constructor(message, { httpStatus = 0, errorType = "", code } = {}) {
@@ -56,11 +63,17 @@ function toForm(obj) {
  *   raw: return the Response text (CSV endpoints). auth=false: no Authorization header (session/token).
  */
 export async function kiteFetch(path, creds, { method = "GET", query, form, raw = false, auth = true } = {}) {
-  const url = new URL(`${KITE_BASE}${path}`);
+  const cli = creds === KITE_CLI;
+  if (cli && method !== "GET") throw new BrokerInputError("The Kite CLI source is read-only: no order was sent.");
+  // Raw means the instrument list, which Kite gives to everybody.
+  const url = new URL(`${cli && !raw ? `${kiteCliUrl()}/kite` : KITE_BASE}${path}`);
   for (const [k, v] of query ?? []) url.searchParams.append(k, v);
-  const headers = auth ? authHeaders(creds) : { "X-Kite-Version": "3" };
+  const headers = auth && !cli ? authHeaders(creds) : { "X-Kite-Version": "3" };
   if (form) headers["Content-Type"] = "application/x-www-form-urlencoded";
-  const res = await brokerFetch(url.toString(), { method, headers, body: form ? toForm(form).toString() : undefined });
+  const res = await brokerFetch(url.toString(), { method, headers, body: form ? toForm(form).toString() : undefined }).catch((e) => {
+    if (cli && !raw && !(e instanceof BrokerError)) throw new KiteApiError("The Kite CLI service is not running. Start it with: npm run kite");
+    throw e;
+  });
   if (raw && res.ok) return res.text();
   const text = await res.text().catch(() => "");
   let json = null;
@@ -69,7 +82,7 @@ export async function kiteFetch(path, creds, { method = "GET", query, form, raw 
     const errorType = String(json?.error_type ?? "");
     const detail = json?.message || text.slice(0, 200) || `HTTP ${res.status}`;
     const hint = res.status === 403 || errorType === "TokenException"
-      ? " Generate a fresh access token (Kite tokens expire at 6 AM IST) and paste it in Broker Settings."
+      ? cli ? " Sign in again in a terminal: kite auth login" : " Generate a fresh access token (Kite tokens expire at 6 AM IST) and paste it in Broker Settings."
       : "";
     throw new KiteApiError(`Zerodha API error [${res.status}${errorType ? ` ${errorType}` : ""}]: ${detail}.${hint}`, { httpStatus: res.status, errorType });
   }

@@ -17,6 +17,8 @@
  */
 
 import WebSocket from "ws";
+import { createCliFeed } from "../kitecli/feed.mjs";
+import { KITE_CLI } from "./zerodhaClient.mjs";
 
 export const KITE_WS_URL = "wss://ws.kite.trade";
 
@@ -67,6 +69,7 @@ export function parseKiteFrame(input, divisorOf = () => 100) {
  * handshake is refused (expired token: a fresh one is needed, retrying would not help).
  */
 export function createFeed(creds, { onTick = () => {}, onStatus = () => {} } = {}, { WebSocketImpl = WebSocket } = {}) {
+  if (creds === KITE_CLI) return createCliFeed({ onTick, onStatus });
   if (!creds?.apiKey || !creds?.accessToken) throw new Error("Zerodha feed needs apiKey and accessToken.");
   const wanted = new Map(); // token -> ref
   const state = new Map();

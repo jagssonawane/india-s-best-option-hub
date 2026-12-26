@@ -66,6 +66,28 @@ Broker keys come from `.env` (Zerodha, Dhan), or from a trusted browser that use
 engine sends sector rotation changes and the backtests finished in the browser.
 Routes are listed in `docs/DATA_ENDPOINTS.md`.
 
+### 1f. Kite CLI service: `server/kitecli`
+
+A container (`docker-compose.kite.yml`, port 8812 on this computer only, `KITE_CLI_URL`) that runs Zerodha's official `kite` program and
+answers in Kite's own format, so `server/brokers/zerodha*.mjs` is reused: `kiteFetch` and the feed go there when they get
+`KITE_CLI` instead of keys. It runs `kite request get` for a fixed list of paths and `kite stream ticks`, and no command that
+changes anything. After a session ends it asks Kite again only when the session file changes.
+
+What comes from it, and what does not:
+
+| Live, through the Kite CLI | By a job, from other sources |
+|---|---|
+| Index prices: one open tick stream, no requests | 1-minute candles of all F&O stocks, every 5 minutes: own API keys, else Yahoo |
+| The option chain on screen, and those of option alerts | Daily candles and gaps of past days, twice a day: TradingView, then Yahoo |
+| The F&O stock list, all in one request | Company data: the company sync |
+| Intraday candles of the chart on screen | Daily candles of any chart: Dhan or Yahoo |
+
+The limits are in `service.mjs`, so no page can get around them: one request at a time with a random pause (24 a minute on average at most),
+shared answers, 5,000 requests a day, and a rest of 5 minutes, doubled up to an hour, after a refusal. A caller turned away gets
+429 and goes on to its next source.
+
+The sign-in (`kite auth login`) is done by the user; its folder is mounted read-only.
+
 ### 1d. Desk service: `services/desk`
 
 A FastAPI service (port 8811, `DESK_URL`) behind `GET /api/desk/*`; the proxy checks routes and parameters

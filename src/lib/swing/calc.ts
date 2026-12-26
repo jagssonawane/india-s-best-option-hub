@@ -1,13 +1,16 @@
 /** Drawing arithmetic of the swing pages. The market numbers themselves come from the engine. */
+import { isTradingDay, istDateString } from "@/lib/options/time";
 import type { Candle, HorizonData, HorizonSector, LabTf, Quote, SectorData, SmLive, SmStock, StockRow } from "./api";
 
 export const INDICES = ["NIFTY", "BANKNIFTY", "SENSEX"] as const;
 const INDEX_SET = new Set<string>([...INDICES, "FINNIFTY", "MIDCPNIFTY"]);
 export const isIndex = (s: string) => INDEX_SET.has(s) || s.startsWith("^");
 
-/** Minutes since 09:15 IST, kept inside the 375-minute session. */
-export const sessionMinute = (now = Date.now()) =>
-  Math.max(1, Math.min(375, Math.floor(((now / 1000 + 19_800) % 86_400) / 60) - 555));
+/** Minutes since 09:15 IST, kept inside the 375-minute session. Before the open and on days without one the whole last session is shown. */
+export function sessionMinute(now = Date.now()): number {
+  const m = Math.floor(((now / 1000 + 19_800) % 86_400) / 60) - 555;
+  return m < 0 || !isTradingDay(istDateString(new Date(now))) ? 375 : Math.max(1, Math.min(375, m));
+}
 
 /** Minute of the session → "13:05". */
 export function clock(m: number): string {
@@ -19,10 +22,10 @@ export function clock(m: number): string {
 export const stretch = (v: number) => Math.sign(v) * Math.log1p(Math.abs(v) / 0.12);
 
 /** The axis follows the day: as far as the stocks went, with the outliers clipped. */
-export function dayRange(moves: readonly number[]): { lo: number; hi: number } {
+export function dayRange(moves: readonly number[], least = 0.4): { lo: number; hi: number } {
   const v = [...moves].sort((a, b) => a - b);
   const q = (f: number) => v[Math.floor(f * (v.length - 1))] ?? 0;
-  return { hi: Math.max(0.4, Math.min(8, q(0.985))), lo: Math.min(-0.4, Math.max(-8, q(0.015))) };
+  return { hi: Math.max(least, Math.min(8, q(0.985))), lo: Math.min(-least, Math.max(-8, q(0.015))) };
 }
 
 /** Last value of a [minute, value] path at or before minute m. */

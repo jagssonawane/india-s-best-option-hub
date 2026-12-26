@@ -9,7 +9,7 @@ import type { ExpiryDate, OptionData, OptionLegData } from "@/lib/mockData";
 // ── Provenance ──
 
 /** Where a value came from. "cache" = proxy last-good copy, "sample" = generated, never live. */
-export type DataSource = "dhan" | "nse" | "bse" | "yahoo" | "cache" | "sample";
+export type DataSource = "dhan" | "kitecli" | "zerodha" | "nse" | "bse" | "yahoo" | "cache" | "sample";
 
 /** An option chain can also come from any connected broker, named by its id ("zerodha", "upstox", …). */
 export type ChainSource = DataSource | (string & Record<never, never>);

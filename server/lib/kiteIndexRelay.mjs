@@ -17,6 +17,7 @@
 
 import { getInstrumentMaster, SPOT_TICKER } from "../brokers/zerodhaInstruments.mjs";
 import { createFeed as createKiteFeed } from "../brokers/zerodhaFeed.mjs";
+import { KITE_CLI } from "../brokers/zerodhaClient.mjs";
 
 /** App index symbol -> "EXCHANGE:tradingsymbol" in the Kite dumps. */
 export const KITE_INDEX_TICKERS = { ...SPOT_TICKER, INDIAVIX: "NSE:INDIA VIX" };
@@ -106,13 +107,13 @@ export function createKiteIndexRelay({
   };
 
   async function start(next) {
-    if (!next?.apiKey || !next?.accessToken) return stop();
+    if (next !== KITE_CLI && (!next?.apiKey || !next?.accessToken)) return stop();
     // Same keys: a no-op only while a feed is running or a lookup is in flight. After a failed or
     // empty lookup, the browser's next configure (reconnect, saved keys) retries.
     const same = creds && creds.apiKey === next.apiKey && creds.accessToken === next.accessToken;
     if (same && (feed || resolving)) return;
     closeFeed();
-    creds = { apiKey: next.apiKey, accessToken: next.accessToken };
+    creds = next;
     const gen = ++generation;
     setState({ active: true, connected: false, reason: "Looking up Zerodha index tokens…" });
     let refs;

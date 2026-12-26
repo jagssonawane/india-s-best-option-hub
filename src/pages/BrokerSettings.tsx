@@ -56,6 +56,7 @@ import {
   Clock3,
   LineChart,
 } from "lucide-react";
+import { PriceSourcesCard } from "@/components/broker-settings/PriceSourcesCard";
 import { BrokerKeysCard } from "@/components/broker-settings/BrokerKeysCard";
 import { BrokerDirectory } from "@/components/broker-settings/BrokerDirectory";
 import { DatabaseManager } from "@/components/DatabaseManager";
@@ -520,6 +521,8 @@ export default function BrokerSettings() {
           </div>
         </CardContent>
       </Card>
+
+      <PriceSourcesCard />
 
       <StorageCard state={state} locked={locked} />
 

@@ -5,7 +5,8 @@
  * loosely-typed upstream DTOs from src/lib/types/market.ts.
  */
 import type { ExpiryDate, IndexData } from "./mockData";
-import { getActiveBroker, getBrokerInfo } from "./brokerConfig";
+import { getActiveBroker, getBrokerInfo, getSavedBrokers } from "./brokerConfig";
+import { getPreferences } from "@/lib/preferences";
 import { calendarDaysBetween, formatDateIST, getDividendYield, getLotSize, istDateString, normalizeExpiry, solveChainGreeks } from "@/lib/options";
 import { markOIChangeUnknown } from "@/lib/oiUtils";
 import { bhavcopyChains } from "@/lib/volatility/history";
@@ -23,6 +24,7 @@ import type {
   BhavcopyFoRow,
   ChainMultiDTO,
   ColumnarCandlesDTO,
+  DataSource,
   DhanExpiryListDTO,
   LotSizeRow,
   DhanOptionChainDTO,
@@ -131,8 +133,19 @@ export function encodeCredsHeader(values: Record<string, string>): string {
   return btoa(binary);
 }
 
-/** The active broker when it is an integrated non-Dhan broker (its data goes through /api/broker-proxy). */
-export function activeOtherBroker(): { brokerId: string; values: Record<string, string> } | null {
+type BrokerRef = { brokerId: string; values: Record<string, string> };
+
+/** The Zerodha source the user put first under "Where prices come from": the Kite CLI service (no keys here) or saved keys. */
+export function preferredKite(): BrokerRef | null {
+  const { live } = getPreferences().sources;
+  if (live === "kitecli") return { brokerId: "kitecli", values: {} };
+  return (live === "zerodha" && getSavedBrokers().find((b) => b.brokerId === "zerodha")) || null;
+}
+
+/** The non-Dhan broker to ask first (its data goes through /api/broker-proxy): the user's choice, else the active integrated one. */
+export function activeOtherBroker(): BrokerRef | null {
+  const kite = preferredKite();
+  if (kite || getPreferences().sources.live === "dhan") return kite;
   const active = getActiveBroker();
   if (!active || active.brokerId === "dhan") return null;
   return getBrokerInfo(active.brokerId)?.integrated ? active : null;
@@ -573,13 +586,22 @@ function newestStaleChain(candidates: Array<LiveOptionChainResult | null>): Live
 
 export interface ExpiryListResult {
   list: ExpiryDate[];
-  /** Which source answered: Dhan first, then the NSE option chain. */
-  source: "dhan" | "nse";
+  /** Which source answered: a chosen Zerodha source, Dhan, then the NSE option chain. */
+  source: DataSource;
 }
 
 /** Dhan expiry list, normalised to ISO. Falls back to the NSE chain's expiry list. */
 export async function fetchExpiryList(symbol: string): Promise<ExpiryListResult> {
   const sym = symbol.toUpperCase();
+  const kite = preferredKite();
+  if (kite) {
+    try {
+      const list = toExpiryDates((await fetchBrokerProxy<DhanExpiryListDTO>(kite, "expiry-list", { symbol: sym }))?.data);
+      if (list.length > 0) return { list, source: kite.brokerId as DataSource };
+    } catch {
+      /* try Dhan */
+    }
+  }
   try {
     const raw = await fetchDhanProxy<DhanExpiryListDTO>("expiry-list", { symbol: sym });
     const list = toExpiryDates(raw?.data);
@@ -634,13 +656,16 @@ export function parseChainMulti(data: ChainMultiDTO | null | undefined): ChainMu
   return out;
 }
 
+/** Tells the proxy to ask the Kite CLI service first. Its other routes take keys from headers, so only this choice needs a word. */
+const liveParam = (): Record<string, string> => (getPreferences().sources.live === "kitecli" ? { live: "kitecli" } : {});
+
 export async function fetchChainMulti(
   symbol: string,
   expiries: string[] | "next3" | "all",
   signal?: AbortSignal,
 ): Promise<ProxyEnvelope<ChainMultiResult>> {
   const exp = Array.isArray(expiries) ? expiries.map((e) => normalizeExpiry(e)).filter(Boolean).join(",") : expiries;
-  const env = await proxyGet<ChainMultiDTO>("/api/x/chain-multi", { symbol: symbol.toUpperCase(), expiries: exp || "next3" }, { timeoutMs: 30000, signal });
+  const env = await proxyGet<ChainMultiDTO>("/api/x/chain-multi", { symbol: symbol.toUpperCase(), expiries: exp || "next3", ...liveParam() }, { timeoutMs: 30000, signal });
   const data = parseChainMulti(env.data);
   if (data && data.spot > 0) {
     // Same IV model as the single-chain path (Dhan's and NSE's IVs are solved on spot).
@@ -721,6 +746,32 @@ export function parseDhanVix(raw: { data?: DhanIndexQuoteDTO[] } | null | undefi
 export async function fetchDhanVix(): Promise<Stamped<VixSnapshot | null>> {
   const raw = await fetchDhanProxy<{ data?: DhanIndexQuoteDTO[] }>("index-quotes");
   return { data: parseDhanVix(raw), ...legacyStamp(raw) };
+}
+
+const KITE_INDICES: Record<string, string> = {
+  "NSE:NIFTY 50": "NIFTY",
+  "NSE:NIFTY BANK": "BANKNIFTY",
+  "NSE:NIFTY FIN SERVICE": "FINNIFTY",
+  "NSE:NIFTY MID SELECT": "MIDCPNIFTY",
+  "BSE:SENSEX": "SENSEX",
+  "BSE:BANKEX": "BANKEX",
+  "NSE:INDIA VIX": "INDIAVIX",
+};
+
+/** Index prices and India VIX from the chosen Zerodha source; null when none is chosen or it does not answer. */
+export async function fetchKiteIndices(): Promise<{ data: IndexData[]; vix: VixSnapshot | null; source: "kitecli" | "zerodha" } | null> {
+  const kite = preferredKite();
+  if (!kite) return null;
+  try {
+    const refs = JSON.stringify(Object.keys(KITE_INDICES).map((token) => ({ token, exchange: token.slice(0, 3) })));
+    const raw = await fetchBrokerProxy<{ data?: Array<{ token: string; ltp: number; open: number | null; high: number | null; low: number | null; close: number | null }> }>(kite, "quotes", { refs });
+    // Kite's `close` is the previous session's close.
+    const quotes = (raw?.data ?? []).map(({ token, close, ...q }) => ({ ...q, symbol: KITE_INDICES[token], prevClose: close, change: close ? round2(q.ltp - close) : null, changePercent: close ? round2((q.ltp / close - 1) * 100) : null }));
+    const data = parseDhanIndexQuotes({ data: quotes });
+    return data.length ? { data, vix: parseDhanVix({ data: quotes }), source: kite.brokerId as "kitecli" | "zerodha" } : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchDhanIndexQuotes(): Promise<Stamped<IndexData[]>> {
@@ -863,14 +914,14 @@ export async function fetchLiveFnOStocks(): Promise<Stamped<FnOStockData[]>> {
 }
 
 /**
- * Every NSE F&O stock's quote from Dhan (the proxy's /api/x/fno-quotes): the fallback when NSE's
+ * Every NSE F&O stock's quote from the Kite CLI service when chosen, else Dhan (the proxy's /api/x/fno-quotes): the fallback when NSE's
  * equity-derivatives list is blocked or slow. Empty list on any failure.
  */
-export async function fetchDhanFnOStocks(signal?: AbortSignal): Promise<{ data: FnOStockData[]; stale: boolean; asOf: number }> {
-  const env = await proxyGet<{ stocks?: FnOStockData[] }>("/api/x/fno-quotes", undefined, { signal, timeoutMs: 20000 });
+export async function fetchDhanFnOStocks(signal?: AbortSignal): Promise<{ data: FnOStockData[]; stale: boolean; asOf: number; source: "dhan" | "kitecli" }> {
+  const env = await proxyGet<{ stocks?: FnOStockData[] }>("/api/x/fno-quotes", liveParam(), { signal, timeoutMs: 20000 });
   const list = Array.isArray(env.data?.stocks) ? env.data.stocks : [];
   const data = list.filter((s) => s && typeof s.symbol === "string" && num(s.ltp) > 0);
-  return { data, stale: env.meta.stale, asOf: env.meta.asOf };
+  return { data, stale: env.meta.stale, asOf: env.meta.asOf, source: env.meta.source === "kitecli" ? "kitecli" : "dhan" };
 }
 
 // ── FII/DII cash activity ──

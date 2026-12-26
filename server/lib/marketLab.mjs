@@ -31,6 +31,7 @@ const MARKET = /^(fx|swing)$/;
 const FX_TF = /^(15m|60m|4h|1d)$/;
 const CHART_TF = /^(1m|5m|15m|60m|4h|1d)$/;
 const DECIMAL = /^\d{1,5}(\.\d{1,2})?$/;
+const CHECKS = /^(full|trend)$/;
 export const DESK_ROUTES = {
   "status": {},
   "screen": {},
@@ -42,8 +43,11 @@ export const DESK_ROUTES = {
   "fx/live": { sym: PAIR, tf: CHART_TF },
   "fx/trades": { sym: PAIR, tf: CHART_TF, strat: TEXT },
   "fx/market": {},
+  "fx/stage": {},
   "fx/pair": { sym: PAIR, tf: CHART_TF },
-  "backtest": { market: MARKET, strat: TEXT, tf: FX_TF, sym: SYM, rr: /^\d{1,2}(\.\d)?$/, hold: /^\d{1,3}$/, side: /^(both|buy|sell)$/, lots: DECIMAL, spread: DECIMAL, sl: DECIMAL, tp: DECIMAL },
+  "backtest": { market: MARKET, strat: TEXT, tf: FX_TF, sym: SYM, rr: /^\d{1,2}(\.\d)?$/, hold: /^\d{1,3}$/, side: /^(both|buy|sell)$/, lots: DECIMAL, spread: DECIMAL, sl: DECIMAL, tp: DECIMAL, checks: CHECKS },
+  "playbook": {},
+  "playbook/table": { checks: CHECKS },
   "strategies": {},
   "ict": { market: MARKET },
   "sectors": {},

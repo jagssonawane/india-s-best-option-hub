@@ -13,6 +13,7 @@
  * MAX_RECONNECT_FAILURES consecutive failures until the gate sees the proxy come back.
  */
 import { getDhanCredentials, getZerodhaFeedCredentials, onBrokerCredentialsChange } from "./brokerConfig";
+import { getPreferences, subscribePreferences } from "./preferences";
 import { markProxyOnline, proxyWsUrl, subscribeProxyStatus, type ProxyGateSnapshot } from "./api/proxyClient";
 import { SECURITY_ID_TO_SYMBOL, SYMBOL_TO_SECURITY_ID, tickKey, toWireInstrument, type InstrumentRef } from "./instrumentKeys";
 
@@ -224,7 +225,7 @@ class MarketWebSocket {
   private lastCredentialFingerprint: string | null = null;
   private status: FeedStatus = { proxyConnected: false, dhanConnected: false, disconnectCode: null, message: null, zerodhaConnected: false, zerodhaMessage: null };
   /** Which broker's keys the proxy last received for the feed, so a switch or removal can be undone. */
-  private sentBroker: "dhan" | "zerodha" | null = null;
+  private sentBroker: "dhan" | "zerodha" | "kitecli" | null = null;
   /** Instruments wanted through subscribeInstrument(), replayed on every (re)connect. key → ref */
   private desired = new Map<string, InstrumentRef>();
   /** Local refcount per key, so two components can watch the same strike. */
@@ -347,15 +348,16 @@ class MarketWebSocket {
 
   /**
    * Send feed credentials to the proxy when they exist and differ from what was last sent: Dhan keys
-   * when saved (every instrument), otherwise Zerodha keys (index spots only). Keys that were removed
+   * when saved (every instrument), otherwise the Kite CLI service when chosen, or Zerodha keys (index spots only). Keys that were removed
    * or replaced by the other broker's are withdrawn with "unconfigure".
    */
   sendCredentials(force = false): void {
     const dhan = getDhanCredentials();
-    const kite = dhan ? null : getZerodhaFeedCredentials();
-    const broker = dhan ? "dhan" : kite ? "zerodha" : null;
+    const cli = !dhan && getPreferences().sources.live === "kitecli";
+    const kite = dhan || cli ? null : getZerodhaFeedCredentials();
+    const broker = dhan ? "dhan" : cli ? "kitecli" : kite ? "zerodha" : null;
     if (this.sentBroker && this.sentBroker !== broker) {
-      if (this.send(this.sentBroker === "zerodha" ? { type: "unconfigure", broker: "zerodha" } : { type: "unconfigure" })) this.sentBroker = null;
+      if (this.send(this.sentBroker === "dhan" ? { type: "unconfigure" } : { type: "unconfigure", broker: "zerodha" })) this.sentBroker = null;
       this.lastCredentialFingerprint = null;
     }
     if (!broker) {
@@ -366,8 +368,7 @@ class MarketWebSocket {
       ? [dhan.clientId, dhan.accessToken, { type: "configure", clientId: dhan.clientId, accessToken: dhan.accessToken }]
       : kite
         ? [kite.apiKey, kite.accessToken, { type: "configure", broker: "zerodha", apiKey: kite.apiKey, accessToken: kite.accessToken }]
-        : ["", "", null];
-    if (!msg) return;
+        : ["", "", { type: "configure", broker: "kitecli" }];
     const fp = `${broker}:${id}:${token.length}:${token.slice(-8)}`;
     if (!force && fp === this.lastCredentialFingerprint) return;
     if (this.send(msg)) {
@@ -727,6 +728,7 @@ export function startMarketWS(): void {
   started = true;
   // Resend credentials whenever they change (save, unlock, remove).
   onBrokerCredentialsChange(() => marketWS.sendCredentials());
+  subscribePreferences(() => marketWS.sendCredentials());
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => {
       if (!docHidden()) marketWS.resume();

@@ -9,7 +9,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useAllIndices, useFnOStocks, useLiveOptionChain, useProxyHealth } from "@/hooks/useMarketData";
 import { useFeedStatus, useWebSocketStatus, useWebSocketVix } from "@/hooks/useWebSocket";
 import { getZerodhaFeedCredentials } from "@/lib/brokerConfig";
-import { tradingViewStatus, zerodhaStatus } from "@/lib/marketData/sourceStatus";
+import { kiteCliStatus, tradingViewStatus, zerodhaStatus } from "@/lib/marketData/sourceStatus";
+import { usePreferences } from "@/lib/preferences";
 import { formatNumberIN } from "@/lib/options";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export function DataSourcesBar() {
     feedMessage: feed.zerodhaMessage,
     upstream: health?.upstreams?.zerodha,
   });
+  const cli = usePreferences().sources.live === "kitecli" ? kiteCliStatus({ feedConnected: !!feed.zerodhaConnected, upstream: health?.upstreams?.kitecli }) : null;
   const tv = tradingViewStatus(health?.upstreams?.tradingview);
 
   const dhanConfigured = health?.sources?.dhan === true;
@@ -56,6 +58,7 @@ export function DataSourcesBar() {
   ].filter((p): p is string => p !== null);
 
   const sources: SourceStatus[] = [
+    ...(cli ? [{ name: "Zerodha Kite CLI", icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />, status: cli.state, detail: cli.detail }] : []),
     {
       name: "Zerodha",
       icon: <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />,

@@ -21,7 +21,7 @@ import type { AlertRule, ChannelSettings } from "./types";
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
 
 export type ScanMessage = "list" | "signals" | "outcomes" | "update" | "warnings" | "summary";
-export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening" | "ict_fx" | "ict_swing" | "portfolio";
+export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening" | "ict_fx" | "ict_swing" | "playbook" | "portfolio";
 
 /** An alert on a stock of the portfolio (server/engine/stockAlerts.mjs). `value` is a price, a percentage or, for a date, yyyy-mm-dd. */
 export interface StockAlert {
@@ -117,6 +117,8 @@ export interface EngineStatus {
   hub?: HubSettings & { optionNote: string | null; pictureError?: string | null; eveningSentOn: string | null; eveningError: string | null; backtestsWaiting: number };
   /** The last look for smart-money buy setups; null before the first. */
   ict?: Record<"fx" | "swing", { at: number; checked?: number; setups?: number; error: string | null } | null>;
+  /** The last look for trade ideas of the forex playbook. */
+  playbook?: { at: number | null; checked: number; error: string | null };
   /** Absent on proxies older than the portfolio. `hits`: alert id → the day it came. */
   stocks?: { alerts: StockAlert[]; hits: Record<string, string>; checkedAt: number | null; error: string | null };
   telegram: { configured: boolean; chat?: string; chats?: TelegramChat[]; bots?: TelegramBot[] };
@@ -388,6 +390,13 @@ export async function fetchEngineLog(since = 0, limit = 200): Promise<EngineLogE
   const merged = since > 0 ? [...state.log, ...entries] : entries;
   setState({ log: merged.slice(-200) });
   return entries;
+}
+
+/** Tell the background engine which live source to ask first; it also works with no page open. */
+export async function saveLiveSource(live: string): Promise<boolean> {
+  const r = await call<EngineStatus>("source", { method: "POST", body: { live } });
+  if (r.ok && r.data) setState({ status: r.data });
+  return r.ok;
 }
 
 export async function setEngineEnabled(enabled: boolean): Promise<EngineStatus | null> {

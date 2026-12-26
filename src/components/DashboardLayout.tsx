@@ -45,12 +45,14 @@ import {
   dteLabel,
   formatDateIST,
   formatTimeIST,
+  formatDuration,
   getExpiries,
   getMarketSession,
   nextSessionChange,
   type MarketSession,
 } from "@/lib/options";
 import { cn } from "@/lib/utils";
+import { forexSession, nextForexChange, type ForexSession } from "../../server/engine/shared/forexHours.mjs";
 import { applyPlatformAttributes, platformOS } from "@/lib/platform";
 import { usePreferences } from "@/lib/preferences";
 
@@ -128,6 +130,11 @@ const SESSION_META: Record<MarketSession, { label: string; short: string; tone: 
   closed: { label: "Market closed", short: "Closed", tone: "shut" },
   holiday: { label: "Exchange holiday", short: "Holiday", tone: "shut" },
   weekend: { label: "Weekend", short: "Weekend", tone: "shut" },
+};
+const FOREX_META: Record<ForexSession, { label: string; short: string; tone: "open" | "shut" }> = {
+  open: { label: "Forex open", short: "Open", tone: "open" },
+  holiday: { label: "Forex holiday", short: "Holiday", tone: "shut" },
+  weekend: { label: "Forex closed for the weekend", short: "Weekend", tone: "shut" },
 };
 
 /**
@@ -402,6 +409,8 @@ export default function DashboardLayout() {
   const session = getMarketSession(sessionNow);
   const sessionMeta = SESSION_META[session];
   const nextChange = nextSessionChange(sessionNow);
+  const forex = FOREX_META[forexSession(sessionNow.getTime())];
+  const forexChange = nextForexChange(sessionNow.getTime());
 
   // Check broker config
   const activeBroker = getActiveBroker();
@@ -598,7 +607,7 @@ export default function DashboardLayout() {
                   {showTicker && (
                     <div
                       className={cn(
-                        "hidden min-w-0 items-center gap-6 overflow-hidden transition-opacity duration-base lg:flex",
+                        "hidden min-w-0 items-center gap-6 overflow-hidden transition-opacity duration-base lg:flex xl:shrink-0",
                         headerHidden && "lg:hidden xl:flex",
                       )}
                       aria-label="Market ticker"
@@ -610,7 +619,7 @@ export default function DashboardLayout() {
                           label={idx.symbol}
                           value={idx.ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           changePct={idx.changePercent}
-                          className={i === 0 ? undefined : i === 1 ? "hidden xl:flex" : "hidden 2xl:flex"}
+                          className={i === 0 ? undefined : i === 1 ? "hidden min-[1900px]:flex" : "hidden min-[2300px]:flex"}
                         />
                       ))}
                       <TickerItem
@@ -618,9 +627,10 @@ export default function DashboardLayout() {
                         value={liveVix ? liveVix.value.toFixed(2) : "—"}
                         changePct={liveVix?.changePercent}
                         invert
+                        className="hidden min-[1900px]:flex"
                       />
                       {giftNifty && giftNifty.lastPrice > 0 && (
-                        <div className="hidden shrink-0 items-baseline gap-1.5 min-[1680px]:flex">
+                        <div className="hidden shrink-0 items-baseline gap-1.5 min-[2300px]:flex">
                           <Plane className="h-3 w-3 self-center text-muted-foreground" aria-hidden="true" />
                           <span className="text-[12px] font-medium text-muted-foreground">GIFT</span>
                           <span className="font-num text-[13px] font-medium tabular-nums text-foreground">
@@ -651,7 +661,7 @@ export default function DashboardLayout() {
                     onFocus={() => void loadCommandPalette()}
                     aria-keyshortcuts="Control+K Meta+K /"
                     className={cn(
-                      "shell-tile relative flex h-9 shrink-0 items-center gap-2 rounded-pill text-[14px] text-muted-foreground hover:text-foreground focus-visible:shadow-focus focus-visible:outline-none max-md:w-9 max-md:justify-center md:w-44 md:pl-3 md:pr-1.5 lg:w-52 xl:w-60 2xl:w-72 max-md:[@media(pointer:coarse)]:w-11",
+                      "shell-tile relative flex h-9 shrink-0 items-center gap-2 rounded-pill text-[14px] text-muted-foreground hover:text-foreground focus-visible:shadow-focus focus-visible:outline-none max-md:w-9 max-md:justify-center md:w-44 md:pl-3 md:pr-1.5 lg:w-32 min-[1900px]:w-44 min-[2300px]:w-72 max-md:[@media(pointer:coarse)]:w-11",
                       COARSE_44,
                     )}
                   >
@@ -688,7 +698,10 @@ export default function DashboardLayout() {
                                 )}
                                 <span className={cn("relative h-2 w-2 rounded-full", TONE_DOT[sessionMeta.tone])} />
                               </span>
-                              <span data-toolbar-widget="market-status" className="text-foreground">{sessionMeta.short}</span>
+                              <span data-toolbar-widget="market-status" className="text-foreground">NSE {sessionMeta.short}</span>
+                              <span className="hidden h-3.5 w-px bg-border sm:block" aria-hidden="true" />
+                              <span className={cn("hidden h-2 w-2 rounded-full sm:block", TONE_DOT[forex.tone])} aria-hidden="true" />
+                              <span className="hidden text-foreground sm:block">Forex {forex.short}</span>
                             </>
                           )}
                           {toolbarPrefs.marketStatus && toolbarPrefs.sourcePill && (
@@ -708,7 +721,7 @@ export default function DashboardLayout() {
                             </span>
                           )}
                           {/* Accessible name = visible text plus this, so it always contains what is shown. */}
-                          <span className="sr-only">{`: ${sessionMeta.label}, data feed ${feedLabel.toLowerCase()}. Open status details`}</span>
+                          <span className="sr-only">{`: NSE ${sessionMeta.label}, ${forex.label}, data feed ${feedLabel.toLowerCase()}. Open status details`}</span>
                         </button>
                       </PopoverTrigger>
                       <PopoverContent className="w-72 p-3.5" align="end">
@@ -716,10 +729,19 @@ export default function DashboardLayout() {
                         <div className="space-y-0.5">
                           <div className="flex items-center gap-2">
                             <span className={cn("h-2.5 w-2.5 rounded-full", TONE_DOT[sessionMeta.tone])} aria-hidden="true" />
-                            <p className="text-headline">{sessionMeta.label}</p>
+                            <p className="text-headline">NSE: {sessionMeta.label}</p>
                           </div>
                           <p className="pl-[18px] text-body-sm text-muted-foreground">
-                            NSE · {nextChange.label} · {formatTimeIST(sessionNow)}
+                            {nextChange.label} · {formatTimeIST(sessionNow)}
+                          </p>
+                        </div>
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className={cn("h-2.5 w-2.5 rounded-full", TONE_DOT[forex.tone])} aria-hidden="true" />
+                            <p className="text-headline">{forex.label}</p>
+                          </div>
+                          <p className="pl-[18px] text-body-sm text-muted-foreground">
+                            {forex.tone === "open" ? "Closes" : "Opens"} in {formatDuration(forexChange - sessionNow.getTime())}
                           </p>
                         </div>
 

@@ -69,6 +69,10 @@ const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string 
     ],
   },
   {
+    title: "Forex playbook",
+    rows: [{ type: "playbook", label: "Trade suggestions", hint: "Eight ICT and SMC setups on 30 pairs, after each 5-minute candle, while MetaTrader 5 is open" }],
+  },
+  {
     title: "Evening",
     rows: [{ type: "evening", label: "Evening update", hint: "One message a day" }],
   },
@@ -287,6 +291,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
                 ) : null,
               )
             : null}
+          {g.title === "Forex playbook" && status.playbook?.error ? <p className="py-2 text-body-sm text-warning">Not checked: {status.playbook.error}</p> : null}
           {g.title === "Both scanners" ? (
             <>
               {hub.pictures !== undefined ? (

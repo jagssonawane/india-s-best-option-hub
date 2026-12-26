@@ -252,13 +252,18 @@ def chart(sym, tf):
 
 
 def pair_trades(sym, tf, strat):
-    x = frames(sym, tf)
-    if x is None or strat not in rules.strategies("fx"):
-        raise RuntimeError(f"No candles of {sym} yet" if x is None else "Unknown strategy")
+    import play                                 # it needs this module first
     dg = digits(sym)
-    ts = trades(*x, strat, point_of(sym))
+    if strat in play.NAMES:                     # they always read 5-minute candles, whatever the chart shows
+        play.need(sym)
+        ts, start = play.trades(sym, strat), 0
+    else:
+        x = frames(sym, tf)
+        if x is None or strat not in rules.strategies("fx"):
+            raise RuntimeError(f"No candles of {sym} yet" if x is None else "Unknown strategy")
+        ts, start = trades(*x, strat, point_of(sym)), int(x[0].index[0].timestamp())
     show = [{**{k: v for k, v in t.items() if k not in ("i", "cost_r")}, **{k: round(t[k], dg) for k in ("p_in", "stop", "target", "p_out") if k in t}, **({"R": round(t["R"], 2)} if "R" in t else {})} for t in ts]
-    return {"sym": sym, "tf": tf, "strat": strat, "trades": show, "summary": summary(ts), "from": int(x[0].index[0].timestamp())}
+    return {"sym": sym, "tf": tf, "strat": strat, "trades": show, "summary": summary(ts), "from": start}
 
 
 # ── the bridge ──

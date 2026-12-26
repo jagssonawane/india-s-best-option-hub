@@ -11,6 +11,7 @@ import {
   fetchLiveFnOStocks,
   fetchDhanFnOStocks,
   fetchDhanVix,
+  fetchKiteIndices,
   fetchProxyHealth,
   type AllIndicesSnapshot,
   type ChainMultiResult,
@@ -100,6 +101,8 @@ export function useLiveIndices() {
     queryFn: async (): Promise<{ data: IndexData[]; isLive: boolean } & SourceMeta> => {
       let reason = "Proxy offline";
       if (shouldTryProxy()) {
+        const kite = await fetchKiteIndices();
+        if (kite) return { data: kite.data, isLive: true, ...meta(kite.source) };
         try {
           const { data, stale, cachedAt } = await fetchLiveIndices();
           if (data.length > 0 && stale) return { data, isLive: false, ...meta("nse", cachedAt ?? Date.now(), true, SAVED_COPY_REASON) };
@@ -423,13 +426,16 @@ export function useAllIndices() {
     queryKey: ["nse-all-indices"],
     queryFn: async (): Promise<AllIndicesData> => {
       if (shouldTryProxy()) {
+        const kite = await fetchKiteIndices();
+        const own = kite?.vix ? { vix: kite.vix } : {}; // sectors and breadth are NSE's
         try {
           const { data, stale, cachedAt } = await fetchAllIndices();
-          if (data && stale) return { ...data, isLive: false, ...meta("nse", cachedAt ?? Date.now(), true, SAVED_COPY_REASON) };
-          if (data) return { ...data, isLive: true, ...meta("nse", cachedAt ?? undefined) };
+          if (data && stale) return { ...data, ...own, isLive: false, ...meta("nse", cachedAt ?? Date.now(), true, SAVED_COPY_REASON) };
+          if (data) return { ...data, ...own, isLive: true, ...meta("nse", cachedAt ?? undefined) };
         } catch {
           /* Dhan below */
         }
+        if (kite?.vix) return { ...EMPTY_ALL_INDICES(), vix: kite.vix, isLive: true, ...meta(kite.source) };
         // NSE blocked or slow: India VIX from Dhan's index quotes (sectors and breadth stay empty).
         try {
           const { data: vix, stale, cachedAt } = await fetchDhanVix();
@@ -482,14 +488,14 @@ export function useFnOStocks() {
     queryKey: ["nse-fno-stocks"],
     queryFn: async () => {
       if (shouldTryProxy()) {
-        // Chain: Dhan quotes → NSE (1 to 3 minutes behind) → the newer kind of saved copy → local database → none
+        // Chain: the Kite CLI service when chosen → Dhan quotes → NSE (1 to 3 minutes behind) → the newer kind of saved copy → local database → none
         // (callers show sample).
         let savedDhan: Awaited<ReturnType<typeof fetchDhanFnOStocks>> | null = null;
         let savedNse: { stocks: FnOStockData[]; cachedAt?: number } | null = null;
         try {
           const dhan = await fetchDhanFnOStocks();
           if (dhan.data.length > 0 && !dhan.stale) {
-            return { ...summariseStocks(dhan.data), allStocks: dhan.data, isLive: true, source: "dhan" as const, asOf: dhan.asOf, stale: false, reason: undefined as string | undefined };
+            return { ...summariseStocks(dhan.data), allStocks: dhan.data, isLive: true, source: dhan.source, asOf: dhan.asOf, stale: false, reason: undefined as string | undefined };
           }
           if (dhan.data.length > 0) savedDhan = dhan;
         } catch {
@@ -505,7 +511,7 @@ export function useFnOStocks() {
           /* saved copies below */
         }
         if (savedDhan && (!savedNse || savedDhan.asOf > (savedNse.cachedAt ?? 0))) {
-          return { ...summariseStocks(savedDhan.data), allStocks: savedDhan.data, isLive: false, source: "dhan" as const, asOf: savedDhan.asOf, stale: true, reason: "Showing the last saved Dhan quotes." as string | undefined };
+          return { ...summariseStocks(savedDhan.data), allStocks: savedDhan.data, isLive: false, source: savedDhan.source, asOf: savedDhan.asOf, stale: true, reason: `Showing the last saved ${sourceDisplayName(savedDhan.source)} quotes.` as string | undefined };
         }
         if (savedNse) {
           return { ...summariseStocks(savedNse.stocks), allStocks: savedNse.stocks, isLive: false, source: "nse" as const, asOf: savedNse.cachedAt ?? Date.now(), stale: true, reason: "Live sources unavailable. Showing the last saved copy." as string | undefined };

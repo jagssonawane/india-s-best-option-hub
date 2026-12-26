@@ -13,6 +13,9 @@ services:
       - "127.0.0.1:8124:8123"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+    configs:
+      - source: quiet
+        target: /etc/clickhouse-server/config.d/quiet.xml
     ulimits:
       nofile: 262144
     healthcheck:
@@ -45,6 +48,15 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+configs:
+  # These two tables hold the server's own statistics each second. Merging them took a whole CPU core; nothing here reads them.
+  quiet:
+    content: |
+      <clickhouse>
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+      </clickhouse>
 
 volumes:
   clickhouse-data:

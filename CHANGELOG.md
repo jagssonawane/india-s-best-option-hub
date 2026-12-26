@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased: Zerodha Kite CLI as a price source
+
+- Broker settings, "Where prices come from": choose which live source is asked first (Automatic, Zerodha Kite CLI, Zerodha API keys,
+  Dhan) and which delayed one gives chart candles (Yahoo Finance or TradingView). The background engine follows the live choice.
+- New container `optionhub-kite` (`npm run kite`) around Zerodha's official `kite` program: option chains, quotes, candles, index
+  ticks, holdings and today's trades with your own login (`kite auth login`, once a day) and no paid Kite Connect key. Read-only.
+- The Kite CLI login is used gently: only for what is on screen and for option alerts. One request at a time with an uneven pause of
+  1.5 to 3.5 s, one answer shared by all pages (8 to 15 s for quotes, 30 minutes outside the session), 5,000 requests a day, and a rest of 5 minutes
+  or more when Kite refuses one. Daily candles and the saved candles of all stocks come from the other sources.
+- Option prices from Zerodha now reach the background engine with their bid and ask.
+
+## Unreleased: rotation graph, volume flow, forex stage and signal backtest
+
+- Sector rotation: arrows and dated tails show where each sector is heading, Play goes through the last ten days or weeks, and a
+  list says who is strong, weak or turning. The table has two tabs: own performance first, then against NIFTY, both over 5 periods.
+- Smart money: traded volume from 5-minute candles. Threads and lights grow with it, a strip shows the money of every 5 minutes,
+  and the table has volume against normal and net flow. Before, only prices were drawn. With "reduce motion" on, the page now says
+  why nothing moves and can switch it on. On holidays the time axis covers the whole last session.
+- Forex smart money page: the same stage for 57 pairs and 8 currencies, with tick volume, spread, RSI, volatility and structure.
+- NK F&O Screener: Backtest tests past or recorded signals with your own amount, stop, target, exit time and trades a day.
+- `docs/SCORING.md` explains every score, why two scores of one stock differ, and which to use. The research note's score is now
+  called "Company score", the rotation table's "Strength in sector".
+- The header shows NSE and forex separately. Forex hours follow New York time and know Christmas and New Year's Day.
+- Forex backtester: a strategy without trades no longer claims that the candles are missing.
+- The daily candle fetch asks for nothing on weekends and holidays once the last session is saved. The morning run of a trading
+  day stays, because it finds splits.
+- ClickHouse no longer keeps `metric_log` and `asynchronous_metric_log`, whose merging took a whole CPU core.
+
+## Unreleased: bullish call condor
+
+- Strategy builder: "Bullish Call Condor" template from `docs/tradestrategy.mp4`. It buys the call 5 strikes above ATM and the one 12
+  strikes higher, and sells the two between them, with the bought legs first.
+- F&O backtester: "Weekly bullish call condor" starting point, 3 days before expiry, with profit taken at 3 times the premium.
+
+## Unreleased: forex playbook
+
+- Forex playbook page: the eight setups of `docs/ICT and SMC strategy playbook.pdf` (ICT 2022 Model, Silver Bullet, Order Block
+  Continuation, Optimal Trade Entry, Judas Swing, CRT Turtle Soup, Unicorn, Inversion FVG) on 30 pairs after each closed
+  5-minute candle, with entry, stop, two exits and lot size, and each setup's past record.
+- New ones go to Telegram as a message type of their own, with a warning when major US news is due.
+- The forex backtester tests the same eight setups on 16 months of 5-minute candles, copied from an open MetaTrader 5.
+
 ## Unreleased: chart pictures on Telegram
 
 - NK F&O Screener: new signals, R3, S2 or S3 reached and stops hit can come with the stock's 5-minute chart. Switched on under

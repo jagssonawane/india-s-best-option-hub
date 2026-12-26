@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 import { ChartCandlestick, Check, Download, Minus, Play, RefreshCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
+import { SignalBacktest } from "@/components/stockScan/SignalBacktest";
 import { AiScan } from "@/components/desk/AiScan";
 import { PageHeader } from "@/components/PageHeader";
 import { PublishButton } from "@/components/desk/PublishButton";
@@ -53,6 +54,7 @@ import { INTRADAY_LOOKBACK_DAYS, STORED_SPAN_DAYS, lastFinishedDay, splitByDay }
 import { checkAgainstRecord } from "@/lib/stockScan/recordCheck";
 import { useDailySeries, useSeries } from "@/lib/stockScan/useSeries";
 import { sourceDisplayName } from "@/lib/marketData/sourceName";
+import { withFlow } from "@/lib/swing/flow";
 import { onlyStocks } from "@/lib/swing/onlyStocks";
 import { cn } from "@/lib/utils";
 import {
@@ -295,7 +297,7 @@ export default function IntradayScanner() {
   const [scanner, setScanner] = useState<Scanner>("r1r3");
   const [level, setLevel] = useState<"r1" | "r2">("r2");
   const [require, setRequire] = useState(false);
-  const [mode, setMode] = useState<"latest" | "replay" | "saved">("latest");
+  const [mode, setMode] = useState<"latest" | "replay" | "backtest" | "saved">("latest");
   const [pasted, setPasted] = useState("");
   const [filter, setFilter] = useState<"signals" | "all">("all");
   const [chart, setChart] = useState<IntradayRow | null>(null);
@@ -319,16 +321,17 @@ export default function IntradayScanner() {
   }, []);
   const day = latestDay(scanner);
   const saved = mode === "saved";
+  const past = mode === "replay" || mode === "backtest";
   const live = mode === "latest" && day === istDateString() && getMarketSession() === "open";
   const span = mode === "latest" ? { from: day, to: day } : asked;
 
-  const daily = useDailySeries(ALL, mode === "replay" && asked ? addCalendarDays(asked.from, -60) : undefined, mode === "replay");
+  const daily = useDailySeries(ALL, past && asked ? addCalendarDays(asked.from, -60) : undefined, past);
   const intraday = useSeries({
     symbols: ALL,
     interval: "5",
     from: span?.from ?? day,
     to: span?.to ?? day,
-    history: mode === "replay",
+    history: past,
     enabled: !!span && !saved && daily.isSuccess,
     refetchMs: live ? REFRESH_MS : false,
   });
@@ -435,7 +438,11 @@ export default function IntradayScanner() {
   const withBoard = mode === "latest" && !sample;
   const board = useSmartMoney(withBoard && listedSymbols.length > 0);
   const shownKey = [...new Set(shown.map((r) => r.symbol))].sort().join(",");
-  const stage = useMemo(() => (board.data?.stocks.length ? onlyStocks(board.data, new Set(shownKey.split(","))) : null), [board.data, shownKey]);
+  const stage = useMemo(() => {
+    if (!board.data?.stocks.length) return null;
+    const some = onlyStocks(board.data, new Set(shownKey.split(",")));
+    return intraday.data && intraday.data.source !== "sample" ? withFlow(some, intraday.data.series, daily.data?.series) : some;
+  }, [board.data, shownKey, intraday.data, daily.data]);
   const offBoard = stage ? shownKey.split(",").filter((s) => s && !stage.stocks.some((x) => x.sym === s)) : [];
   const openSmart = useOpenChart();
   const smartOpen = new URLSearchParams(useLocation().search).has("chart");
@@ -473,11 +480,14 @@ export default function IntradayScanner() {
             value={mode}
             onChange={(m) => {
               setMode(m);
+              // A backtest over a week says little: start with two months.
+              if (m === "backtest") setRange((r) => ({ from: [addCalendarDays(finished, -56), oldest].sort()[1], to: r.to }));
               setAsked(null);
             }}
             options={[
               { value: "latest", label: "Latest" },
               { value: "replay", label: "Past days" },
+              { value: "backtest", label: "Backtest", title: "The rules on past days, with your own amount, stop, target and exit" },
               { value: "saved", label: "Saved days" },
             ]}
             size="md"
@@ -508,7 +518,7 @@ export default function IntradayScanner() {
               </div>
             ))}
             <Button type="submit" disabled={badRange || tooLong || intraday.isFetching}>
-              {saved ? null : <Play aria-hidden="true" />} {saved ? "Show" : "Replay"}
+              {saved ? null : <Play aria-hidden="true" />} {saved ? "Show" : mode === "backtest" ? "Run backtest" : "Replay"}
             </Button>
           </form>
         ) : null}
@@ -534,7 +544,7 @@ export default function IntradayScanner() {
           </>
         ) : null}
       </div>
-      {mode === "replay" && badRange ? (
+      {past && badRange ? (
         <p className="text-body-sm text-warning" role="status">
           Choose days from {formatDateIST(oldest)} on: 5-minute candles go back no further.
         </p>
@@ -604,6 +614,9 @@ export default function IntradayScanner() {
               hint={up ? "Before charges" : "Fall counts as a gain, before charges"}
             />
           </dl>
+          {(mode === "backtest" || saved) && !sample && !mixed && signals.length ? (
+            <SignalBacktest key={`${scanner}${mode}${spanFrom}${spanTo}`} rows={signals} candles={saved ? undefined : byDay} name={`${scanner}_${spanFrom}_${spanTo}`} />
+          ) : null}
           {listedSymbols.length ? (
             <AiScan
               key={`${scanner}${mode}${spanFrom}${spanTo}`}
@@ -758,12 +771,12 @@ export default function IntradayScanner() {
               </p>
             ) : null}
           </section>
-          {mode === "replay" && !sample && !mixed && records.isError ? (
+          {past && !sample && !mixed && records.isError ? (
             <p className="text-body-sm text-muted-foreground">
               Not checked against the live record. {records.error.message}
             </p>
           ) : null}
-          {mode === "replay" && !sample && !mixed && records.data && !list.length ? (
+          {past && !sample && !mixed && records.data && !list.length ? (
             <RecordCheckPanel check={checkAgainstRecord(records.data, rows)} />
           ) : null}
           <MissingNote symbols={saved ? [] : scans.length === 1 ? scans[0].skipped : (intraday.data?.failed ?? [])} />

@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 import fx
+import play
 import rules
 import screen
 from lab import swing as S
@@ -51,6 +52,11 @@ def _fx(args):
     return in_money([{**t, "sym": sym} for t in ts], lots)
 
 
+def _play(args):
+    sym, strat, full, only, lots, spread = args
+    return in_money(play.trades(sym, strat, full, only, spread), lots)
+
+
 def in_money(ts, lots):
     """Adds each trade's result in pips and in dollars for this many lots, spread paid."""
     if not ts:
@@ -94,10 +100,15 @@ def shares():
     return sorted(p.stem for p in (screen.B.ROOT / "1d").glob("*.pkl") if p.stem not in S.SKIP)
 
 
-def run(market, strat, tf, sym, rr, hold, only=0, lots=0.1, spread=None, sl=None, tp=None):
-    if strat not in rules.strategies(market):
+def run(market, strat, tf, sym, rr, hold, only=0, lots=0.1, spread=None, sl=None, tp=None, full=True):
+    """The playbook's setups bring their own candles, stop and exits; `full` is their whole checklist."""
+    ours = market == "fx" and strat in play.NAMES
+    if not ours and strat not in rules.strategies(market):
         raise RuntimeError("Unknown strategy")
-    if market == "fx":
+    if ours:
+        syms, tf = play.need(sym), "5m"
+        stamp, rr, hold, sl, tp = (play.stamp(syms), full), 0, 0, None, None
+    elif market == "fx":
         syms = [sym] if sym else [p["sym"] for p in fx.PAIRS if (fx.ROOT / tf / f"{p['sym']}.csv").exists()]
         stamp = (fx.meta() or {}).get("synced")
     else:
@@ -105,7 +116,9 @@ def run(market, strat, tf, sym, rr, hold, only=0, lots=0.1, spread=None, sl=None
     key = (market, strat, tf, sym, rr, hold, only, lots, spread, sl, tp, stamp, rules.version())
     with _lock:
         if key not in _cache:
-            if market == "fx":
+            if ours:
+                fn, jobs = _play, [(s, strat, full, only, lots, spread) for s in syms]
+            elif market == "fx":
                 fn, jobs = _fx, [(s, tf, strat, rr, hold, only, lots, spread, sl, tp) for s in syms]
             else:
                 nifty = S.nifty_table()

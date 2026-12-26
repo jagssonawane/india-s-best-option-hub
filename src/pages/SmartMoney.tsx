@@ -8,20 +8,25 @@ import { ChartLink, ChartPopup } from "@/components/swing/ChartPopup";
 import { SmartStage } from "@/components/swing/SmartStage";
 import { LabState, LabTag, TextLink } from "@/components/swing/parts";
 import { useOpenChart } from "@/components/swing/useOpenChart";
+import { crore } from "@/components/swing/stage";
 import { useSmartMoney } from "@/components/swing/useSmartMoney";
+import { useVolumeFlow } from "@/components/swing/useVolumeFlow";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { formatDateIST } from "@/lib/options";
 import type { SmStock } from "@/lib/swing/api";
 import { stockHref } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
 
-type Key = "sym" | "sector" | "ltp" | "pct" | "from_open" | "disp";
+type Key = "sym" | "sector" | "ltp" | "pct" | "from_open" | "disp" | "rel" | "net";
+const value = (r: SmStock, k: Key) => (k === "rel" || k === "net" ? (r.flow?.[k] ?? null) : r[k]);
 
 export default function SmartMoney() {
   useDocumentTitle("Smart money");
   const q = useSmartMoney();
-  const d = q.data;
+  const volume = useVolumeFlow(q.data);
+  const d = volume.data;
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<Sort<Key>>({ key: "disp", desc: true });
   const open = useOpenChart();
@@ -29,7 +34,7 @@ export default function SmartMoney() {
   const rows = useMemo(() => {
     const f = filter.trim().toUpperCase();
     const list = (d?.stocks ?? []).filter((s) => !f || s.sym.includes(f) || s.name.toUpperCase().includes(f) || s.sector.toUpperCase().includes(f));
-    return sortRows<SmStock, Key>(list, sort, (r, k) => r[k]);
+    return sortRows<SmStock, Key>(list, sort, value);
   }, [d, filter, sort]);
   // The first seconds after the engine starts have no stocks yet.
   const ready = !!d?.stocks.length;
@@ -49,7 +54,12 @@ export default function SmartMoney() {
           <div className="ml screen">
             <SmartStage d={d} open={open} paused={paused} />
             <div className="note">
-              Prices run 2 to 3 seconds behind NSE and are asked for every 12 seconds; SENSEX is 15 minutes late. Point at anything to follow one stock or sector, click a stock to open its chart.
+              Prices run 2 to 3 seconds behind NSE and are asked for every 12 seconds; SENSEX is 15 minutes late. Point at anything to follow one stock or sector, click a stock to open its chart.{" "}
+              {d.stocks.some((s) => s.flow)
+                ? `Volume is from 5-minute candles of ${formatDateIST(volume.day)}: a thicker thread means more money traded, more lights mean more volume than normal for that stock. A light swells where much was traded, green in a rising candle and red in a falling one. It shows where money moved with the price, not who bought.`
+                : volume.loading
+                  ? `Volume is loading: ${volume.progress.done} of ${volume.progress.total || "about 200"} stocks.`
+                  : "Volume is missing: no 5-minute candles could be loaded."}
             </div>
           </div>
           <section className={cn(PANEL, "min-w-0")}>
@@ -81,6 +91,12 @@ export default function SmartMoney() {
                     <SortHead id="disp" title="Move since the open ÷ a normal day's range" {...head}>
                       Displacement
                     </SortHead>
+                    <SortHead id="rel" title="Volume so far ÷ the average whole day of the last 20" {...head}>
+                      Volume × normal
+                    </SortHead>
+                    <SortHead id="net" title="Money traded in rising 5-minute candles minus that in falling ones" {...head}>
+                      Net flow
+                    </SortHead>
                     <TableHead className="px-3">Structure</TableHead>
                     <TableHead className="px-3">Order block</TableHead>
                     <TableHead className="px-3">Liquidity</TableHead>
@@ -104,6 +120,8 @@ export default function SmartMoney() {
                         </TableCell>
                       ))}
                       <TableCell className={cn("px-3 text-right font-num tabular-nums", toneOf(s.disp))}>{num(s.disp)}</TableCell>
+                      <TableCell className="px-3 text-right font-num tabular-nums">{s.flow && s.flow.rel !== null ? `${num(s.flow.rel, 1)}×` : num(null)}</TableCell>
+                      <TableCell className={cn("whitespace-nowrap px-3 text-right font-num tabular-nums", toneOf(s.flow?.net))}>{s.flow ? `${s.flow.net < 0 ? "-" : "+"}${crore(Math.abs(s.flow.net))}` : num(null)}</TableCell>
                       <TableCell className="whitespace-nowrap px-3 text-body-sm">
                         {s.read?.struct ? (
                           <>

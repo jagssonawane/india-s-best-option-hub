@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { reportBacktest } from "@/lib/alerts/serverEngine";
 import { useDesk, type FxTf, type RuleBacktest, type RuleMarket, type StrategyBook } from "@/lib/desk/api";
@@ -27,7 +27,8 @@ const day = (t: number) => formatDateIST(new Date(t * 1000));
 const signedR = (v: number | null | undefined) => (v === null || v === undefined ? num(null) : `${v > 0 ? "+" : ""}${num(v)}R`);
 const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
 type Side = "both" | "buy" | "sell";
-type Run = { market: RuleMarket; strat: string; tf: FxTf; sym?: string; rr: string; hold: string; side?: Side; lots?: string; spread?: string; sl?: string; tp?: string };
+type Checks = "full" | "trend";
+type Run = { market: RuleMarket; strat: string; tf?: FxTf; checks?: Checks; sym?: string; rr?: string; hold?: string; side?: Side; lots?: string; spread?: string; sl?: string; tp?: string };
 const dollars = (v: number) => `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Empty, or a number in range with at most two decimals, which is what the service takes. */
 const fits = (v: string, min: number, max: number, empty = true) => (v === "" ? empty : Number(v) >= min && Number(v) <= max && /^\d+(\.\d{1,2})?$/.test(v));
@@ -46,11 +47,13 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
   const [spread, setSpread] = useState("");
   const [sl, setSl] = useState("");
   const [tp, setTp] = useState("");
+  const [checks, setChecks] = useState<Checks>("full");
   const [rr, setRr] = useState("2");
   const [hold, setHold] = useState(market === "fx" ? "48" : "40");
   const [run, setRun] = useState<Run | null>(null);
   const [risk, setRisk] = useRisk();
   const chosen = names.find((s) => s.name === (strat || asked)) ?? names[0];
+  const own = !!chosen?.playbook;
   const q = useDesk<RuleBacktest>("backtest", run ?? undefined, { enabled: !!run });
   const d = run ? q.data : undefined;
   const s = d?.summary;
@@ -73,7 +76,8 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
   for (const [m, v] of month) yearly.set(m.slice(0, 4), (yearly.get(m.slice(0, 4)) ?? 0) + v);
   const years = [...yearly.keys()];
   const most = scaleOf([...month.values()]);
-  const valid = Number(rr) >= (market === "fx" ? 0.5 : 1) && Number(rr) <= 10 && Number.isInteger(Number(hold)) && Number(hold) >= 5 && Number(hold) <= 250 && (market !== "fx" || (fits(lots, 0.01, 100, false) && fits(spread, 0, 500) && fits(sl, 1, 20000) && fits(tp, 1, 20000)));
+  const sized = market !== "fx" || (fits(lots, 0.01, 100, false) && fits(spread, 0, 500));
+  const valid = sized && (own || (Number(rr) >= (market === "fx" ? 0.5 : 1) && Number(rr) <= 10 && Number.isInteger(Number(hold)) && Number(hold) >= 5 && Number(hold) <= 250 && (market !== "fx" || (fits(sl, 1, 20000) && fits(tp, 1, 20000)))));
   return (
     <div className="space-y-3 pb-4">
       <PageHeader
@@ -92,7 +96,9 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
               className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                setRun({ market, strat: chosen.name, tf, sym: sym.trim().toUpperCase().replace("/", "") || undefined, rr, hold, ...(market === "fx" ? { side, lots, spread: spread || undefined, sl: sl || undefined, tp: tp || undefined } : {}) });
+                const what = { market, strat: chosen.name, sym: sym.trim().toUpperCase().replace("/", "") || undefined };
+                const money = market === "fx" ? { side, lots, spread: spread || undefined } : {};
+                setRun(own ? { ...what, ...money, checks } : { ...what, ...money, tf, rr, hold, ...(market === "fx" ? { sl: sl || undefined, tp: tp || undefined } : {}) });
               }}
             >
               <div>
@@ -102,19 +108,39 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {names.map((x) => (
-                      <SelectItem key={x.name} value={x.name}>
-                        {x.name}
-                        {x.id ? " (yours)" : ""}
-                      </SelectItem>
-                    ))}
+                    {([true, false] as const).map((play) => {
+                      const some = names.filter((x) => !!x.playbook === play);
+                      return some.length ? (
+                        <SelectGroup key={String(play)}>
+                          {market === "fx" ? <SelectLabel>{play ? "ICT and SMC playbook" : "Other strategies"}</SelectLabel> : null}
+                          {some.map((x) => (
+                            <SelectItem key={x.name} value={x.name}>
+                              {x.name}
+                              {x.id ? " (yours)" : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      ) : null;
+                    })}
                   </SelectContent>
                 </Select>
                 <p className="mt-1 text-body-sm text-muted-foreground">
                   {chosen.logic} <TextLink to="/strategies">All strategies</TextLink>
                 </p>
               </div>
-              {market === "fx" ? (
+              {own ? (
+                <Segmented<Checks>
+                  ariaLabel="Which checks"
+                  size="md"
+                  fill
+                  value={checks}
+                  onChange={setChecks}
+                  options={[
+                    { value: "full", label: "Full checklist" },
+                    { value: "trend", label: "1H trend only" },
+                  ]}
+                />
+              ) : market === "fx" ? (
                 <Segmented<FxTf>
                   ariaLabel="Candle length"
                   size="md"
@@ -132,7 +158,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                 <Label htmlFor={`${uid}-sym`}>{market === "fx" ? "Pair" : "Stock"} (empty for all)</Label>
                 <Input id={`${uid}-sym`} value={sym} onChange={(e) => setSym(e.target.value)} placeholder={market === "fx" ? "EURUSD" : "RELIANCE"} autoComplete="off" />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              {own ? null : <div className="grid grid-cols-2 gap-2">
                 <div>
                   <Label htmlFor={`${uid}-rr`}>Target, × stop</Label>
                   <Input id={`${uid}-rr`} type="number" min={market === "fx" ? 0.5 : 1} max={10} step={0.5} value={rr} disabled={market === "fx" && !!tp} onChange={(e) => setRr(e.target.value)} />
@@ -141,7 +167,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                   <Label htmlFor={`${uid}-h`}>Longest hold, {market === "fx" ? "candles" : "days"}</Label>
                   <Input id={`${uid}-h`} type="number" min={5} max={250} value={hold} onChange={(e) => setHold(e.target.value)} />
                 </div>
-              </div>
+              </div>}
               {market === "fx" ? (
                 <>
                   <Segmented<Side>
@@ -164,7 +190,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                         ["sl", "Stop, pips", sl, setSl, 1, 20000, "The strategy's"],
                         ["tp", "Target, pips", tp, setTp, 1, 20000, "From the stop"],
                       ] as const
-                    ).map(([key, label, value, set, min, max, empty]) => (
+                    ).filter(([key]) => !own || key === "lots" || key === "spread").map(([key, label, value, set, min, max, empty]) => (
                       <div key={key}>
                         <Label htmlFor={`${uid}-${key}`}>{label}</Label>
                         <Input id={`${uid}-${key}`} type="number" inputMode="decimal" min={min} max={max} step="any" value={value} placeholder={empty} onChange={(e) => set(e.target.value)} />
@@ -183,14 +209,14 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
           <div className="min-w-0 space-y-3">
             {!run ? (
               <Panel title="Choose a strategy and run it">
-                <p className="text-body-sm text-muted-foreground">{market === "fx" ? "One pair takes a second or two, all 57 about 10 seconds." : "All 500 stocks take about 15 seconds the first time."}</p>
+                <p className="text-body-sm text-muted-foreground">{market === "fx" ? own ? "Eight setups from the playbook, each with its own entry, stop and two exits, on 16 months of 5-minute candles. Selling is the same upside down. All 30 pairs take about 10 seconds." : "One pair takes a second or two, all 57 about 10 seconds." : "All 500 stocks take about 15 seconds the first time."}</p>
               </Panel>
             ) : null}
             {run ? <LabState label="Backtest" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} /> : null}
             {d && s && run ? (
               s.n === 0 ? (
                 <Panel title="No trades">
-                  <p className="text-body-sm text-muted-foreground">These rules never fired{run.sym ? ` on ${run.sym}, or there are no candles of it` : ""}.</p>
+                  <p className="text-body-sm text-muted-foreground">{run.strat} found no trade{run.sym ? ` on ${run.sym}` : ""} in the candles stored for it. The candles themselves are there: this strategy's conditions never came together. Try another candle length, both directions{own ? ", the 1H trend only" : ""} or another strategy.</p>
                 </Panel>
               ) : (
                 <>
@@ -202,7 +228,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                     <Stat label="Profit factor" value={num(cash && s.pf !== null ? cash.pf : s.pf)} hint="Money won ÷ lost" />
                     <Stat label="Worst fall" value={fall === null ? num(null) : show(-fall * k)} hint={s.dd === null ? undefined : `${num(s.dd, 1)}R`} />
                   </dl>
-                  <Panel title="Running total" note={curve.length > 1 ? `First half of the time ${money(half)}, second half ${money(total - half)}` : undefined} actions={<PublishButton title={`Backtest: ${run.strat} on ${run.sym ?? (market === "fx" ? "57 pairs" : "500 stocks")}`} text={`${s.n} trades, ${s.win === null ? "too few to judge" : `${num(s.win, 1)}% won, average ${signedR(s.avgR)}, profit factor ${num(s.pf)}`}, total ${signedR(s.totR)}\nPast results do not predict future returns.`} />}>
+                  <Panel title="Running total" note={curve.length > 1 ? `First half of the time ${money(half)}, second half ${money(total - half)}` : undefined} actions={<PublishButton title={`Backtest: ${run.strat} on ${run.sym ?? (market === "fx" ? `${d.tested} pairs` : "500 stocks")}`} text={`${s.n} trades, ${s.win === null ? "too few to judge" : `${num(s.win, 1)}% won, average ${signedR(s.avgR)}, profit factor ${num(s.pf)}`}, total ${signedR(s.totR)}\nPast results do not predict future returns.`} />}>
                     <div className="h-64" role="img" aria-label={`Running total, ending at ${money(total)}`}>
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={curve.map(([t, v]) => ({ t, v: v * k }))} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
@@ -305,7 +331,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                     </Panel>
                   </div>
                   <p className="max-w-[90ch] text-body-sm text-muted-foreground">
-                    {cash ? `Every trade is ${run.lots} lots, one at a time per pair, entered at the next candle's open and only in the daily trend's direction.` : `Every trade risks ₹${num(risk, 0)} between entry and stop (1R), one at a time per symbol.`} When a candle touches both stop and target, the stop counts. {market === "fx" ? `The spread is ${run.spread ? `${run.spread} pips` : "the one MetaTrader recorded for each candle, its lowest"}. Commission, swap and slippage are not counted.${run.sl ? "" : " A signal whose spread is over half the distance to its stop is skipped."}` : `Costs are ${num(d.cost_pct)}% a round trip. Today's list of stocks is used for the past, which flatters the result.`}
+                    {cash && run.checks ? `Every trade is ${run.lots} lots, one at a time per pair and one per session. Half is closed at the first exit, the rest at the second, at the stop or after 5 days. Lots are the same for every trade, so one with a wide stop weighs more in dollars; R does not have that problem.` : cash ? `Every trade is ${run.lots} lots, one at a time per pair, entered at the next candle's open and only in the daily trend's direction.` : `Every trade risks ₹${num(risk, 0)} between entry and stop (1R), one at a time per symbol.`} When a candle touches both stop and target, the stop counts. {market === "fx" ? `The spread is ${run.spread ? `${run.spread} pips` : "the one MetaTrader recorded for each candle, its lowest"}. Commission, swap and slippage are not counted.${run.sl ? "" : run.checks ? " A signal whose spread is over half the distance to its stop, or whose last exit is nearer than 2R, is skipped. Past US news is not taken out." : " A signal whose spread is over half the distance to its stop is skipped."}` : `Costs are ${num(d.cost_pct)}% a round trip. Today's list of stocks is used for the past, which flatters the result.`}
                   </p>
                 </>
               )

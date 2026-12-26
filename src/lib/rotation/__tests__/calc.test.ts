@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addCalendarDays, isoWeekday, toISTDate } from "@/lib/options";
 import type { Bar } from "@/lib/stockScan/indicators";
-import { basket, percentileRanks, quadrant, rotation, toLine, toWeekly, weighted } from "../calc";
+import { basket, percentileRanks, quadrant, readSector, rotation, toLine, toWeekly, weighted } from "../calc";
 
 const series = (n: number, growth: (i: number) => number, volume = 100): Bar[] => {
   const out: Bar[] = [];
@@ -94,7 +94,11 @@ describe("rotation", () => {
       ["Strong", "Leading", 1],
       ["Weak", "Lagging", 2],
     ]);
-    expect(r?.sectors[0].trail).toHaveLength(10);
+    expect(r?.sectors[0].trail).toHaveLength(30);
+    const trail = [98, 99, 101, 102, 103, 104, 103].map((ratio, i) => ({ day: `d${i}`, ratio, momentum: 101 }));
+    const s = { ...r!.sectors[0], trail };
+    expect(readSector(s)).toMatchObject({ quadrant: "Leading", since: "d2", from: "Improving", dRatio: 4 });
+    expect(readSector(s, 5)).toMatchObject({ quadrant: "Improving", since: null, from: null, dRatio: 1 });
     expect(r?.leaders.find((l) => l.sector === "Strong" && l.rank === 1)?.symbol).toBe("UP3");
   });
   it("needs enough history", () => {

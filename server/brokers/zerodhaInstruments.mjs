@@ -127,6 +127,12 @@ export async function getOptionRows(creds, symbol) {
   return rows;
 }
 
+/** NSE stocks with options in today's NFO dump. */
+export async function optionStocks(creds) {
+  const rows = await getInstrumentMaster(creds, "NFO");
+  return [...new Set(rows.filter((r) => r.instrument_type === "CE").map((r) => r.name))].filter((s) => s && !CANONICAL.has(s) && optionUnderlying(s));
+}
+
 /** Distinct expiry dates (already "YYYY-MM-DD" in the dump), ascending. */
 export function distinctExpiriesAscending(rows) {
   return [...new Set(rows.map((r) => r.expiry).filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e)))].sort();

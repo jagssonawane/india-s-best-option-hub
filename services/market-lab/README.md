@@ -18,4 +18,4 @@ and NSE are never asked twice. The radar then lacks the change above: stop that 
 `MARKET_LAB_URL` to another port to run both.
 
 To take a newer Market Lab, copy `app.py`, `sources.py`, `lab/`, `sm/`, `sx/` and `tests/test_data.py` over this
-folder and make the two changes again. Prices, results and backtest data live in `data/`, which git ignores.
+folder and make the two changes again. `lab/playbook.py` (the forex playbook) is Option Hub's own file: keep it. Prices, results and backtest data live in `data/`, which git ignores.

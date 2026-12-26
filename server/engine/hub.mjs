@@ -13,6 +13,7 @@ export const NOTIFY_TYPES = [
   "evening",
   "ict_fx",
   "ict_swing",
+  "playbook",
   "portfolio",
 ];
 export const UPDATE_MINUTES = [5, 15, 30, 60];

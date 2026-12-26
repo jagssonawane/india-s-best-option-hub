@@ -5,7 +5,7 @@ import { SmartChart, type Layer, type Layers } from "@/components/swing/SmartCha
 import { PairPerformance } from "@/components/desk/PairPerformance";
 import { LabState } from "@/components/swing/parts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useDesk, type FxChart, type FxChartTf, type FxLive, type FxTf, type FxTrades } from "@/lib/desk/api";
+import { useDesk, type FxChart, type FxChartTf, type FxLive, type FxTrades } from "@/lib/desk/api";
 import type { LabChart, Trade, TradesAnswer } from "@/lib/swing/api";
 import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
@@ -36,7 +36,7 @@ const when = (t: number) => new Date(t * 1000).toLocaleString("en-IN", { timeZon
 
 export interface FxOpen {
   sym: string;
-  tf: FxTf;
+  tf: FxChartTf;
   strat?: string;
 }
 
@@ -204,7 +204,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
               {d ? <Levels read={d.read} /> : null}
             </div>
           </div>
-          {sym && tf !== "1d" ? <PairPerformance sym={sym} tf={tf} strat={strat} onPick={setStrat} /> : null}
+          {sym && d && tf !== "1d" ? <PairPerformance sym={sym} tf={tf} strat={strat} onPick={setStrat} /> : null}
         </div>
       </DialogContent>
     </Dialog>

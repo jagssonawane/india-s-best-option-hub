@@ -1,0 +1,169 @@
+# Scores in Option Hub: what each one means and which to use
+
+Written 25 December 2026. Formulas were read from the code; the file is named with each one.
+
+## Why the same stock has two different scores
+
+| | Company score | Strength in sector |
+| --- | --- | --- |
+| Where | Swing trading and Smart money: the research note under a stock's chart | Sector rotation: the stock table |
+| Question it answers | Is this a good company at a fair price? | Is its share price stronger than its sector's other stocks right now? |
+| Made from | Sales, profit, debt, valuation, industry. Share price: a tenth | Share price and volume only |
+| Compared with | Fixed limits, the same for every company | Only the other F&O stocks of the same sector |
+| Changes | When results are filed, slowly in between | Every day, and again when you switch Daily to Weekly |
+| 80 means | Strong company | Near the top of its sector |
+
+They are not two attempts at one number, so they should not match. Two examples of how they part:
+
+- A sound company whose share has fallen for three months: company score high, strength low.
+- A weak company in a sharp rally: company score low, strength high.
+
+Two more reasons for a gap: strength is a rank, so the best stock of a falling sector still scores near 100; and
+Daily and Weekly are two different calculations.
+
+## Which one is right to use
+
+Neither replaces the other. Use the one that answers the question you have:
+
+| Your trade | Use | Leave out |
+| --- | --- | --- |
+| Intraday | Displacement and volume on Smart money, the NK F&O Screener's rules | Company score |
+| Swing, days to weeks | Strength in sector first, then use the company score to drop weak companies | |
+| Months and longer | Company score first, then strength to choose the time | |
+| Options | IV level, liquidity, the optimizer's rank | Both stock scores, except for direction |
+
+For swing trades a simple order is: choose a sector, take stocks with a strength of 70 or more, drop those with a
+company score under 48 (grades Weak and Poor), then look at the chart. The 48 is the app's own grade limit. No test
+here shows that dropping them improves results.
+
+We do not add the two into one number. A single 65 could be a good company in a falling share or a poor one in a
+rally, and those call for opposite actions.
+
+### What our own data says
+
+I ran the Daily strength score on the app's stored candles: 48 separate 20-session periods from January 2023 to
+December 2026, about 200 F&O stocks. The figure is the average return over the next 20 sessions, minus the average of
+all these stocks.
+
+| Group | Return above average | Periods it was ahead | t-value |
+| --- | --- | --- | --- |
+| Strength 70 or more | +0.43% | 58% | 2.3 |
+| Strength 70 or more, and sector in the top third | +0.93% | 54% | 1.9 |
+| Strength 30 or less | +0.05% | 50% | 0.2 |
+| Top third of sectors by sector score | +0.20% | 52% | 0.7 |
+| Bottom third of sectors | +0.11% | 52% | 0.4 |
+| Leading | +0.22% | 52% | 0.8 |
+| Improving | −0.76% | 36% | −1.4 |
+| Weakening | +0.16% | 47% | 0.4 |
+| Lagging | +0.24% | 51% | 0.8 |
+
+How to read it:
+
+- The strength score helped a little. A t-value above 2 is usually called meaningful, but with nine groups tested one
+  such value can also be luck.
+- The sector score and the four quadrants on their own did not predict returns. Use the rotation graph to see what is
+  happening, not as a buy signal. "Improving" in particular was not an early entry.
+- The test is kinder than reality: it uses today's F&O list, so stocks that were dropped are missing, and it has no
+  costs. A round trip can cost more than 0.43%.
+- The company score cannot be tested this way, because its past values were never stored.
+
+### What published research says
+
+- **Momentum of industries.** Moskowitz and Grinblatt found that industries carry much of the profit of stock
+  momentum. That supports looking at the sector before the stock. Our four years do not confirm it for these sectors.
+  [AQR summary](https://www.aqr.com/insights/research/journal-article/do-industries-explain-momentum)
+- **Rotation graphs.** StockCharts states that they "are not a trading system, and there are no predefined trading rules
+  or signals", that sectors do not always go round clockwise, and that RS-Ratio matters more than RS-Momentum. Our sector score
+  follows that: 30% against 25%.
+  [ChartSchool](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-types/relative-rotation-graphs-rrg-charts)
+- **Momentum at NSE.** The Nifty200 Momentum 30 index scores stocks by 6 and 12-month returns, adjusted for
+  volatility. Ours uses one week to three months and no volatility, so it is faster and noisier.
+  [Factsheet](https://www.niftyindices.com/Factsheet/Factsheet_Nifty200_Momentum30.pdf)
+- **Quality at NSE.** The Nifty200 Quality 30 index uses return on equity, debt to equity and the steadiness of profit
+  growth, a third each; financial companies skip the debt part. Our company score covers more, and like NSE it judges
+  the debt of financial companies differently.
+  [Method](https://archives.nseindia.com/content/indices/Method_NIFTY200_Quality30.pdf)
+- **Quality pays.** Asness, Frazzini and Pedersen define quality as profitability, growth and safety, and found higher
+  risk-adjusted returns for it in the US and across 24 countries. They leave price out of quality; our company score
+  mixes valuation in (15%).
+  [Quality minus junk](https://research-api.cbs.dk/ws/portalfiles/portal/60211462/lasse_heje_pedersen_et_al_quality_minus_junk_publishersversion.pdf)
+
+NSE too keeps momentum and quality as two separate indices, which is the same choice as here.
+
+## Every score, section by section
+
+### Swing trading
+
+**Company score**, 0 to 100, `services/market-lab/lab/research.py`. Seven parts, each 0 to 10. A part without data is
+left out and the rest are weighted up.
+
+| Part | Weight | From |
+| --- | --- | --- |
+| Growth | 20 | Sales and profit against a year earlier, and the newest quarter |
+| Business | 15 | Company size, share of quarters with a profit |
+| Profitability | 15 | Profit margin against what is normal for its kind |
+| Financial health | 15 | Debt to equity and the profit record; banks and lenders by the record alone |
+| Valuation | 15 | Price to earnings against the sector's |
+| Industry and economy | 10 | Sector against NIFTY over 3 months, and oil, rupee, rates and similar |
+| Momentum | 10 | Uptrend, distance from the high, 3 months against NIFTY |
+
+Grades: Strong from 75, Good from 62, Average from 48, Weak from 35, Poor below.
+Limit: banks and lenders get no debt check, and with few filings a score may rest on two or three parts.
+
+**Displacement** (Smart money), `services/market-lab/sm/feed.py`. Move since the open divided by the average daily range
+of the last 20 days. 1 means a full normal day's move is already done. It ranks the stage. It is not a forecast.
+
+**Volume × normal and Net flow** (Smart money), `src/lib/swing/flow.ts`. Volume so far divided by the average whole day
+of the last 20, so early in the day a figure of 0.3 can be busy. Net flow is the money traded in rising 5-minute candles
+minus that in falling ones. Candles do not show who bought.
+
+**Support and resistance zones** (Swing charts), `services/market-lab/sm/structure.py`. Number of turns at the price plus up to 2 points
+for a recent one. Only for choosing which zones to draw.
+
+### Sector rotation, `server/engine/shared/rotation.mjs`
+
+**Sector score**, 0 to 100, against the other sectors: RS-Ratio 30%, RS-Momentum 25%, breadth (share of stocks above
+their averages) 20%, returns against NIFTY 15%, volume 10%. All but breadth are ranks.
+
+**Strength in sector**, 0 to 100, against the other stocks of the sector: ahead of the sector 30%, ahead of NIFTY 20%,
+trend against the averages 20%, volume 15%, last week's and month's return 15%.
+Limit: in a sector with four stocks the steps are large, so 100 and 67 can be close together in price terms.
+
+### Forex
+
+**Currency strength**, 0 to 10, `services/desk/market.py`. Average 24-hour move against the other seven main currencies,
+each move divided by that pair's usual one. 5 is neutral; 0 and 10 are an average of two usual moves.
+
+**Displacement and Volume × normal** (Forex smart money), `services/desk/stage.py`. As for stocks, but from 17:00 New
+York, and the volume is compared with the same hours of the last 20 days. It counts price changes at your broker,
+because forex has no central exchange.
+
+### Options
+
+| Score | Range | Formula | File |
+| --- | --- | --- | --- |
+| Optimizer rank | about 0 to 1 | Your balance between return on funds and chance of profit; +0.1 for a neutral fit to a Neutral view | `src/lib/optimizer/score.ts` |
+| Trade ideas | about 0 to 1 | 55% optimizer rank, 40% fit to the market state, 5% time decay | `src/lib/ideas/rank.ts` |
+| IV level | 0 to 100 | Average of IV rank and IV percentile; above 50 high, under 20 low | `src/lib/ideas/regime.ts` |
+| Liquidity | 1 to 5 | 55% bid-ask spread, 45% volume rank in the chain; 0 without any activity | `src/components/option-chain/chainModel.ts` |
+| Support and resistance strength | 0 to 100 | Open interest plus half of today's new open interest, as a share of the strongest strike | `src/lib/oiUtils.ts` |
+| Unusual activity | 10 upwards | 10 per flag, plus up to 10 each for volume ÷ open interest, volume ÷ usual, and premium | `src/lib/flow/unusual.ts` |
+
+Optimizer and Trade ideas rank a list against itself. A score of 0.7 on one day and 0.6 on another cannot be compared.
+
+### Dashboard
+
+**Breadth score**, 0 to 100, `src/components/dashboard/dashboardModel.ts`. Starts at 50. Rising against falling NSE
+stocks up to ±25, the same for F&O stocks up to ±15, VIX from +10 (under 12) to −15 (over 25). The weights are a rule of
+thumb and were not tested.
+
+### NK F&O Screener, strategy screener, playbook
+
+No score. They are rules that are met or not; judge them by their backtest.
+
+## Rules for reading any score here
+
+1. Look at what it is compared with: fixed limits, the sector, or only the list on the page.
+2. Never compare scores of two sections.
+3. A blank score means data is missing. It does not mean zero.
+4. A score orders a list. It does not say when to buy, where to put the stop or how much to risk.

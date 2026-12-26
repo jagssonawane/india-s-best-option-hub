@@ -130,6 +130,10 @@ export const STRATEGY_TEMPLATES: readonly StrategyTemplate[] = [
   { id: "bull-call-butterfly", name: "Bullish Call Butterfly", view: "Bullish", risk: "Defined", tags: ["butterfly", "target"],
     description: "A call butterfly centred at the 1σ upside. Low cost, best profit if the price pins near the target at expiry.",
     legs: [L("CE", "SELL", em(1), 2), L("CE", "BUY", wing(0, -3)), L("CE", "BUY", wing(0, 3))] },
+  // docs/tradestrategy.mp4: spot 25,630, buy 25,900 and 26,500, sell 26,100 and 26,300. Its first rule is to buy before selling, so the bought legs come first.
+  { id: "bull-call-condor", name: "Bullish Call Condor", view: "Bullish", risk: "Defined", tags: ["condor", "debit", "target"],
+    description: "Buy a call 5 strikes above ATM and one 12 strikes higher, sell the two calls between them. Small fixed loss; pays only if the price rises into the zone and stays there until expiry, so it loses most of the time.",
+    legs: [L("CE", "BUY", atm(5)), L("CE", "BUY", wing(0, 12)), L("CE", "SELL", wing(0, 4)), L("CE", "SELL", wing(0, 8))] },
   { id: "bull-risk-reversal", name: "Risk Reversal (Bullish)", view: "Bullish", risk: "Undefined", tags: ["skew", "synthetic"],
     description: "Sell a 0.25Δ put to fund a 0.25Δ call. Near-zero cost bullish view that uses the put skew.",
     legs: [L("PE", "SELL", dlt(0.25)), L("CE", "BUY", dlt(0.25))] },

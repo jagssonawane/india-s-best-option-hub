@@ -20,7 +20,7 @@ function Ring({ score, grade }: { score: number | null; grade: string | null }) 
   const col = (score ?? 0) >= 75 ? "var(--ml-up)" : (score ?? 0) >= 35 ? "var(--ml-gold)" : "var(--ml-down)";
   return (
     <div className="rp-score">
-      <svg viewBox="0 0 84 84" className="rp-ring" role="img" aria-label={`Score ${score ?? "not known"} out of 100`}>
+      <svg viewBox="0 0 84 84" className="rp-ring" role="img" aria-label={`Company score ${score ?? "not known"} out of 100`}>
         <circle cx="42" cy="42" r="34" fill="none" stroke="var(--ml-line)" strokeWidth="8" />
         <circle
           cx="42"
@@ -45,6 +45,9 @@ function Ring({ score, grade }: { score: number | null; grade: string | null }) 
       </svg>
       <div className="rp-grade" style={{ color: col }}>
         {grade}
+      </div>
+      <div className="muted" title="Sales, profit, debt, valuation and industry; the share price counts for only a tenth. Sector rotation's strength score is about the share price only.">
+        Company score
       </div>
     </div>
   );

@@ -10,6 +10,8 @@ import { PublishButton } from "@/components/desk/PublishButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { engineStore } from "@/lib/alerts/serverEngine";
 import ForexBacktest from "@/pages/ForexBacktest";
+import ForexPlaybook from "@/pages/ForexPlaybook";
+import ForexSmartMoney from "@/pages/ForexSmartMoney";
 import SectorPerformance from "@/pages/SectorPerformance";
 
 const calls: { url: string; body: unknown }[] = [];
@@ -129,4 +131,47 @@ it("runs a forex backtest with lots, spread, stop and side, and answers in dolla
   expect(screen.getByText("First half of the time −$50.00, second half +$350.00")).toBeInTheDocument();
   expect(screen.getByText("Buy $0.00 in 0 trades, sell +$300.00 in 30")).toBeInTheDocument();
   expect(screen.getByText("+38.0 pips")).toBeInTheDocument();
+});
+
+it("asks for a playbook setup without a candle length, stop or target of its own", async () => {
+  open(<ForexBacktest />, { "desk/strategies": { strategies: [{ id: null, name: "Unicorn", market: "fx", logic: "Gap in a breaker.", code: "", playbook: true }], fields: {}, ops: {}, stop_bars: [], notes: {} } });
+  fireEvent.change(await screen.findByLabelText("Lots"), { target: { value: "0.5" } });
+  expect(screen.queryByLabelText("Stop, pips")).toBeNull();
+  fireEvent.click(screen.getByText("1H trend only"));
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
+  await vi.waitFor(() => expect(calls.some((c) => c.url.includes("desk/backtest"))).toBe(true));
+  expect(Object.fromEntries(new URL(calls.find((c) => c.url.includes("desk/backtest"))!.url).searchParams)).toEqual({ market: "fx", strat: "Unicorn", sym: "EURUSD", side: "both", lots: "0.5", checks: "trend" });
+});
+
+it("shows a playbook idea with its order, lots and news, and calls luck luck", async () => {
+  const past = { n: 35, win: 37.1, avgR: 0.27, totR: 9.4, pf: 1.4, dd: 6 };
+  const idea = { sym: "EURUSD", strat: "Unicorn", side: -1, status: "PENDING", at: 1798100000, order: "limit", entry: 1.1, stop: 1.101, tp1: 1.099, tp2: 1.097, rr: 3, pips: 10, lots: 1, ends: 1798107200, why: "gap in a breaker", half: false, R: null, digits: 5, past: null, news: { at: 1798103600000, title: "CPI m/m" } };
+  open(<ForexPlaybook />, {
+    "desk/playbook/table": { pairs: 30, from: 1788000000, rows: [{ strat: "Unicorn", logic: "Gap in a breaker.", summary: past, first: 5, second: 4.4, err: 0.3 }, { strat: "CRT Turtle Soup", logic: "Range.", summary: { ...past, avgR: -0.9 }, first: -9, second: -9, err: 0.2 }] },
+    "desk/playbook": { busy: false, done: 0, of: 30, problem: "mt5-closed", checked: 30, last: 1798100000, risk: 100, ready: [idea], forming: [{ sym: "GBPUSD", strat: "Judas Swing", side: 1, at: 1798100000, ends: 1798107200, what: "Low swept, waiting for the shift" }], states: { EURUSD: "Downtrend" } },
+  });
+  const ideas = await screen.findByRole("region", { name: "Trade suggestions" });
+  for (const text of ["1.10000", "1.10100", "1.09900", "1.09700"]) expect(within(ideas).getByText(text)).toBeInTheDocument();
+  expect(within(ideas).getByText(/Stand aside: US news/)).toBeInTheDocument();
+  expect(screen.getByText(/MetaTrader 5 is closed/)).toBeInTheDocument();
+  expect(screen.getByText(/waiting for the shift/)).toBeInTheDocument();
+  expect(await screen.findByText("Could be luck")).toBeInTheDocument();
+  expect(screen.getByText("Lost money")).toBeInTheDocument();
+});
+
+it("shows the pairs' volume, spread and structure, and filters by currency", async () => {
+  const row = (sym: string, pct: number, rank: number) => ({
+    sym, name: sym, sector: `${sym.slice(0, 3)}/${sym.slice(3)}`, groups: [sym.slice(0, 3), sym.slice(3)], digits: 5, ltp: 1.07082, pct, from_open: pct, disp: pct, path: [[0, 0], [15, pct]], bars: [[1, 1, 1, 1]], liq: ["PDH"],
+    read: { struct: { type: "BOS", dir: "bull", time: "17:30" }, ob: null, fvg: null, liq: { swept: [] }, ev: [] }, trail: null, rank, side: pct > 0 ? "bull" : "bear", flow: { bars: [[15, 2500, 1]], total: 2500, net: 2500, rel: 1.8 }, more: { rsi: 61, vol: 7.2, pos20: 88, spread_pips: 1.1 },
+  });
+  open(<ForexSmartMoney />, {
+    "desk/fx/stage": { begin: 1798063200, minute: 15, late: ["USDTRY"], indices: {}, stocks: [row("EURUSD", 0.4, 1), row("AUDCAD", -0.2, 1)], sectors: [{ name: "EUR", pct: 0.4, up: 1, down: 0, n: 1 }], bull: ["EURUSD"], bear: ["AUDCAD"], meta: { source: "MetaTrader 5", asOf: 1798100000, state: "delayed", stale: false, reason: null } },
+  });
+  const table = await screen.findByRole("region", { name: "All pairs" });
+  expect(within(table).getAllByText("1.8×")).toHaveLength(2);
+  expect(within(table).getAllByText("+2.5k ticks")).toHaveLength(2);
+  expect(screen.getByText(/The day that began 24 Dec 2026 at 03:30 IST, up to 03:45/)).toHaveTextContent("Without candles for this day: USDTRY.");
+  fireEvent.change(screen.getByLabelText("Filter by pair or currency"), { target: { value: "cad" } });
+  expect(within(table).queryByText("EURUSD")).toBeNull();
+  expect(within(table).getByText("AUDCAD")).toBeInTheDocument();
 });

@@ -8,7 +8,8 @@ const bar = (time: number) => ({ time, open: 10, high: 11, low: 9, close: 10 });
 describe("session clock", () => {
   it("counts from 09:15 and stays inside the session", () => {
     expect(sessionMinute(at("2026-12-23T10:15:30"))).toBe(60);
-    expect(sessionMinute(at("2026-12-23T08:00:00"))).toBe(1);
+    expect(sessionMinute(at("2026-12-23T08:00:00"))).toBe(375); // still the last session
+    expect(sessionMinute(at("2026-12-25T12:00:00"))).toBe(375); // Christmas
     expect(sessionMinute(at("2026-12-23T18:00:00"))).toBe(375);
     expect(clock(230)).toBe("13:05");
   });

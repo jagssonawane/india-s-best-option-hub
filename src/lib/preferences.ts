@@ -68,12 +68,25 @@ export interface ToolbarPrefs {
   alerts: boolean;
 }
 
+/** Where live prices come from first. "auto" keeps each page's own order. The same list is in server/engine/engine.mjs. */
+export const LIVE_SOURCES = ["auto", "kitecli", "zerodha", "dhan"] as const;
+export type LiveSource = (typeof LIVE_SOURCES)[number];
+/** Chart candles when no live source answers. */
+export const DELAYED_SOURCES = ["yahoo", "tradingview"] as const;
+export type DelayedSource = (typeof DELAYED_SOURCES)[number];
+
+export interface SourcePrefs {
+  live: LiveSource;
+  delayed: DelayedSource;
+}
+
 export interface Preferences {
   version: typeof PREFS_VERSION;
   appearance: AppearancePrefs;
   defaults: DefaultsPrefs;
   nav: NavPrefs;
   toolbar: ToolbarPrefs;
+  sources: SourcePrefs;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
@@ -90,6 +103,7 @@ export const DEFAULT_PREFERENCES: Preferences = Object.freeze({
   defaults: { landingPath: "/", symbol: "NIFTY", refreshSec: 0, confirmLeave: true },
   nav: { favourites: [], hidden: [], mobileTabs: [] },
   toolbar: { clock: true, marketStatus: true, sourcePill: true, refresh: true, alerts: true },
+  sources: { live: "auto", delayed: "yahoo" },
 }) as Preferences;
 
 /* ───────────────────────── validation ───────────────────────── */
@@ -118,6 +132,7 @@ export function sanitizePreferences(raw: unknown): Preferences {
   const df = isObj(r.defaults) ? r.defaults : {};
   const n = isObj(r.nav) ? r.nav : {};
   const t = isObj(r.toolbar) ? r.toolbar : {};
+  const s = isObj(r.sources) ? r.sources : {};
   const symbol = typeof df.symbol === "string" ? df.symbol.trim().toUpperCase() : "";
   const landing = typeof df.landingPath === "string" && PATH_RE.test(df.landingPath) ? df.landingPath : d.defaults.landingPath;
   const mobileTabs = pathList(n.mobileTabs, 4);
@@ -149,6 +164,10 @@ export function sanitizePreferences(raw: unknown): Preferences {
       sourcePill: bool(t.sourcePill, d.toolbar.sourcePill),
       refresh: bool(t.refresh, d.toolbar.refresh),
       alerts: bool(t.alerts, d.toolbar.alerts),
+    },
+    sources: {
+      live: oneOf(s.live, LIVE_SOURCES, d.sources.live),
+      delayed: oneOf(s.delayed, DELAYED_SOURCES, d.sources.delayed),
     },
   };
 }

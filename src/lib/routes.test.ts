@@ -40,7 +40,7 @@ describe("ROUTES registry", () => {
       "/ecosystem",
       "/one-cliq", "/orders", "/personalise", "/service-health",
       "/smart-money", "/sector-map",
-      "/swing-lab", "/swing-lab/index-journal", "/strategy-screener", "/forex", "/forex-screener", "/forex-backtest",
+      "/swing-lab", "/swing-lab/index-journal", "/strategy-screener", "/forex", "/forex-screener", "/forex-smart-money", "/forex-playbook", "/forex-backtest",
       "/forex-calendar", "/sector-performance", "/strategies", "/telegram", "/portfolio", "/portfolio-reports", "/stock-journal",
     ];
     expect(ROUTES.map((r) => r.path).sort()).toEqual([...expected].sort());

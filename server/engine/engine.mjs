@@ -24,9 +24,10 @@ import { engineWindow } from "./schedule.mjs";
 import { FIRST_15, FIRST_HOUR, clock, scanDay } from "./shared/intradayScan.mjs";
 import { DEFAULT_SCANNERS, validateScanners } from "./scanners.mjs";
 import { mergeHub, validateHub } from "./hub.mjs";
-import { SCAN_NAMES, listText, optionName, pickOption, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
+import { SCAN_NAMES, listText, optionName, pickOption, playbookText, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
 import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
 import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
+import { forexSession } from "./shared/forexHours.mjs";
 import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
 import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
@@ -34,6 +35,8 @@ import { chartOf, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
 import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
 export const DEFAULT_INTERVAL_MS = 30_000;
+/** The same list as LIVE_SOURCES in src/lib/preferences.ts. */
+const LIVE_SOURCES = ["auto", "kitecli", "zerodha", "dhan"];
 /** A browser that has not synced for this long is treated as closed. */
 export const BROWSER_IDLE_MS = 90_000;
 
@@ -50,6 +53,13 @@ const ICT_EVERY_MS = 5 * 60_000;
 /** Older candles than this are history, not a setup: forex 1-hour candles, and daily ones over a long weekend. */
 const ICT_MAX_AGE_SEC = { fx: 3 * 3600, swing: 4 * 86_400 };
 const ICT_NAMES = { fx: "Forex", swing: "Swing stocks" };
+/** An idea seen later than this has probably left without us. */
+const PLAYBOOK_MAX_AGE_SEC = 15 * 60;
+const PLAYBOOK_PROBLEMS = {
+  "mt5-closed": "MetaTrader 5 is closed, so there are no new forex candles",
+  "mt5-not-set-up": "the MetaTrader reader is not installed",
+  "mt5-no-answer": "MetaTrader did not answer for some pairs",
+};
 const FILL_RETRY_MS = 15 * 60_000;
 const EVENING_TRIES = 5;
 const EVENING_RETRY_MS = 15 * 60_000;
@@ -94,6 +104,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
  * @param {(market: "fx"|"swing") => Promise<{busy?: boolean, checked?: number, setups?: Array<object>}>} [o.getIct] smart-money buy setups on the last closed candle
+ * @param {() => Promise<{busy: boolean, problem: string|null, checked: number, ready: Array<object>}>} [o.getPlaybook] trade ideas of the forex playbook on the last closed 5-minute candle
  * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
  * @param {ReturnType<import("./candleSync.mjs").createCandleSync>|null} [o.candles] candles kept in the database; `getCandles` fills in for it
  * @param {(charts: Array<object>) => Promise<Uint8Array[]>} [o.drawCharts] one picture per chart of chartPicture.mjs
@@ -112,6 +123,7 @@ export function createEngine({
   getCandles = async () => [],
   getOptionDay = async () => null,
   getIct = null,
+  getPlaybook = null,
   readHoldings = async () => { throw new Error("The database is not set up."); },
   recorder = null,
   candles = null,
@@ -134,8 +146,10 @@ export function createEngine({
     hub: mergeHub(saved.hub),
     evening: { sentDay: null, backtests: [], ...saved.evening },
     ict: Array.isArray(saved.ict) ? saved.ict : [],
+    playbook: Array.isArray(saved.playbook) ? saved.playbook : [],
     stockAlerts: Array.isArray(saved.stockAlerts) ? saved.stockAlerts : [],
     stockHits: saved.stockHits ?? {},
+    liveSource: LIVE_SOURCES.includes(saved.liveSource) ? saved.liveSource : "auto",
   };
   const runtime = {
     memory: {},
@@ -162,6 +176,7 @@ export function createEngine({
     eveningBusy: false,
     eveningError: null,
     ict: { busy: false, nextAt: 0, fx: null, swing: null },
+    playbook: { busy: false, slot: null, at: null, checked: 0, error: null },
     stocks: { busy: false, slot: null, prev: null, checkedAt: null, error: null },
   };
   const gate = createNotifyGate();
@@ -170,7 +185,7 @@ export function createEngine({
     try {
       store.saveState({
         enabled: state.enabled, webhookEnabled: state.webhookEnabled, rules: state.rules, browserOnly: state.browserOnly,
-        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt, scanners: state.scanners, hub: state.hub, evening: state.evening, ict: state.ict, stockAlerts: state.stockAlerts, stockHits: state.stockHits,
+        paper: state.paper, alertsSyncedAt: state.alertsSyncedAt, scanners: state.scanners, hub: state.hub, evening: state.evening, ict: state.ict, playbook: state.playbook, stockAlerts: state.stockAlerts, stockHits: state.stockHits, liveSource: state.liveSource,
       });
     } catch (e) {
       runtime.lastError = `Could not save engine state: ${String(e?.message || e).slice(0, 120)}`;
@@ -271,6 +286,14 @@ export function createEngine({
       }),
     );
     return results.find((r) => !r.ok) ?? { ok: results.length > 0, ...(results.length ? {} : { error: "Every chat is switched off." }) };
+  }
+
+  /** Which live source the user wants first, for the candles and option prices read with no page open. */
+  function setSource(body) {
+    if (!LIVE_SOURCES.includes(body?.live)) throw new EngineInputError(`live must be one of ${LIVE_SOURCES.join(", ")}`);
+    state.liveSource = body.live;
+    persist();
+    return status();
   }
 
   function setEnabled(on) {
@@ -753,6 +776,33 @@ export function createEngine({
     }
   }
 
+  /** After each closed 5-minute candle of the forex week: one message per new trade idea of the playbook. */
+  async function playbookTick() {
+    const t = now();
+    const slot = Math.floor((t - 5000) / 300_000);
+    if (!getPlaybook || runtime.playbook.busy || disabled || !state.enabled || !wanted("playbook") || runtime.playbook.slot === slot || forexSession(t) !== "open") return { ran: false, reason: "waiting" };
+    runtime.playbook.busy = true;
+    const fired = [];
+    try {
+      const got = await getPlaybook();
+      if (got.busy) return { ran: false, reason: "copying" }; // the candles arrive meanwhile: asked again on the next round
+      Object.assign(runtime.playbook, { slot, at: t, checked: got.checked, error: got.problem ? (PLAYBOOK_PROBLEMS[got.problem] ?? got.problem) : null });
+      const key = (s) => `${s.sym}:${s.strat}:${s.side}:${s.at}`;
+      const fresh = got.ready.filter((s) => t / 1000 - s.at < PLAYBOOK_MAX_AGE_SEC && !state.playbook.includes(key(s)));
+      if (fresh.length) {
+        state.playbook = [...state.playbook, ...fresh.map(key)].slice(-500);
+        persist();
+      }
+      for (const s of fresh) fired.push(...(await announce(key(s), ["playbook", `${s.sym} ${s.side > 0 ? "buy" : "sell"}, ${s.strat}`, playbookText(s), s.sym, s.side > 0 ? "bullish" : "bearish"])));
+      return { ran: true, fired };
+    } catch (e) {
+      Object.assign(runtime.playbook, { slot, at: t, error: String(e?.message || e).slice(0, 160) });
+      return { ran: false, reason: "error" };
+    } finally {
+      runtime.playbook.busy = false;
+    }
+  }
+
   /** Every 5 minutes: one message per market with the pairs or stocks that just gave a smart-money buy setup. */
   async function ictTick() {
     const t = now();
@@ -858,6 +908,7 @@ export function createEngine({
       void scanTick(); // may take a minute: never holds up alerts and paper stops
       void eveningTick();
       void stockTick();
+      void playbookTick();
       void ictTick(); // the desk service may calculate for half a minute
       void recorder?.flush();
       if (runtime.running) {
@@ -886,6 +937,7 @@ export function createEngine({
     return {
       available: !disabled,
       enabled: state.enabled && !disabled,
+      liveSource: state.liveSource,
       running: runtime.running,
       intervalSec: Math.round(intervalMs / 1000),
       window: runtime.lastWindow ?? engineWindow(new Date(t), null),
@@ -914,6 +966,7 @@ export function createEngine({
       candles: candles?.status() ?? { configured: false },
       hub: { ...state.hub, optionNote: runtime.optionNote, pictureError: runtime.pictureError, eveningSentOn: state.evening.sentDay, eveningError: runtime.eveningError, backtestsWaiting: state.evening.backtests.length },
       ict: { fx: runtime.ict.fx, swing: runtime.ict.swing },
+      playbook: { at: runtime.playbook.at, checked: runtime.playbook.checked, error: runtime.playbook.error },
       stocks: { alerts: state.stockAlerts, hits: state.stockHits, checkedAt: runtime.stocks.checkedAt, error: runtime.stocks.error },
       telegram: chatList().length
         ? { configured: true, chat: chatList().map((c) => maskChat(c.id)).join(", "), chats: chatList().map(shownChat), bots: botList().map((b) => ({ id: b.id, name: b.name, botId: b.token.split(":")[0], chats: b.chats.map(shownChat) })) }
@@ -933,5 +986,5 @@ export function createEngine({
   /** What the candle store keeps: the scanned stocks and the indices. */
   const candleSymbols = () => [...new Set([...INDEX_SYMBOLS, ...state.scanners.symbols])];
 
-  return { readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setTelegram, testTelegram, publish, ictTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
+  return { readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setSource, liveSource: () => state.liveSource, setTelegram, testTelegram, publish, ictTick, playbookTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

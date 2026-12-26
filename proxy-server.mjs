@@ -75,10 +75,13 @@ import { createNseMcp } from "./server/lib/nseMcp.mjs";
 import { createClickHouse, jsonLines } from "./server/lib/clickhouse.mjs";
 import { createServiceHealth, ping, shownUrl } from "./server/lib/serviceHealth.mjs";
 import { SECTOR_TICKERS, handleDesk, handleMarketLab } from "./server/lib/marketLab.mjs";
-import { forexEvents } from "./server/lib/forexCalendar.mjs";
+import { forexEvents, newsFor } from "./server/lib/forexCalendar.mjs";
 import { createCandleSync } from "./server/engine/candleSync.mjs";
 import { NSE_HOLIDAYS } from "./server/engine/shared/holidays.mjs";
-import { fetchOptionChain as kiteOptionChain } from "./server/brokers/zerodha.mjs";
+import { fetchOptionChain as kiteOptionChain, fetchOptionChains as kiteOptionChains } from "./server/brokers/zerodha.mjs";
+import { KITE_CLI, kiteCliUrl } from "./server/brokers/zerodhaClient.mjs";
+import { quoteByKeys as kiteQuotes } from "./server/brokers/zerodhaData.mjs";
+import { optionStocks as kiteOptionStocks } from "./server/brokers/zerodhaInstruments.mjs";
 import { contractQuote, marketFromChain } from "./server/engine/market.mjs";
 import { ENGINE_BODY_LIMIT, ENGINE_POST_ROUTES, handleEngineRoute } from "./server/engine/routes.mjs";
 import {
@@ -246,6 +249,7 @@ const upstreamHealth = {
   bse: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
   yahoo: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
   zerodha: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
+  kitecli: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
   tradingview: { lastSuccess: null, lastFailure: null, lastError: null, blockedUntil: null },
 };
 
@@ -1452,6 +1456,10 @@ export function decodeBrokerCreds(header) {
   }
 }
 
+/** The Kite CLI service is Zerodha's adapter reached another way: not a broker of its own in the registry. */
+const isKite = (id) => id === "zerodha" || id === "kitecli";
+const adapterOf = (id) => brokerRegistry.get(id === "kitecli" ? "zerodha" : id);
+
 function brokerCredTag(creds) {
   if (!creds) return "none";
   const sorted = Object.keys(creds).sort().map((k) => `${k}=${creds[k]}`).join("&");
@@ -1512,7 +1520,7 @@ async function handleBrokerProxy(brokerId, params, creds, { originless = false, 
   if (route.kind === "portfolio" && originless && !loopback) {
     return { status: 403, body: { status: "error", code: "FORBIDDEN", reason: "Portfolio endpoints accept non-browser clients only from loopback" } };
   }
-  const mod = brokerRegistry.get(brokerId);
+  const mod = adapterOf(brokerId);
   const method = capabilityMethod(mod, route.capability);
   if (!method) {
     return { status: 422, body: { status: "error", code: "CAPABILITY_UNSUPPORTED", reason: `${brokerId} does not offer ${endpoint} through its API (or it is not wired yet).` } };
@@ -1550,7 +1558,7 @@ async function handleBrokerProxy(brokerId, params, creds, { originless = false, 
   const lgEligible = route.capability === "optionChain" || route.capability === "expiries" || route.capability === "ltp";
   try {
     const result = await coalesce(key, () => callBrokerCapability(mod, method, route.capability, creds, params, symbol, expiry));
-    if (brokerId === "zerodha") markSuccess("zerodha");
+    if (isKite(brokerId)) markSuccess(brokerId);
     // Every adapter returns the contract shapes (server/brokers/contract.mjs).
     if (hasBrokerData(route.capability, result)) {
       cache.set(key, result, MARKET_TTL_MS[endpoint] ?? 3000);
@@ -1565,7 +1573,7 @@ async function handleBrokerProxy(brokerId, params, creds, { originless = false, 
     return { status: 502, body: { status: "error", reason: `${brokerId} returned no data` } };
   } catch (e) {
     if (e instanceof InputError) throw e;
-    if (brokerId === "zerodha") markKiteFailure(e);
+    if (isKite(brokerId)) markKiteFailure(e, brokerId);
     // A refusal from the adapter (not logged in / session expired / bad input) is not an outage:
     // answer 422 with its code so the UI can ask the user to log in, instead of serving stale data.
     const refused = brokerFailure(brokerId, e);
@@ -2098,8 +2106,9 @@ function candleSources() {
   return (candleSourcesInstance ??= createCandleSources({
     yahoo: yahooRange,
     tvUrl: process.env.TV_SCRAPER_URL || undefined,
-    kiteCreds: engineKiteCreds,
-    onKiteRefused: (_e, creds) => { kiteRefused = creds.accessToken; },
+    kiteCreds: kiteKeys,
+    onKiteRefused: (_e, creds) => { if (creds !== KITE_CLI) kiteRefused = creds.accessToken; },
+    prefer: () => engineInstance?.liveSource(),
     otherBrokers: engineBrokers,
     onBrokerRefused: (b) => brokersRefused.add(brokerCredTag(b.creds)),
   }));
@@ -2115,13 +2124,14 @@ export function tvCandleCount(interval, fromSec, nowSec) {
 }
 
 /** Zerodha refusing or failing a call; a symbol it does not know is not an outage. */
-function markKiteFailure(e) {
-  if (/^UPSTREAM_(?!INPUT)/.test(e?.code)) markFailure("zerodha", e);
+function markKiteFailure(e, source) {
+  if (/^UPSTREAM_(?!INPUT)/.test(e?.code)) markFailure(source, e);
 }
 
 async function handleSourceCandles(params, creds) {
-  const source = params.get("source") === "tradingview" ? "tradingview" : vBrokerId(params.get("source") || "zerodha");
-  const adapter = source === "zerodha" || source === "tradingview" ? null : brokerRegistry.get(source);
+  const asked = params.get("source") || "zerodha";
+  const source = asked === "tradingview" || asked === "kitecli" ? asked : vBrokerId(asked);
+  const adapter = isKite(source) || source === "tradingview" ? null : brokerRegistry.get(source);
   if (adapter && !hasHistory(adapter)) return { status: 422, body: { error: `${source} offers no candles` } };
   const symbol = vSymbol(params.get("symbol"));
   const interval = vEnum(params.get("interval"), new Set(Object.keys(KITE_CANDLE)), "D", "interval");
@@ -2137,12 +2147,12 @@ async function handleSourceCandles(params, creds) {
   if (hit) return { status: 200, body: hit };
   try {
     const body = await coalesce(key, async () => {
-      const bars = source === "zerodha"
+      const bars = isKite(source)
         ? await candleSources().zerodha(symbol, KITE_CANDLE[interval], from, to, creds)
         : adapter
         ? await candleSources().broker({ id: source, adapter, creds }, symbol, KITE_CANDLE[interval], from, to)
         : (await candleSources().tradingview(symbol, TV_CANDLE[interval], tvCandleCount(interval, from, now))).filter((b) => b.time >= from && b.time <= to);
-      if (source === "zerodha") markSuccess("zerodha");
+      if (isKite(source)) markSuccess(source);
       const data = { timestamp: bars.map((b) => b.time) };
       for (const c of ["open", "high", "low", "close", "volume"]) data[c] = bars.map((b) => b[c]);
       const out = { status: "success", source, data };
@@ -2151,7 +2161,7 @@ async function handleSourceCandles(params, creds) {
     });
     return { status: 200, body };
   } catch (e) {
-    if (source === "zerodha") markKiteFailure(e);
+    if (isKite(source)) markKiteFailure(e, source);
     return { status: 502, body: { error: `${source} candles unavailable`, reason: truncate(e?.message, 200) } };
   }
 }
@@ -2514,7 +2524,7 @@ function legFromDhan(l) {
     // No previous_oi means the change is unknown, not zero: null on the wire, "—" in the UI.
     ltp, oi, oiChange: l.previous_oi !== undefined && l.previous_oi !== null ? oi - toNum(l.previous_oi) : null, volume: toNum(l.volume),
     iv: toNum(l.implied_volatility), delta: toNum(g.delta), gamma: toNum(g.gamma), theta: toNum(g.theta), vega: toNum(g.vega),
-    bidPrice: toNum(l.top_bid_price), askPrice: toNum(l.top_ask_price),
+    bidPrice: toNum(l.top_bid_price ?? l.bid_price), askPrice: toNum(l.top_ask_price ?? l.ask_price), // Dhan's names, else the other brokers'
   };
   const pc = toNum(l.previous_close_price);
   if (pc > 0) { leg.prevClose = pc; if (ltp > 0) { leg.change = n2(ltp - pc); leg.pChange = n2(((ltp - pc) / pc) * 100); } }
@@ -2652,7 +2662,19 @@ export function shapeStockQuote(symbol, q) {
  * Every NSE F&O stock's quote in one Dhan call: the stand-in for NSE's "securities in F&O" list
  * when www.nseindia.com is blocked or slow (without it the screener fell back to sample rows).
  */
-async function fnoQuotes(creds) {
+async function fnoQuotes(creds, kite) {
+  if (kite) {
+    try {
+      const names = await kiteOptionStocks(kite);
+      const quotes = await kiteQuotes(kite, names.map((s) => `NSE:${s}`));
+      // Kite's net_change is 0 for shares; the change comes from the close of the day before.
+      const stocks = names.flatMap((s) => shapeStockQuote(s, { ...quotes[`NSE:${s}`], net_change: null }) ?? []);
+      markSuccess("kitecli");
+      if (stocks.length) return { data: { stocks: stocks.sort((a, b) => b.totalTradedVolume * b.ltp - a.totalTradedVolume * a.ltp) }, source: "kitecli" };
+    } catch (e) {
+      markKiteFailure(e, "kitecli"); // Dhan below
+    }
+  }
   if (!creds) throw new UpstreamError("dhan", 401, "F&O stock quotes need Dhan keys (Broker settings or .env)");
   const index = await getInstrumentIndex();
   if (!stockUnderlyings || Date.now() - stockUnderlyings.at > STOCK_UNDERLYINGS_TTL) stockUnderlyings = { at: Date.now(), map: stockUnderlyingsFrom(index) };
@@ -2679,7 +2701,7 @@ async function fnoQuotes(creds) {
  * recent last-good Dhan copy (≤ 10 min in session), then to NSE for just the missing ones. What
  * still has no chain is listed in `missing` instead of failing the whole answer.
  */
-async function chainMulti(symbol, expiriesParam, creds) {
+async function chainMulti(symbol, expiriesParam, creds, kite) {
   const pick = (list) => {
     if (expiriesParam === "all") return list.slice(0, 8);
     if (expiriesParam === "next3") return list.slice(0, 3);
@@ -2692,7 +2714,19 @@ async function chainMulti(symbol, expiriesParam, creds) {
   let firstError = null;
   const note = (e) => { if (!firstError) firstError = e; };
 
-  if (creds && (await hasDhanChain(symbol))) {
+  if (kite) {
+    try {
+      const k = await kiteOptionChains(kite, symbol, pick);
+      for (const [e, oc] of k.chains) got.set(e, { chain: chainRowsFromDhan({ oc }), source: "kitecli", stale: false });
+      if (got.size) { exps = k.expiries; spot = k.spot; }
+      markSuccess("kitecli");
+    } catch (e) {
+      markKiteFailure(e, "kitecli");
+      note(e);
+    }
+  }
+
+  if (!got.size && creds && (await hasDhanChain(symbol))) {
     let list = null;
     try {
       list = (await dhanExpiryList(symbol, creds)).data;
@@ -3350,7 +3384,7 @@ async function handleRecorderConfigHttp(req, res, origin) {
  * `creds` is a function, called only by the routes that use Dhan: a malformed x-dhan-* header must
  * not turn NSE-only routes (ban list, holidays, snapshots and so on) into 400s.
  */
-export async function handleX(route, params, creds = () => null) {
+export async function handleX(route, params, creds = () => null, kite = null) {
   switch (route) {
     case "lot-sizes":
       return envelope("lot-sizes", 6 * 3600000, "nse", async () => {
@@ -3530,7 +3564,7 @@ export async function handleX(route, params, creds = () => null) {
 
     case "fno-quotes": {
       const dhanCreds = creds();
-      return envelope(`fno-quotes:${dhanCreds ? credTag(dhanCreds) : "n"}`, 15000, "dhan", () => fnoQuotes(dhanCreds));
+      return envelope(`fno-quotes:${kite ? "kitecli:" : ""}${dhanCreds ? credTag(dhanCreds) : "n"}`, 15000, "dhan", () => fnoQuotes(dhanCreds, kite));
     }
 
     case "futures-live": {
@@ -3544,7 +3578,7 @@ export async function handleX(route, params, creds = () => null) {
       const raw = String(params.get("expiries") || "next3");
       if (raw !== "next3" && raw !== "all" && !/^[0-9A-Za-z,-]{10,120}$/.test(raw)) throw new InputError("expiries must be next3, all or a comma list of dates");
       const dhanCreds = creds();
-      return envelope(`chain-multi:${symbol}:${raw}:${dhanCreds ? `d${credTag(dhanCreds)}` : "n"}`, 15000, dhanCreds ? "dhan" : "nse", () => chainMulti(symbol, raw, dhanCreds));
+      return envelope(`chain-multi:${kite ? "kitecli:" : ""}${symbol}:${raw}:${dhanCreds ? `d${credTag(dhanCreds)}` : "n"}`, 15000, dhanCreds ? "dhan" : "nse", () => chainMulti(symbol, raw, dhanCreds, kite));
     }
 
     default:
@@ -3825,7 +3859,7 @@ let releaseTimer = null;
 // are kept apart from latestTicks and never reach tickBus, so the risk engine and the order guard
 // keep acting on Dhan data alone.
 const kiteTicks = new Map(); // "IDX_I:id" → last re-keyed Zerodha index tick
-const kiteCredsBySocket = new Map(); // ws → { apiKey, accessToken }
+const kiteCredsBySocket = new Map(); // ws → { apiKey, accessToken } or KITE_CLI
 const kiteRelay = createKiteIndexRelay({
   dhanIds: INDEX_SECURITY_IDS,
   onTick: (tick) => {
@@ -4248,6 +4282,10 @@ localWSS.on("connection", (ws) => {
         kiteCredsBySocket.delete(ws); // re-insert so this socket becomes the most recent owner
         kiteCredsBySocket.set(ws, { apiKey, accessToken });
         reselectKiteRelay();
+      } else if (msg.type === "configure" && msg.broker === "kitecli") {
+        kiteCredsBySocket.delete(ws);
+        kiteCredsBySocket.set(ws, KITE_CLI);
+        reselectKiteRelay();
       } else if (msg.type === "unconfigure" && msg.broker === "zerodha") {
         releaseKiteCreds(ws);
       } else if (msg.type === "configure") {
@@ -4405,6 +4443,21 @@ function isTradeEndpointPath(path, params) {
   return TRADE_POST_ENDPOINTS.has(e) || TRADE_READ_POST_ENDPOINTS.has(e) || TRADE_GET_ENDPOINTS.has(e);
 }
 
+/** The forex playbook's setups, each with the major US news that is due while it waits (null without any, or without the calendar). */
+async function playbookSetups() {
+  const out = await handleDesk("playbook", new URLSearchParams());
+  if (!out.body.data?.ready.length) return out;
+  const events = (await handleX("forex-calendar", new URLSearchParams(), null).catch(() => null))?.body?.data ?? [];
+  const ready = out.body.data.ready.map((s) => ({ ...s, news: newsFor(events, s.ends) }));
+  return { ...out, body: { ...out.body, data: { ...out.body.data, ready } } };
+}
+
+async function playbookForEngine() {
+  const { body } = await playbookSetups();
+  if (!body.data) throw new Error(body.meta.reason);
+  return body.data;
+}
+
 /** Smart-money buy setups for the engine. Forex candles older than an hour are copied again first, if MetaTrader is open. */
 async function ictSetups(market) {
   const ask = async (route, query = "") => {
@@ -4421,6 +4474,12 @@ async function ictSetups(market) {
     }
   }
   return ask("ict", `market=${market}`);
+}
+
+/** The Kite CLI service and whether its user is signed in: { running, version, session }. */
+async function kiteCliStatus() {
+  const answer = await ping(`${kiteCliUrl()}/health`, { json: true, timeoutMs: 20_000 }).catch(() => null);
+  return { running: !!answer, version: answer?.version ?? null, session: answer?.session ?? { state: "unknown", reason: null, checkedAt: null }, usage: answer?.usage ?? null };
 }
 
 // Services behind the proxy, for the Service health page.
@@ -4468,6 +4527,16 @@ function serviceHealth() {
         : null,
     },
     { id: "tradingview", name: "TradingView scraper", use: "Fills missing days of candles", where: `${shownUrl(tv)} · container tv-scraper`, check: () => ping(`${tv}/health`) },
+    {
+      id: "kitecli", name: "Zerodha Kite CLI", use: "Live prices, when chosen in Broker settings", where: `${shownUrl(kiteCliUrl())} · container optionhub-kite`,
+      check: async () => {
+        const { running, session } = await kiteCliStatus();
+        const chosen = engineInstance?.liveSource() === "kitecli";
+        if (!running && !chosen) return { off: true };
+        if (!running) throw new Error("Not answering. Start it with: npm run kite");
+        if (session.state !== "ready") throw new Error(session.state === "signed-out" ? "Signed out. Run in a terminal: kite auth login" : session.reason ?? "Kite is not answering");
+      },
+    },
     { id: "nse", name: "NSE", use: "Index and share prices", where: "https://mcp.nseindia.in", check: () => nseMcp.indices().then(() => undefined) },
     { id: "yahoo", name: "Yahoo Finance", use: "Chart candles", where: "https://query1.finance.yahoo.com", check: () => yahooChart("NIFTY", "5", istNow().iso, null, "background").then(() => undefined) },
   ]));
@@ -4540,7 +4609,9 @@ function envKiteCreds() {
   const { ZERODHA_API_KEY: apiKey, ZERODHA_ACCESS_TOKEN: accessToken } = process.env;
   return apiKey && accessToken ? { apiKey, accessToken } : null;
 }
-function engineKiteCreds() {
+/** For the option prices of the alerts. The candles of every stock use kiteKeys: the Kite CLI login is not for bulk reads. */
+const engineKiteCreds = () => (engineInstance?.liveSource() === "kitecli" ? KITE_CLI : kiteKeys());
+function kiteKeys() {
   return [kiteSeen, envKiteCreds()].find((c) => c && c.accessToken !== kiteRefused) ?? null;
 }
 
@@ -4570,10 +4641,10 @@ async function engineKiteChain(symbol, expiry, creds) {
 
 /** Nearest (or the named) expiry chain for the engine: Zerodha, then chainMulti's caches and queues. */
 async function engineChain(symbol, expiry) {
-  const kite = expiry ? engineKiteCreds() : null;
+  const kite = expiry && !(engineInstance?.liveSource() === "dhan" && engineChainCreds()) ? engineKiteCreds() : null;
   if (kite) {
     const c = await engineKiteChain(symbol, expiry, kite).catch((e) => {
-      if (e?.code === "UPSTREAM_AUTH") kiteRefused = kite.accessToken;
+      if (e?.code === "UPSTREAM_AUTH" && kite !== KITE_CLI) kiteRefused = kite.accessToken;
       return null;
     });
     if (c) return c;
@@ -4648,6 +4719,7 @@ export function getEngine() {
     tickFor: (id) => freshTick(`NSE_FNO:${id}`) || freshTick(`BSE_FNO:${id}`),
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
     getIct: ictSetups,
+    getPlaybook: playbookForEngine,
     getCandles: async (symbol, interval, fromIso) => {
       const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");
       return candlesOf(d.timestamp, d);
@@ -4762,6 +4834,13 @@ export const server = http.createServer(async (req, res) => {
       if (one) return send(res, 200, describeAdapter(brokerRegistry.get(vBrokerId(one))));
       return send(res, 200, { brokers: brokerRegistry.list().map((id) => describeAdapter(brokerRegistry.get(id))) });
     }
+    if (path === "/api/kitecli/status") return send(res, 200, await kiteCliStatus());
+    if (path === "/api/broker-proxy" && params.get("broker") === "kitecli") {
+      // The owner's own sign-in: the rule of the .env keys, and the account itself only for this app's pages.
+      const isAccount = resolveBrokerEndpoint(params.get("endpoint"))?.kind === "portfolio";
+      const { status, body } = await handleBrokerProxy("kitecli", params, envOk && (origin || !isAccount) ? KITE_CLI : null, { originless: !origin, loopback: isLoopbackAddress(clientIp(req)) });
+      return send(res, status, body);
+    }
     if (path === "/api/broker-proxy" || path === "/api/broker-test-connection") {
       const brokerId = vBrokerId(params.get("broker"));
       let bc = decodeBrokerCreds(req.headers["x-broker-credentials"]);
@@ -4810,13 +4889,13 @@ export const server = http.createServer(async (req, res) => {
       // The AI routes spend the owner's model quota and the sync reads their MetaTrader: same rule as the .env keys.
       const write = req.method === "POST";
       if ((write || /^\/api\/desk\/(ai|fx\/sync)/.test(path)) && (!mayUseEnvCreds(req) || (!origin && !isLoopbackAddress(clientIp(req))))) return send(res, 403, { data: null, meta: { source: "cache", asOf: Date.now(), stale: true, reason: "Only trusted clients (loopback or PROXY_TRUSTED_NETS) may use the AI and MetaTrader or change strategies" } });
-      const { status, body } = await handleDesk(path.slice("/api/desk/".length), params, write ? { body: await readJsonBody(req, 16 * 1024) } : {});
+      const { status, body } = path === "/api/desk/playbook" ? await playbookSetups() : await handleDesk(path.slice("/api/desk/".length), params, write ? { body: await readJsonBody(req, 16 * 1024) } : {});
       return send(res, status, body);
     }
     if (path === "/api/source-candles") {
       const bc = decodeBrokerCreds(req.headers["x-broker-credentials"]);
-      const isKite = (params.get("source") || "zerodha") === "zerodha";
-      const keys = isKite ? rememberKite(req, bc) ?? (mayUseEnvCreds(req) ? envKiteCreds() : null) : bc;
+      const source = params.get("source") || "zerodha";
+      const keys = source === "kitecli" ? (envOk ? KITE_CLI : null) : source === "zerodha" ? rememberKite(req, bc) ?? (envOk ? envKiteCreds() : null) : bc;
       const { status, body } = await handleSourceCandles(params, keys);
       return send(res, status, body);
     }
@@ -4833,7 +4912,7 @@ export const server = http.createServer(async (req, res) => {
       return res.end(snapshotsToCsvText(snapshots));
     }
     if (path.startsWith("/api/x/")) {
-      const out = await handleX(path.slice("/api/x/".length), params, creds);
+      const out = await handleX(path.slice("/api/x/".length), params, creds, params.get("live") === "kitecli" && envOk ? KITE_CLI : null);
       if (!out) return send(res, 404, { data: null, meta: { source: "cache", asOf: Date.now(), stale: true, reason: "Unknown /api/x route" } });
       return send(res, out.status, out.body);
     }

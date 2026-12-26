@@ -33,6 +33,7 @@
     "dev:live": "concurrently -n vite,proxy,swing,desk -c cyan,green,magenta,yellow \"vite\" \"node proxy-server.mjs\" \"node scripts/swing-engine.mjs\" \"node scripts/desk-service.mjs\"",
     "swing": "node scripts/swing-engine.mjs",
     "desk": "node scripts/desk-service.mjs",
+    "kite": "docker compose -f docker-compose.kite.yml up -d --build",
     "desk:setup": "node scripts/desk-service.mjs --setup",
     "desk:mt5": "node scripts/desk-service.mjs --mt5",
     "swing:setup": "node scripts/swing-engine.mjs --setup",

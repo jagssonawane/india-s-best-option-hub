@@ -54,6 +54,8 @@ const REQUIRED_PATHS = [
   // Forex trading
   "/forex",
   "/forex-screener",
+  "/forex-smart-money",
+  "/forex-playbook",
   "/forex-backtest",
   "/forex-calendar",
   "/sector-performance",

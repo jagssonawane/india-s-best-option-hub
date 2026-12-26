@@ -14,6 +14,7 @@ FRAMES = {"1d": (mt5.TIMEFRAME_D1, 1500), "60m": (mt5.TIMEFRAME_H1, 5000), "15m"
 # Copied only for the pair whose chart is open: a day of them is out of date before all pairs are copied.
 CHART_FRAMES = {**FRAMES, "1m": (mt5.TIMEFRAME_M1, 5000), "5m": (mt5.TIMEFRAME_M5, 5000)}
 ORDER = ["Major", "Metal", "Cross", "Exotic"]
+HISTORY = 99000         # 5-minute candles for the playbook: about 16 months
 META_EVERY = 60         # seconds; each new meta.json makes the open pages test every strategy again
 
 
@@ -41,6 +42,29 @@ def save(sym, tf, bars, out):
     os.makedirs(os.path.join(out, tf), exist_ok=True)
     rows = [[int(b["time"]), b["open"], b["high"], b["low"], b["close"], int(b["tick_volume"]), int(b["spread"])] for b in bars]
     replace(os.path.join(out, tf, sym + ".csv"), lambda f: csv.writer(f).writerows([["time", "open", "high", "low", "close", "volume", "spread"]] + rows))
+    return True
+
+
+def history(sym, name, out):
+    """The playbook's own file of closed 5-minute candles: the first copy takes them all, later ones add what is new."""
+    path, last = os.path.join(out, "play", sym + ".csv"), 0
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 200))
+            line = f.read().split(b"\n")[-2:]
+        last = int(line[0].split(b",")[0]) if len(line) == 2 and line[1] == b"" and line[0][:1].isdigit() else 0      # a half-written last line: copy it all again
+    bars = bars_of(name, mt5.TIMEFRAME_M5, 1000, 1) if last else None
+    if bars is None or not len(bars) or bars[0]["time"] > last:
+        bars, last = bars_of(name, mt5.TIMEFRAME_M5, HISTORY, 3), 0
+    if bars is None or not len(bars):
+        return False
+    rows = ["%d,%r,%r,%r,%r,%d,%d\n" % (b["time"], *(float(b[k]) for k in ("open", "high", "low", "close")), b["tick_volume"], b["spread"]) for b in bars[:-1] if b["time"] > last]
+    if last:
+        with open(path, "a", newline="") as f:
+            f.write("".join(rows))
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        replace(path, lambda f: f.write("time,open,high,low,close,volume,spread\n" + "".join(rows)))
     return True
 
 
@@ -91,13 +115,16 @@ def main(pairs_file, out):
 
 def live(out):
     """For an open chart: each input line [pair, broker's name, candle length] copies that pair again. With "tick" at the end it
-    only answers with the price and the last two candles. Ends with its input."""
+    only answers with the price and the last two candles, with "history" it brings the playbook's 5-minute candles up to date. Ends with its input."""
     if not mt5.initialize(timeout=20000):
         sys.exit("MetaTrader did not answer: %s" % (mt5.last_error(),))
     try:
         for line in iter(sys.stdin.readline, ""):
             sym, name, tf, *tick = json.loads(line)
             mt5.symbol_select(name, True)
+            if tick == ["history"]:
+                print("ok" if history(sym, name, out) else "none", flush=True)
+                continue
             if tick:
                 now, bars = mt5.symbol_info_tick(name), mt5.copy_rates_from_pos(name, CHART_FRAMES[tf][0], 0, 2)
                 ok = now is not None and bars is not None and len(bars)
