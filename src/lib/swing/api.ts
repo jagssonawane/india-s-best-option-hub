@@ -34,7 +34,7 @@ export interface Liquidity {
   or_hi?: number | null;
   or_lo?: number | null;
   /** Named prices of a larger timeframe. */
-  levels?: { label: string; price: number }[];
+  levels?: { label: string; price: number; time?: number }[];
   swept?: string[];
 }
 export interface ShortRead {

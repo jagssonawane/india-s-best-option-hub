@@ -23,7 +23,8 @@ import {
 import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { StudyLayer } from "@/components/chart/studyLayer";
 import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
-import { breakLines, nearZones, stackTags, type Tag } from "./chartLevels";
+import { breakLines, candleAt, nearZones, stackTags, type Tag } from "./chartLevels";
+import type { SessionSpan } from "@/lib/desk/sessions";
 import { useInk, type Ink } from "./useCanvas";
 
 export type Layer = "ob" | "fvg" | "structure" | "liquidity" | "range" | "vwap" | "trades";
@@ -55,7 +56,9 @@ interface Scene {
   trades: TradesAnswer | null;
   hot: Trade | null;
   /** The levels in `read` belong to this larger timeframe ("4H"), not to the candles shown: they keep their own times and prices. */
-  plot?: { label: string; bias: number; range: { lo: number; hi: number } | null; fit: boolean };
+  plot?: { label: string; bias: number; range: { lo: number; hi: number; time?: number } | null; fit: boolean; digits: number };
+  /** Forex session windows, shaded behind the candles. */
+  sessions?: readonly SessionSpan[];
   ink: Ink;
 }
 
@@ -76,6 +79,12 @@ class Overlay implements ISeriesPrimitive<Time> {
   paneViews() {
     return [
       {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: Parameters<IPrimitivePaneRenderer["draw"]>[0]) => target.useMediaCoordinateSpace(({ context, mediaSize }) => this.shade(context, mediaSize.width, mediaSize.height)),
+        }),
+      },
+      {
         renderer: () => ({
           draw: (target: Parameters<IPrimitivePaneRenderer["draw"]>[0]) =>
             target.useMediaCoordinateSpace(({ context, mediaSize }) => this.paint(context, mediaSize.width, mediaSize.height)),
@@ -83,17 +92,36 @@ class Overlay implements ISeriesPrimitive<Time> {
       },
     ];
   }
+  private shade(x: CanvasRenderingContext2D, w: number, h: number) {
+    if (!this.scene?.sessions?.length || !this.at) return;
+    const { ink, sessions } = this.scene;
+    const scale = this.at.chart.timeScale();
+    const half = scale.options().barSpacing / 2;
+    x.font = "600 10px Inter, sans-serif";
+    x.textBaseline = "middle";
+    for (const s of sessions) {
+      const [i, j] = [scale.logicalToCoordinate(s.from as Logical), scale.logicalToCoordinate(s.to as Logical)];
+      if (i === null || j === null) continue;
+      const a = Math.max(0, i - half);
+      const b = Math.min(w, j + half);
+      if (b <= a) continue;
+      x.fillStyle = ink(s.token, 0.09);
+      x.fillRect(a, 0, b - a, h);
+      x.fillStyle = ink(s.token, 0.7);
+      x.fillRect(a, 0, b - a, 2);
+      const name = [s.name, s.short].find((n) => x.measureText(n).width + 6 <= b - a);
+      if (name) x.fillText(name, a + 3, 10);
+    }
+  }
   private paint(x: CanvasRenderingContext2D, w: number, h: number) {
     if (!this.scene || !this.at) return;
     const { data, layers, all, trades, hot, plot, ink } = this.scene;
     const { chart, series } = this.at;
     const scale = chart.timeScale();
     const px = (t: number) => scale.timeToCoordinate(t as UTCTimestamp);
-    /** Where a candle of the larger timeframe stands on this one: on the candle nearest to it when there is none with its time. */
-    const pt = (t: number) => {
-      const i = plot ? scale.timeToIndex(t as UTCTimestamp, true) : null;
-      return i === null ? px(t) : scale.logicalToCoordinate(i as unknown as Logical);
-    };
+    /** Where a time of the larger timeframe stands on these candles: on the one it falls in. */
+    const pt = (t: number) => (plot && data.candles.length ? scale.logicalToCoordinate(candleAt(data.candles, t) as Logical) : px(t));
+    const money = (p: number) => (plot ? p.toFixed(plot.digits) : String(p));
     const own = plot ? `${plot.label} ` : "";
     const py = (p: number) => series.priceToCoordinate(p);
     const short = w < 520;
@@ -115,7 +143,7 @@ class Overlay implements ISeriesPrimitive<Time> {
       const y = price === null || price === undefined ? null : py(price);
       if (y === null) return;
       line(Math.min(from, edge), y, edge, y, token, dash, strong ? 1.5 : 1);
-      tags.push({ y, text: short ? text : `${text} ${price}`, token, strong });
+      tags.push({ y, text: short ? text : `${text} ${money(price as number)}`, token, strong });
     };
 
     const read = data.read;
@@ -130,7 +158,7 @@ class Overlay implements ISeriesPrimitive<Time> {
         x.fillRect(a, y1, Math.max(0, edge - a), Math.max(2, y2 - y1));
         x.fillStyle = ink(token(z), used ? 0.5 : 1);
         x.fillRect(a, y1, a < edge ? 2 : 0, Math.max(2, y2 - y1));
-        tags.push({ y: (y1 + y2) / 2, text: short ? `${own}${kind}` : `${own}${kind} ${z.lo}–${z.hi}`, token: token(z) });
+        tags.push({ y: (y1 + y2) / 2, text: short ? `${own}${kind}` : `${own}${kind}${plot ? (z.dir > 0 ? " ↑" : " ↓") : ""} ${money(z.lo)}–${money(z.hi)}`, token: token(z) });
       }
     };
     if (layers.fvg) zones(read?.chart.fvgs, "FVG", () => "zone");
@@ -149,7 +177,8 @@ class Overlay implements ISeriesPrimitive<Time> {
         // The newest names go first; an older one that would cover them stays a bare line.
         const name = own + e.type;
         const half = x.measureText(name).width / 2;
-        const mid = (a + b) / 2;
+        // A line that began left of the view keeps its name in view.
+        const mid = Math.max((Math.max(a, 0) + b) / 2, half + 4);
         const ty = y + (e.dir === "bull" ? -8 : 9);
         if (placed.some((p) => mid - half < p.b + 4 && mid + half > p.a - 4 && Math.abs(p.y - ty) < 13)) continue;
         placed.push({ a: mid - half, b: mid + half, y: ty });
@@ -165,23 +194,23 @@ class Overlay implements ISeriesPrimitive<Time> {
       const { lo, hi } = plot.range;
       const back = (part: number) => (plot.bias < 0 ? lo + part * (hi - lo) : hi - part * (hi - lo));
       const [y1, y2] = [py(back(0.62)), py(back(0.79))];
-      const from = Math.max(0, edge - (w - gutter(w)) * 0.35);
+      const from = plot.range.time === undefined ? Math.max(0, edge - (w - gutter(w)) * 0.35) : Math.min(edge, Math.max(0, pt(plot.range.time) ?? 0));
       if (y1 !== null && y2 !== null) {
         x.fillStyle = ink("blue", 0.1);
         x.fillRect(from, Math.min(y1, y2), edge - from, Math.abs(y2 - y1));
-        tags.push({ y: (y1 + y2) / 2, text: short ? "OTE" : `${own}OTE 62–79%`, token: "blue" });
+        tags.push({ y: (y1 + y2) / 2, text: short ? "OTE" : `${own}OTE ${[back(0.62), back(0.79)].sort((p, q) => p - q).map(money).join("–")}`, token: "blue" });
       }
       const mid = py((lo + hi) / 2);
       if (mid !== null) {
         line(from, mid, edge, mid, "blue", [1, 3]);
-        tags.push({ y: mid, text: short ? "50%" : `${own}50%`, token: "blue" });
+        tags.push({ y: mid, text: short ? "50%" : `${own}50% ${money((lo + hi) / 2)}`, token: "blue" });
       }
     }
 
     const lq = read?.liquidity;
     if (layers.liquidity && lq) {
       const from = Math.max(0, edge - (w - gutter(w)) * 0.35);
-      for (const l of lq.levels ?? []) level(l.price, from, "gold", l.label, [2, 3]);
+      for (const l of lq.levels ?? []) level(l.price, l.time === undefined ? from : Math.max(0, pt(l.time) ?? 0), "gold", l.label, [2, 3]);
       level(lq.pdh, from, "gold", "PDH", [2, 3]);
       level(lq.pdl, from, "gold", "PDL", [2, 3]);
       // On daily candles the opening range is only today's high and low.
@@ -285,7 +314,7 @@ export interface SmartChartProps extends Omit<Scene, "ink"> {
   goTo: Trade | null;
 }
 
-export function SmartChart({ data, layers, all, trades, hot, plot, live, goTo, studies, digits = 2 }: SmartChartProps) {
+export function SmartChart({ data, layers, all, trades, hot, plot, sessions, live, goTo, studies, digits = 2 }: SmartChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const ink = useInk();
   const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
@@ -368,7 +397,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, live, goTo, s
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    a.overlay.show({ data, layers, all, trades, hot, plot, ink });
+    a.overlay.show({ data, layers, all, trades, hot, plot, sessions, ink });
     const read = data.read?.chart;
     a.vwap.setData(layers.vwap ? (read?.vwap ?? []).map((v) => ({ time: v.time as UTCTimestamp, value: v.value })) : []);
     const have = new Set(data.candles.map((c) => c.time));
@@ -381,7 +410,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, live, goTo, s
           marks.push({ time: t.t_out as UTCTimestamp, position: long ? "aboveBar" : "belowBar", color: ink((t.R ?? 0) > 0 ? "up" : "down"), shape: "circle" });
       }
     a.marks.setMarkers(marks.sort((p, q) => Number(p.time) - Number(q.time)));
-  }, [data, layers, all, trades, hot, plot, ink]);
+  }, [data, layers, all, trades, hot, plot, sessions, ink]);
 
   useEffect(() => {
     if (!goTo) return;

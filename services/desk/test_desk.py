@@ -212,6 +212,11 @@ def test_every_pair_is_saved_as_it_arrives(monkeypatch, tmp_path):
     monkeypatch.delitem(sys.modules, "mt5_sync", raising=False)
     monkeypatch.setattr("time.sleep", lambda _: None)
     import mt5_sync
+    locked = []
+    monkeypatch.setattr(mt5_sync.ctypes, "WinDLL", lambda _: ns(CreateProcessW=1, CreateProcessA=2, VirtualProtect=lambda *a: True), raising=False)
+    monkeypatch.setattr(mt5_sync.ctypes, "cast", lambda at, _: at)
+    monkeypatch.setattr(mt5_sync.ctypes, "memmove", lambda at, code, n: locked.append((at, code)))
+    monkeypatch.setattr(mt5, "initialize", lambda timeout: len(locked) == 2)              # never before starting programs is made impossible
     pairs = tmp_path / "pairs.json"
     pairs.write_text(json.dumps([{"sym": s, "group": g, "broker": [s]} for s, g in (("USDTRY", "Exotic"), ("EURGBP", "Cross"), ("EURUSD", "Major"))]))
     with pytest.raises(KeyboardInterrupt):
@@ -384,6 +389,19 @@ def test_larger_timeframe_levels_and_signals_never_look_ahead_and_selling_mirror
     assert seen > 20
 
 
+def test_a_wick_through_a_swing_neither_breaks_it_nor_replaces_it():
+    """Gold, 11 to 16 December 2026: a wick under the swing low, then a close under it. That close is the break."""
+    c = [20, 19, 17, 14, 16, 18, 15, 13.5, 12, 14, 15, 11]
+    h = [21, 20.5, 19.5, 17.5, 17, 19, 18.5, 15.5, 14, 14.5, 16, 15.5]
+    l = [19, 18.5, 16.5, 13, 13.8, 15.5, 14.5, 12.5, 11.8, 11.9, 13.5, 10.5]        # candle 3 is the swing low; candle 7 only its wick is lower
+    k = {a: np.array(v, float) for a, v in (("h", h), ("l", l), ("c", c))}
+    s = htf.P._structure(k)
+    assert [(j, int(s["of"][j]), bool(s["bos"][j]), int(s["trend"][j])) for j in range(1, 12) if s["trend"][j] and not s["ago"][j]] == [(8, 3, True, -1), (11, 8, True, -1)]
+    assert s["hi"][8] == 19 and s["lo"][8] == 11.8                                   # the range runs from the high between the swing low and its break
+    up = htf.P._structure({"h": -k["l"], "l": -k["h"], "c": -k["c"]})
+    assert [(j, int(up["of"][j])) for j in range(1, 12) if up["trend"][j] and not up["ago"][j]] == [(8, 3), (11, 8)]
+
+
 def test_an_order_block_is_the_last_falling_candle_and_a_close_through_it_ends_it():
     o = [10, 11, 10.5, 9, 10, 12, 13]
     c = [11, 10.5, 9, 10, 12, 13, 14]
@@ -456,6 +474,49 @@ def test_a_closed_metatrader_is_asked_once_per_candle(monkeypatch):
     assert play.update() is False and play.STATE["problem"] == "mt5-closed"
     play.update()
     assert len(asked) == 1
+
+
+def scanned(sym):
+    return {"sym": sym}
+
+
+def test_favourites_are_saved_and_scanned_while_the_other_pairs_are_still_copied(monkeypatch, tmp_path):
+    import importlib.util
+    from fastapi.testclient import TestClient
+    spec = importlib.util.spec_from_file_location("desk_app", fx.HERE / "app.py")         # Market Lab has an app.py too
+    app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(app)
+    monkeypatch.setattr(fx, "ROOT", tmp_path)
+    page = TestClient(app.app)
+    assert page.get("/api/fx/favourites").json()["list"] is None                # never saved is not the same as none
+    assert page.post("/api/fx/favourites", json={"list": ["XAUUSD", "NOPAIR", "XAUUSD", "GBPUSD"]}).json()["list"] == ["XAUUSD", "GBPUSD"]
+    assert page.get("/api/fx/favourites").json()["list"] == ["XAUUSD", "GBPUSD"]
+    assert set(play.order()[:2]) == {"XAUUSD", "GBPUSD"} and sorted(play.order()) == sorted(play.SYMS)
+    (tmp_path / "play").mkdir()
+    for s in ("EURUSD", "GBPUSD", "XAUUSD"):
+        play.path(s).write_text("x")
+
+    class Pool:                                                                  # the same process: what is scanned counts here
+        def __init__(self, n): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def map(self, f, xs, chunksize): return map(f, xs)
+    monkeypatch.setattr(play, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(play, "update", lambda: None)
+    look = lambda cache: (lambda more, rows: (more, {r["sym"] for r in rows}))(*play.rescan(cache, play.threading.Lock(), scanned))
+    cache = {}
+    monkeypatch.setattr(play, "STATE", {"running": True, "copied": {"XAUUSD"}})
+    assert look(cache) == (True, {"XAUUSD"})                                     # GBPUSD may be half written
+    play.STATE["copied"].add("GBPUSD")
+    assert look(cache) == (True, {"XAUUSD", "GBPUSD"}) and look(cache)[0]
+    play.STATE["running"] = False
+    assert look(cache) == (False, {"XAUUSD", "GBPUSD", "EURUSD"})
+    assert look({}) == (True, {"XAUUSD", "GBPUSD"})                              # the first look: favourites at once, more to come
+
+
+def test_strength_follows_past_results_and_only_ever_lowers_the_risk():
+    past = lambda avg, err: {"summary": {"avgR": avg, "n": 40}, "err": err}
+    assert [(play.strength(past(*p))["word"], play.strength(past(*p))["risk"]) for p in ((0.5, 0.2), (0.3, 0.2), (-0.1, 0.2), (0, 0.1), (None, None))] == [("Strong", 100), ("Medium", 50), ("Weak", 25), ("Weak", 25), ("Weak", 25)]
 
 
 def test_a_sale_is_described_upside_down():

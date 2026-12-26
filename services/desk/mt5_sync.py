@@ -1,7 +1,8 @@
 """Copies candles out of an open MetaTrader 5 into CSV files. Runs on Windows Python (under Wine on a Mac), because the
 MetaTrader5 package exists only there. Reads prices and nothing else: no order function is called, and the caller
-(fx.py) starts it only when the terminal is already open, since initialize() would otherwise open it."""
+(fx.py) starts it only when the terminal is already open; connect() makes sure it never opens one itself."""
 import csv
+import ctypes
 import json
 import os
 import sys
@@ -76,13 +77,31 @@ def copy_pair(sym, name, out):
         save(sym, tf, bars_of(name, frame, count), out)
 
 
-def main(pairs_file, out):
-    """The very first copy takes about 40 seconds a pair, because the terminal downloads years of history. So every pair is
-    saved as it arrives, the main ones first, and a stopped copy goes on where the terminal's own history ends."""
-    with open(pairs_file) as f:
-        pairs = sorted(json.load(f), key=lambda p: ORDER.index(p["group"]))
+def connect():
+    """Connects to the open MetaTrader. When that does not answer, initialize() starts another copy of it, at every try. So this
+    program first takes away its own ability to start programs: Windows' CreateProcess here only answers "failed"."""
+    k = ctypes.WinDLL("kernel32")
+    for name in ("CreateProcessW", "CreateProcessA"):
+        at, old = ctypes.cast(getattr(k, name), ctypes.c_void_p), ctypes.c_ulong()
+        if not k.VirtualProtect(at, ctypes.c_size_t(3), 0x40, ctypes.byref(old)):
+            sys.exit("Not connected: MetaTrader could have been started again")
+        ctypes.memmove(at, b"\x31\xc0\xc3", 3)         # xor eax, eax; ret
     if not mt5.initialize(timeout=20000):
         sys.exit("MetaTrader did not answer: %s" % (mt5.last_error(),))
+
+
+def main(pairs_file, out):
+    """The very first copy takes about 40 seconds a pair, because the terminal downloads years of history. So every pair is
+    saved as it arrives, the favourites and then the main ones first, and a stopped copy goes on where the terminal's own history ends."""
+    with open(pairs_file) as f:
+        pairs = json.load(f)
+    try:
+        with open(os.path.join(out, "favourites.json")) as f:
+            first = json.load(f)
+    except (OSError, ValueError):
+        first = []
+    pairs.sort(key=lambda p: (p["sym"] not in first, ORDER.index(p["group"])))
+    connect()
     try:
         found = {}
         for p in pairs:
@@ -116,8 +135,7 @@ def main(pairs_file, out):
 def live(out):
     """For an open chart: each input line [pair, broker's name, candle length] copies that pair again. With "tick" at the end it
     only answers with the price and the last two candles, with "history" it brings the playbook's 5-minute candles up to date. Ends with its input."""
-    if not mt5.initialize(timeout=20000):
-        sys.exit("MetaTrader did not answer: %s" % (mt5.last_error(),))
+    connect()
     try:
         for line in iter(sys.stdin.readline, ""):
             sym, name, tf, *tick = json.loads(line)

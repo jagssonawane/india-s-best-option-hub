@@ -1,12 +1,15 @@
-/** Search, and "All | Favourites", shared by both forex pages. Favourites stay in this browser. */
+/** Search, and "All | Favourites", shared by the forex pages. Favourites are saved by the desk service, which scans them first; this browser keeps a copy. */
 import { useSyncExternalStore } from "react";
 import { Search, Star } from "lucide-react";
 import { Segmented } from "@/components/strategy/Segmented";
 import { Input } from "@/components/ui/input";
 import { touchHitArea } from "@/components/ui/touch-target";
+import { deskGet, saveFavourites } from "@/lib/desk/api";
 import { cn } from "@/lib/utils";
 
 const KEY = "mc_fx_favourites_v1";
+/** Set while the desk service has not confirmed the newest change. */
+const UNSAVED = "mc_fx_favourites_unsaved_v1";
 const listeners = new Set<() => void>();
 let cached: { raw: string | null; list: string[] } = { raw: null, list: [] };
 
@@ -23,18 +26,50 @@ function read(): string[] {
   }
   return cached.list;
 }
-function toggle(sym: string) {
-  const now = read();
-  const next = now.includes(sym) ? now.filter((s) => s !== sym) : [...now, sym];
+function keep(list: string[], unsaved: boolean) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(KEY, JSON.stringify(list));
+    if (unsaved) localStorage.setItem(UNSAVED, "1");
+    else localStorage.removeItem(UNSAVED);
   } catch {
     /* blocked storage */
   }
   for (const l of listeners) l();
 }
+const isUnsaved = () => {
+  try {
+    return localStorage.getItem(UNSAVED) !== null;
+  } catch {
+    return false;
+  }
+};
+async function send() {
+  const list = read();
+  await saveFavourites(list);
+  if (read() === list) keep(list, false); // changed meanwhile: the newer change sends its own
+}
+function toggle(sym: string) {
+  const now = read();
+  keep(now.includes(sym) ? now.filter((s) => s !== sym) : [...now, sym], true);
+  void send().catch(() => undefined); // still marked: sent again when a forex page opens
+}
+let synced = false;
+/** Once per visit: the saved list comes here, or this browser's list goes there when it is newer or nothing was ever saved. */
+async function sync() {
+  if (synced) return;
+  synced = true;
+  const before = read();
+  try {
+    const { list } = await deskGet<{ list: string[] | null }>("fx/favourites");
+    if (isUnsaved() || (!list && read().length)) await send();
+    else if (list && read() === before) keep(list, false);
+  } catch {
+    synced = false;
+  }
+}
 const subscribe = (l: () => void) => {
   listeners.add(l);
+  void sync();
   window.addEventListener("storage", l);
   return () => {
     listeners.delete(l);

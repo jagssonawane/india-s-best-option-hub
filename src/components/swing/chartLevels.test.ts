@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle, Zone } from "@/lib/swing/api";
-import { breakLines, nearZones, stackTags } from "./chartLevels";
+import { breakLines, candleAt, nearZones, stackTags } from "./chartLevels";
 
 const tag = (y: number) => ({ y, text: String(y), token: "up" });
 
@@ -16,6 +16,11 @@ describe("smart-money levels on the chart", () => {
     const own = { type: "BOS", dir: "bull" as const, level: 14, from: -8 };
     expect(breakLines(candles, [{ ...own, time: -4 }, { ...own, time: 2.5 }], 6)).toEqual([{ ...own, to: 2.5 }]);
     expect(breakLines(candles, [{ time: 99, type: "BOS", dir: "bull", level: 14 }], 6)).toEqual([]);
+  });
+  it("puts a larger timeframe's time on the candle it falls in", () => {
+    const candles = [0, 240, 480].map((time) => ({ time }));
+    // Gold opens an hour into its first 4-hour candle: 300 belongs to the candle of 240, not to the next one.
+    expect([-5, 0, 300, 479, 480, 9999].map((t) => candleAt(candles, t))).toEqual([0, 0, 1, 1, 2, 2]);
   });
   it("never lets two labels touch, keeps their order and stays inside the pane", () => {
     const out = stackTags([tag(100), tag(102), tag(98), tag(300), tag(2), tag(399), tag(500)], 400, 16);

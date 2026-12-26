@@ -159,6 +159,26 @@ def summary(ts):
             "pf": round(float(rs[rs > 0].sum() / lost), 2) if lost > 0 else None, "dd": round(float((np.maximum.accumulate(curve) - curve).max()), 1)}
 
 
+FAV = "favourites.json"
+
+
+def favourites():
+    """The pairs the user starred, or None when none were ever saved. They are copied, scanned and shown first."""
+    try:
+        return [s for s in json.loads((ROOT / FAV).read_text()) if s in BY_SYM]
+    except (OSError, ValueError):
+        return None
+
+
+def save_favourites(syms):
+    syms = [s for s in dict.fromkeys(syms) if s in BY_SYM]
+    ROOT.mkdir(parents=True, exist_ok=True)
+    new = ROOT / (FAV + ".new")
+    new.write_text(json.dumps(syms))
+    new.replace(ROOT / FAV)
+    return syms
+
+
 def point_of(sym):
     return 10.0 ** -digits(sym)
 

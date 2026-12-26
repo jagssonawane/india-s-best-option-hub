@@ -3,7 +3,7 @@ import os
 import threading
 
 import uvicorn
-from fastapi import FastAPI, Query, Request
+from fastapi import Body, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
 import ai
@@ -153,6 +153,16 @@ def ict_setups(market: str = Query(pattern="^(fx|swing)$")):
 @app.get("/api/fx/bridge")
 def fx_bridge():
     return fx.bridge()
+
+
+@app.get("/api/fx/favourites")
+def fx_favourites():
+    return {"list": fx.favourites()}
+
+
+@app.post("/api/fx/favourites")
+def fx_save_favourites(rows: list[str] = Body(embed=True, alias="list", max_length=100)):
+    return {"list": fx.save_favourites(rows)}
 
 
 @app.get("/api/fx/sync")

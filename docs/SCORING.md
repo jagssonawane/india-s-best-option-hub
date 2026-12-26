@@ -139,10 +139,18 @@ York, and the volume is compared with the same hours of the last 20 days. It cou
 because forex has no central exchange.
 
 **Forex ICT tracker**, `services/desk/htf.py`. No score: a signal is there or not. Measured on 30 pairs, August 2025 to 24 December
-2026, recorded spread paid, average per trade with its standard error: 1H levels 1,326 trades, 20% won, -0.26R (0.03); 4H 428 trades,
-19% won, -0.18R (0.07); daily 81 trades, 17% won, -0.22R (0.11). All three lost money. Order blocks on 1H broke even over 36 trades, too
+2026, recorded spread paid, average per trade with its standard error: 1H levels 1,326 trades, 21% won, -0.23R (0.03); 4H 443 trades,
+20% won, -0.16R (0.07); daily 82 trades, 16% won, -0.35R (0.10). All three lost money. Order blocks on 1H lost 0.14R over 49 trades, too
 few to mean anything. The rules were set before this was measured and not adjusted to it. "Won" leaves out trades that took half at 1R
 and were then stopped, which end near 0R.
+
+**Strength of a forex signal** (ICT tracker, playbook), `strength()` in `services/desk/play.py`. Average result, after the spread, of the
+past signals like it. Strong: more than two standard errors above zero, risks $100. Medium: above zero, $50. Weak: zero, below or fewer
+trades than needed to judge, $25. Playbook signals are compared with the same setup, tracker signals with those of the same timeframe
+whose spread was also up to (or above) 10% of the risk. A count of agreeing reasons is not used, because it did not work: eight checks
+chosen beforehand (4-hour trend, daily trend, depth in the swing, session, low spread, strong push, target of 3R, several levels at once) on 3,097 past trades
+gave no better results when more of them were met. On 1H levels: 2 met -0.14R, 3 -0.27R, 4 -0.21R, 5 -0.31R, 6 -0.03R (error 0.16).
+Only the spread helped in both halves of the time: on 1H -0.05R against -0.31R, which is still a loss.
 
 ### Options
 

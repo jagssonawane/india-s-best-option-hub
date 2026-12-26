@@ -1,10 +1,11 @@
 /** ICT and SMC levels of a larger timeframe, fixed on the chart whatever candles it shows, and the signals they give, followed live. */
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { FullWindowButton } from "@/components/chart/FullWindowButton";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
-import { PROBLEMS, liveNote, stateOf, verdict } from "@/components/desk/record";
+import { PROBLEMS, liveNote, reading, stateOf, verdict } from "@/components/desk/record";
+import { LotsText, StrengthNote, StrengthText } from "@/components/desk/SizeCells";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { CHART_TFS, OLD, useFxChart, when } from "@/components/desk/useFxChart";
 import { num, toneOf } from "@/components/stockScan/format";
@@ -20,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useDesk, type FxChartTf, type HtfBoard, type HtfPlot, type HtfRow, type HtfSignal, type HtfTf } from "@/lib/desk/api";
+import { hasSessions, sessionHours, sessionSpans, useSessions } from "@/lib/desk/sessions";
 import { formatDateIST, formatTimeIST } from "@/lib/options";
 import type { LabChart, Trade } from "@/lib/swing/api";
 import { cn } from "@/lib/utils";
@@ -39,6 +41,15 @@ const LAYERS: [Layer, string][] = [
   ["range", "50% and OTE"],
   ["trades", "Signals"],
 ];
+const KEY = [
+  ["BOS", "Break of structure: a candle closed past the last swing in the direction of the trend. Dashed line, from the swing to the candle that broke it."],
+  ["CHoCH", "Change of character: a candle closed past the swing that held the trend, so the trend turned. Solid line."],
+  ["OB ↑ ↓", "Order block: the last opposite candle before the move that broke the structure. ↑ is for buying, ↓ for selling."],
+  ["FVG ↑ ↓", "Fair value gap: prices that a strong move skipped. A pale zone has been touched before and is weaker."],
+  ["PDH, PDL", "High and low of the previous day. PWH and PWL are those of the previous week."],
+  ["high, low", "Swings nobody has traded through yet. Stops rest behind them, so price is often drawn there (liquidity)."],
+  ["50%, OTE", "Middle of the current swing, and the 62 to 79% pullback into it where entries in the trend's direction are best."],
+] as const;
 const NO_STUDIES = { ema50: false, ema200: false, bb: false, vwap: false, pivots: false };
 const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
 const signedR = (v: number | null | undefined) => (v === null || v === undefined ? num(null) : `${v > 0 ? "+" : ""}${num(v)}R`);
@@ -47,14 +58,15 @@ const minutes = (m: number) => (m < 60 ? `${m}-minute` : `${m / 60}-hour`);
 const touched = (kind: string) => (kind === "Liquidity sweep" ? "Liquidity swept" : `${kind} touched`);
 const sideWord = (v: 1 | -1) => <b className={v > 0 ? "text-bullish" : "text-bearish"}>{v > 0 ? "Buy" : "Sell"}</b>;
 
-/** New first, then running, then touched levels, then the pairs nearest to one. */
+/** Favourites first; among them and among the rest: new first, then running, then touched levels, then the pairs nearest to one. */
 const rank = (r: HtfRow) => (r.signal?.status === "SIGNAL" ? 0 : r.signal ? 1 : r.wait ? 2 : 3);
-const byInterest = (a: HtfRow, b: HtfRow) => rank(a) - rank(b) || (a.zone?.pips ?? Infinity) - (b.zone?.pips ?? Infinity) || a.sym.localeCompare(b.sym);
+const byInterest = (favourites: readonly string[]) => (a: HtfRow, b: HtfRow) => Number(favourites.includes(b.sym)) - Number(favourites.includes(a.sym)) || rank(a) - rank(b) || (a.zone?.pips ?? Infinity) - (b.zone?.pips ?? Infinity) || a.sym.localeCompare(b.sym);
 
 const message = (s: HtfSignal) =>
   [
     `${s.side > 0 ? "Buy" : "Sell"} ${s.p_in.toFixed(s.digits)}, stop ${s.stop.toFixed(s.digits)} (${num(s.pips, 1)} pips)`,
     `Half out at ${s.tp1.toFixed(s.digits)}, the rest at ${s.target.toFixed(s.digits)} (${num(s.rr, 1)}R)`,
+    ...(s.strength ? [`${s.strength.word} signal: ${s.lots ? `${num(s.lots)} lots risk` : "even 0.01 lots risk more than"} $${s.strength.risk}`] : []),
     `Why: ${s.concepts.join(", ")}`,
   ].join("\n");
 
@@ -64,6 +76,7 @@ export default function ForexIct() {
   const [tf, setTf] = useState<FxChartTf | "1d">("15m");
   const [picked, setPicked] = useState<string | null>(null);
   const [off, setOff] = useState<Layer[]>([]);
+  const [sessionsOn, toggleSessions] = useSessions();
   const [fit, setFit] = useState(true);
   const [full, setFull] = useState(false);
   const [hot, setHot] = useState<Trade | null>(null);
@@ -74,7 +87,7 @@ export default function ForexIct() {
 
   const q = useDesk<HtfBoard>("fx/htf", { tf: htf }, { every: (d) => (d?.busy ? 5000 : 60_000) });
   const b = q.data;
-  const rows = useMemo(() => [...(b?.rows ?? [])].sort(byInterest), [b]);
+  const rows = useMemo(() => [...(b?.rows ?? [])].sort(byInterest(favourites)), [b, favourites]);
   // The pair on screen when nobody has chosen one: the most interesting at the start. It must not change under the reader's eyes.
   const first = useRef<string>();
   first.current ??= rows[0]?.sym;
@@ -86,9 +99,11 @@ export default function ForexIct() {
 
   // The candles are those of the chosen length; the levels are the larger timeframe's own and never change with them.
   const data = useMemo(() => (d ? ({ ...d, read: read ?? null } as unknown as LabChart) : null), [d, read]);
-  const plot = useMemo(() => (read ? { label: LABEL[htf], bias: read.bias, range: read.range, fit } : undefined), [read, htf, fit]);
+  const digits = d?.digits ?? 5;
+  const plot = useMemo(() => (read ? { label: LABEL[htf], bias: read.bias, range: read.range, fit, digits } : undefined), [read, htf, fit, digits]);
   const layers = useMemo(() => ({ vwap: false, ...Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) }) as Layers, [off]);
   const trades = useMemo(() => (plotted ? { sym: plotted.sym, trades: plotted.trades } : null), [plotted]);
+  const sessions = useMemo(() => (sessionsOn && d && hasSessions(d.tf) ? sessionSpans(d.candles) : undefined), [sessionsOn, d]);
   const running = plotted?.trades.filter((t) => t.status !== "CLOSED").pop() ?? null;
   const row = b?.rows.find((r) => r.sym === sym);
   const now = running && tick ? liveNote(running, tick) : null;
@@ -132,6 +147,9 @@ export default function ForexIct() {
               {label}
             </Chip>
           ))}
+          <Chip selected={sessionsOn && hasSessions(tf)} disabled={!hasSessions(tf)} title={hasSessions(tf) ? sessionHours(Date.now() / 1000) : "Shown on candles up to 1 hour"} onClick={toggleSessions}>
+            Sessions
+          </Chip>
           <Chip selected={fit} title="Keep the nearest level above and below the price on the screen" onClick={() => setFit(!fit)}>
             Fit levels
           </Chip>
@@ -151,18 +169,33 @@ export default function ForexIct() {
           "Loading"
         )}
       </p>
+      {read && d ? <p className="mb-2 max-w-[110ch] text-body-sm">{reading(read, LABEL[htf], price ?? read.price, d.digits, when)}</p> : null}
       <div className={cn("ml relative", full ? "h-[max(320px,calc(100dvh-230px))]" : "h-[380px] md:h-[540px]")}>
         {data ? (
-          <SmartChart data={data} digits={d?.digits} layers={layers} all={false} trades={trades} hot={hot} live={bar} goTo={goTo} studies={NO_STUDIES} plot={plot} />
+          <SmartChart data={data} digits={d?.digits} layers={layers} all={false} trades={trades} hot={hot} live={bar} goTo={goTo} studies={NO_STUDIES} plot={plot} sessions={sessions} />
         ) : (
           <LabState label="Chart" error={chart.error} loading={chart.isPending} onRetry={() => void chart.refetch()} />
         )}
       </div>
+      <details className="mt-2 text-body-sm text-muted-foreground">
+        <summary className="w-fit cursor-pointer rounded-chip focus-visible:shadow-focus focus-visible:outline-none">What the labels mean</summary>
+        <dl className="mt-1 grid max-w-[110ch] gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+          {KEY.map(([k, text]) => (
+            <Fragment key={k}>
+              <dt className="font-semibold text-foreground">{k}</dt>
+              <dd>{text}</dd>
+            </Fragment>
+          ))}
+          <dt className="font-semibold text-foreground">Sessions</dt>
+          <dd>Shaded on candles up to 1 hour: {sessionHours(Date.now() / 1000)}. They follow New York&apos;s clock, so they move by an hour in summer.</dd>
+        </dl>
+      </details>
       {p.error && !plotted ? <LabState label="Levels" error={p.error} onRetry={() => void p.refetch()} /> : null}
       {running ? (
         <p className="mt-2 text-body-sm" role="status">
           {sideWord(running.side)} {running.p_in.toFixed(running.digits)} · {stateOf(running)} · stop {running.stop.toFixed(running.digits)}, half out {running.tp1.toFixed(running.digits)}, the rest {running.target.toFixed(running.digits)} ·{" "}
           {running.concepts.join(", ")}
+          {running.strength ? ` · ${running.strength.word}, ${running.lots ? `${num(running.lots)} lots` : "under 0.01 lots"} for $${running.strength.risk} at risk` : ""}
           {now ? (
             <>
               {" "}
@@ -211,7 +244,7 @@ export default function ForexIct() {
                 </DialogContent>
               </Dialog>
 
-              <Panel title="Pairs" note={b.last ? `Candles up to ${formatDateIST(new Date(b.last * 1000))}, ${time(b.last + 300)}${b.busy ? `. Copying new ones, ${b.done} of ${b.of}` : ""}` : undefined}>
+              <Panel title="Pairs" note={b.last ? `Candles up to ${formatDateIST(new Date(b.last * 1000))}, ${time(b.last + 300)}${b.busy ? (b.done < b.of ? `. Copying new ones, ${b.done} of ${b.of}` : ". Scanning the other pairs") : ""}` : undefined}>
                 <div className="mb-2">
                   <FxPick value={filter} onChange={setFilter} />
                 </div>
@@ -268,7 +301,7 @@ export default function ForexIct() {
                 {seen.length ? null : <p className="text-body-sm text-muted-foreground">No pair fits the search.</p>}
               </Panel>
 
-              <Panel title="Signals" note="New and running first, then the latest finished ones. Times in IST">
+              <Panel title="Signals" note="New and running first, favourites on top, then the latest finished ones. Times in IST">
                 {b.signals.length ? (
                   <ScrollRegion label="Signals" className="max-h-[480px] overflow-y-auto">
                     <Table>
@@ -283,7 +316,8 @@ export default function ForexIct() {
                           <TableHead className="px-3 text-right">Stop</TableHead>
                           <TableHead className="px-3 text-right">Half out</TableHead>
                           <TableHead className="px-3 text-right">Rest out</TableHead>
-                          <TableHead className="px-3 text-right">Lots for ${b.risk}</TableHead>
+                          <TableHead className="px-3">Strength</TableHead>
+                          <TableHead className="px-3 text-right">Lots</TableHead>
                           <TableHead className="px-3">
                             <span className="sr-only">Publish</span>
                           </TableHead>
@@ -312,7 +346,8 @@ export default function ForexIct() {
                               {s.target.toFixed(s.digits)}
                               <span className="block text-body-sm text-muted-foreground">{num(s.rr, 1)}R</span>
                             </TableCell>
-                            <TableCell className={cell}>{s.lots > 0 ? num(s.lots) : "under 0.01"}</TableCell>
+                            <TableCell className="whitespace-nowrap px-3">{s.strength ? <StrengthText s={s.strength} /> : num(null)}</TableCell>
+                            <TableCell className={cell}>{s.strength ? <LotsText lots={s.lots ?? 0} s={s.strength} /> : num(null)}</TableCell>
                             <TableCell className="px-3 text-right">{s.status === "CLOSED" ? null : <PublishButton compact title={`${s.sym}: ${LABEL[htf]} ICT signal`} text={message(s)} />}</TableCell>
                           </TableRow>
                         ))}
@@ -322,6 +357,7 @@ export default function ForexIct() {
                 ) : (
                   <p className="text-body-sm text-muted-foreground">No signal in the saved candles.</p>
                 )}
+                <StrengthNote risk={b.risk} />
               </Panel>
 
               <Panel title="How these signals did" note={b.from ? `${LABEL[htf]} levels, ${b.rows.length} pairs since ${formatDateIST(new Date(b.from * 1000))}, recorded spread paid` : undefined}>

@@ -4,6 +4,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
 import { PROBLEMS, verdict } from "@/components/desk/record";
+import { FavStar } from "@/components/desk/FxPick";
+import { LotsText, StrengthNote, StrengthText } from "@/components/desk/SizeCells";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { num, toneOf } from "@/components/stockScan/format";
 import { Disclaimer } from "@/components/stockScan/parts";
@@ -26,6 +28,7 @@ const message = (s: PlayIdea) =>
   [
     `${s.side > 0 ? "Buy" : "Sell"}${s.order === "limit" ? " limit" : ""} ${s.entry.toFixed(s.digits)}, stop ${s.stop.toFixed(s.digits)} (${num(s.pips, 1)} pips)`,
     `Half out at ${s.tp1.toFixed(s.digits)}, the rest at ${s.tp2.toFixed(s.digits)} (${num(s.rr, 1)}R)`,
+    `${s.strength.word} signal: ${s.lots > 0 ? `${num(s.lots)} lots risk` : "even 0.01 lots risk more than"} $${s.strength.risk}`,
     `Why: ${s.why}`,
     ...(s.news ? [`Stand aside: US news at ${formatTimeIST(s.news.at)} (${s.news.title})`] : []),
   ].join("\n");
@@ -77,7 +80,8 @@ export default function ForexPlaybook() {
                       <TableHead className="px-3 text-right">Stop</TableHead>
                       <TableHead className="px-3 text-right">Half out</TableHead>
                       <TableHead className="px-3 text-right">Rest out</TableHead>
-                      <TableHead className="px-3 text-right">Lots for ${d.risk}</TableHead>
+                      <TableHead className="px-3">Strength</TableHead>
+                      <TableHead className="px-3 text-right">Lots</TableHead>
                       <TableHead className="px-3">
                         <span className="sr-only">Publish</span>
                       </TableHead>
@@ -87,7 +91,7 @@ export default function ForexPlaybook() {
                     {d.ready.map((s) => (
                       <TableRow key={`${s.sym}-${s.strat}-${s.side}-${s.at}`}>
                         <TableCell className="whitespace-nowrap px-3">
-                          {pair(s.sym, s.strat)} {side(s.side)}
+                          <FavStar sym={s.sym} /> {pair(s.sym, s.strat)} {side(s.side)}
                         </TableCell>
                         <TableCell className="min-w-56 whitespace-normal px-3 text-body-sm">
                           <b>{s.strat}</b>
@@ -112,7 +116,12 @@ export default function ForexPlaybook() {
                           {s.tp2.toFixed(s.digits)}
                           <span className="block text-body-sm text-muted-foreground">{num(s.rr, 1)}R</span>
                         </TableCell>
-                        <TableCell className={cell}>{s.lots > 0 ? num(s.lots) : "under 0.01"}</TableCell>
+                        <TableCell className="whitespace-nowrap px-3">
+                          <StrengthText s={s.strength} />
+                        </TableCell>
+                        <TableCell className={cell}>
+                          <LotsText lots={s.lots} s={s.strength} />
+                        </TableCell>
                         <TableCell className="px-3 text-right">
                           <PublishButton compact title={`${s.sym}: ${s.strat}`} text={message(s)} />
                         </TableCell>
@@ -127,6 +136,7 @@ export default function ForexPlaybook() {
             <p className="mt-2 text-body-sm text-muted-foreground">
               New ones go to Telegram while the app runs and MetaTrader is open; <TextLink to="/alerts?tab=notifications">choose the bot in Alerts</TextLink>. Take one trade per session and never widen the stop.
             </p>
+            <StrengthNote risk={d.risk} />
           </Panel>
           {d.forming.length ? (
             <Panel title="Still forming" note="Nothing to trade yet">

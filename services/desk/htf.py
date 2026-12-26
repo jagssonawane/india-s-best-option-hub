@@ -3,7 +3,6 @@ Everything is read from closed 5-minute candles, so the levels do not depend on 
 Rules are written for buying; for selling the chart is turned upside down, as in the playbook, whose building blocks these are."""
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -17,6 +16,7 @@ NAMES = {"ob": "Order block", "fvg": "Fair value gap", "sweep": "Liquidity sweep
 LIFE = 120              # larger candles a level stays of use, and after which an open trade is closed
 WAIT = 2                # larger candles to wait for the confirmation after a touch
 SHOWN = 40              # signals of the page's list
+CHEAP = 0.1             # spread as a share of the risk: the one thing that told better past signals from worse ones
 _scan, _lock = {}, threading.Lock()
 
 
@@ -130,10 +130,8 @@ def _breaks(x, k):
         if s["ago"][j] or not s["trend"][j]:
             continue
         up = s["trend"][j] > 0
-        level, a = (s["hi"][j - 1], k["h"]) if up else (s["lo"][j - 1], k["l"])
-        i = np.nonzero(a[:j] == level)[0]
-        if len(i):
-            out.append({"type": "BOS" if s["bos"][j] else "CHoCH", "dir": "bull" if up else "bear", "level": level, "from": int(x["t"][k["first"][i[-1]]]), "time": int(x["t"][k["first"][j]])})
+        i = s["of"][j]
+        out.append({"type": "BOS" if s["bos"][j] else "CHoCH", "dir": "bull" if up else "bear", "level": k["h" if up else "l"][i], "from": int(x["t"][k["first"][i]]), "time": int(x["t"][k["first"][j]])})
     return out
 
 
@@ -151,20 +149,28 @@ def _read(sym, x, tf, up, down):
     n = int(d["done"][-1])
     week = pd.Index(pd.to_datetime(x["wall"][d["first"]] * 60, unit="s")).to_period("W-SAT")
     old = week[:n] == week[-1] - 1
-    levels = [("PDH", d["h"][n - 1]), ("PDL", d["l"][n - 1])] if n else []
+    def ends(names, a, b):
+        """The high and low of 5-minute candles a to b, each with the time of its candle."""
+        i, j = a + int(np.argmax(x["h"][a:b + 1])), a + int(np.argmin(x["l"][a:b + 1]))
+        return [(names[0], x["h"][i], int(x["t"][i])), (names[1], x["l"][j], int(x["t"][j]))]
+    levels = ends(("PDH", "PDL"), d["first"][n - 1], d["last"][n - 1]) if n else []
     if old.any():
-        levels += [("PWH", d["h"][:n][old].max()), ("PWL", d["l"][:n][old].min())]
-    near = lambda s, side: sorted((side * z["price"] for z in s["rest"]), key=lambda v: abs(v - price))[:2]
-    levels += [(f"{label} high", v) for v in near(down, -1)] + [(f"{label} low", v) for v in near(up, 1)]
+        days = np.nonzero(old)[0]
+        levels += ends(("PWH", "PWL"), d["first"][days[0]], d["last"][days[-1]])
+    near = lambda s, side: sorted(((side * z["price"], z["time"]) for z in s["rest"]), key=lambda v: abs(v[0] - price))[:2]
+    levels += [(f"{label} high", *v) for v in near(down, -1)] + [(f"{label} low", *v) for v in near(up, 1)]
     named = {}
-    for a, v in levels:                          # one price with two names is one line
-        if a not in named.setdefault(r(v), []):
-            named[r(v)].append(a)
+    for a, v, at in levels:                      # one price with two names is one line
+        l = named.setdefault(r(v), {"names": [], "time": at})
+        l["time"] = min(l["time"], at)
+        if a not in l["names"]:
+            l["names"].append(a)
     lo, hi = up["lo"], up["hi"]
+    since = lambda a, v: int(x["t"][k["first"][np.nonzero(k[a] == v)[0][-1]]])
     ev = _breaks(x, k)
     return {"bias": up["trend"], "price": r(price),
-            "liquidity": {"levels": [{"label": ", ".join(a), "price": v} for v, a in named.items()]},
-            "range": {"lo": r(lo), "hi": r(hi)} if hi > lo else None,
+            "liquidity": {"levels": [{"label": ", ".join(a["names"]), "price": v, "time": a["time"]} for v, a in named.items()]},
+            "range": {"lo": r(lo), "hi": r(hi), "time": min(since("l", lo), since("h", hi))} if hi > lo else None,
             "chart": {"obs": zones["ob"], "fvgs": zones["fvg"], "events": [{**e, "level": r(e["level"])} for e in ev[-12:]], "vwap": []}}
 
 
@@ -176,7 +182,7 @@ def _signal(sym, x, side, tf, t):
     stop = e - f["r"] if "r" in f else o["stop"]
     out = {"sym": sym, "digits": fx.digits(sym), "side": side, "status": {"PENDING": "SIGNAL"}.get(f["status"], f["status"]), "concepts": [NAMES[a] for a in kinds], "session": window,
            "at": int(x["t"][o["at"]]) + 300, "t_in": int(x["t"][f["in"]] if "in" in f else x["t"][o["at"]]), "p_in": p(e), "stop": p(stop), "tp1": p(e + (e - stop)), "target": p(o["tp2"]),
-           "rr": round(float((o["tp2"] - e) / (e - stop)), 1), "pips": round(float((e - stop) / fx.pip(sym)), 1), "lots": play.lots_for(sym, e - stop), "half": bool(f.get("half")), "R": round(float(f["R"]), 2) if "R" in f else None}
+           "rr": round(float((o["tp2"] - e) / (e - stop)), 1), "pips": round(float((e - stop) / fx.pip(sym)), 1), "cheap": bool(x["sp"][o["at"]] <= CHEAP * (e - stop)), "half": bool(f.get("half")), "R": round(float(f["R"]), 2) if "R" in f else None}
     if f["status"] == "CLOSED":
         out.update(t_out=int(x["t"][f["out"]]), p_out=p(f["px"]), how=f["how"])
     return out
@@ -207,26 +213,28 @@ def record(trades):
 
 def _rows():
     """The newest scan at once; new candles are fetched behind it, so asking again a little later gives them."""
-    busy, syms = play.update(), play.have()
-    key = play.stamp(syms)
-    with _lock:
-        if not busy and syms and _scan.get("key") != key:        # a running copy may have written half a line
-            with ProcessPoolExecutor(4) as ex:
-                rows = list(ex.map(of_pair, syms, chunksize=2))
-            _scan.update(key=key, rows={r["sym"]: r for r in rows})
-    return busy, _scan.get("rows", {})
+    busy, rows = play.rescan(_scan, _lock, of_pair)
+    return busy, {r["sym"]: r for r in rows}
+
+
+def _sized(rows, tf):
+    """Gives a signal that can still be traded its strength, from the finished ones with a spread like its own, and its lots."""
+    ts = [t for r in rows.values() for t in r[tf]["trades"]]
+    grade = {c: play.strength(record([t for t in ts if t["cheap"] == c])) for c in (True, False)}
+    return lambda t: t if t["status"] == "CLOSED" else {**t, "strength": grade[t["cheap"]], "lots": play.lots_for(t["sym"], abs(t["p_in"] - t["stop"]), grade[t["cheap"]]["risk"])}
 
 
 def board(tf):
     busy, rows = _rows()
-    trades = [t for r in rows.values() for t in r[tf]["trades"]]
+    sized, first = _sized(rows, tf), fx.favourites() or []
+    trades = [sized(t) for r in rows.values() for t in r[tf]["trades"]]
     rank = {"SIGNAL": 0, "OPEN": 1, "CLOSED": 2}
     return {"tf": tf, "confirm": TFS[tf][2], "busy": busy, "done": play.STATE["done"], "of": len(play.SYMS), "problem": play.STATE["problem"], "risk": play.RISK, "last": max((r["last"] for r in rows.values()), default=None),
             "from": min((int(t["at"]) for t in trades), default=None),
             "rows": [{"sym": s, "group": fx.BY_SYM[s]["group"], "digits": fx.digits(s), "price": r[tf]["read"]["price"], "bias": r[tf]["read"]["bias"], "event": r[tf]["event"], "zone": r[tf]["zone"],
                       "wait": r[tf]["wait"] if r[tf]["wait"] and r[tf]["wait"]["ends"] > time.time() else None,
-                      "signal": next((t for t in reversed(r[tf]["trades"]) if t["status"] != "CLOSED"), None)} for s, r in rows.items()],
-            "signals": sorted(trades, key=lambda t: (rank[t["status"]], -t["at"]))[:SHOWN],
+                      "signal": next((sized(t) for t in reversed(r[tf]["trades"]) if t["status"] != "CLOSED"), None)} for s, r in rows.items()],
+            "signals": sorted(trades, key=lambda t: (rank[t["status"]], t["sym"] not in first, -t["at"]))[:SHOWN],
             "record": [{"name": n, **record([t for t in trades if n == "All signals" or n in t["concepts"]])} for n in ("All signals", *NAMES.values())]}
 
 
@@ -234,4 +242,4 @@ def plot(sym, tf):
     _, rows = _rows()
     if sym not in rows:
         raise RuntimeError("The ICT tracker covers the 30 major, cross and metal pairs only" if sym not in play.SYMS else "No 5-minute candles of this pair yet")
-    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "read": rows[sym][tf]["read"], "trades": rows[sym][tf]["trades"]}
+    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "read": rows[sym][tf]["read"], "trades": [*map(_sized(rows, tf), rows[sym][tf]["trades"])]}

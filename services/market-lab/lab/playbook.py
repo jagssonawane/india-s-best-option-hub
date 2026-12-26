@@ -33,37 +33,41 @@ def _candles(x, size):
 
 def _structure(k):
     """After each candle: trend, whether the last break went with it (BOS) or against it (CHoCH), the low and high of the swing
-    range, and candles since the break. A swing needs one lower high or higher low on each side; only closes break it."""
+    range, candles since the break and the candle whose high or low it broke. A swing needs one lower high or higher low on each
+    side; only closes break it, so a wick through a swing neither breaks it nor takes its place until price turns again."""
     h, l, c = k["h"], k["l"], k["c"]
     n = len(c)
-    out = {a: np.full(n, v) for a, v in (("trend", 0), ("bos", False), ("lo", np.nan), ("hi", np.nan), ("ago", 0))}
-    t, bos, brk = 0, False, 0
+    out = {a: np.full(n, v) for a, v in (("trend", 0), ("bos", False), ("lo", np.nan), ("hi", np.nan), ("ago", 0), ("of", -1))}
+    t, bos, brk, of = 0, False, 0, -1
     hi = lo = 0                                  # candles that hold the range's high and low
+    top = floor = None                           # the high and low from which price has turned: a close past them is a BOS
     breaks = []                                  # (candle, broken high's candle, low's candle) of each break upwards with the trend
     for j in range(1, n):
-        if t >= 0 and c[j] > h[hi] and _turned(-l, hi, j):
-            low = hi + int(np.argmin(l[hi:j + 1]))
-            breaks.append((j, hi, low))
-            t, bos, brk, lo, hi = 1, True, j, low, j
-        elif t <= 0 and c[j] < l[lo] and _turned(h, lo, j):
-            t, bos, brk, hi, lo = -1, True, j, lo + int(np.argmax(h[lo:j + 1])), j
+        if j - 1 > hi and l[j - 1] < l[j - 2] and l[j - 1] <= l[j]:
+            top = hi
+        if j - 1 > lo and h[j - 1] > h[j - 2] and h[j - 1] >= h[j]:
+            floor = lo
+        was = brk
+        if t >= 0 and top is not None and c[j] > h[top]:
+            low = top + int(np.argmin(l[top:j + 1]))
+            breaks.append((j, top, low))
+            t, bos, brk, of, lo, hi = 1, True, j, top, low, top + int(np.argmax(h[top:j + 1]))
+        elif t <= 0 and floor is not None and c[j] < l[floor]:
+            t, bos, brk, of, hi, lo = -1, True, j, floor, floor + int(np.argmax(h[floor:j + 1])), floor + int(np.argmin(l[floor:j + 1]))
         elif t == 1 and c[j] < l[lo]:
-            t, bos, brk, lo = -1, False, j, j
+            t, bos, brk, of, lo = -1, False, j, lo, j
         elif t == -1 and c[j] > h[hi]:
-            t, bos, brk, hi = 1, False, j, j
+            t, bos, brk, of, hi = 1, False, j, hi, j
+        if brk != was:
+            top = floor = None
         if h[j] > h[hi] and t >= 0:
             hi = j
         if l[j] < l[lo] and t <= 0:
             lo = j
-        for a, v in (("trend", t), ("bos", bos), ("lo", l[lo]), ("hi", h[hi]), ("ago", j - brk)):
+        for a, v in (("trend", t), ("bos", bos), ("lo", l[lo]), ("hi", h[hi]), ("ago", j - brk), ("of", of)):
             out[a][j] = v
     out["breaks"] = breaks
     return out
-
-
-def _turned(a, i, j):
-    """A swing high of `a` lies strictly between candles i and j."""
-    return j - i >= 2 and bool(np.any((a[i + 1:j] > a[i:j - 1]) & (a[i + 1:j] >= a[i + 2:j + 1])))
 
 
 def _swing_highs(h):

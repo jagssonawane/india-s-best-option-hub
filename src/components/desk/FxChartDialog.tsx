@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { useDesk, type FxChartTf, type FxTrades } from "@/lib/desk/api";
 import { CHART_TFS, OLD, clock, useFxChart, when } from "./useFxChart";
 import type { LabChart, Trade, TradesAnswer } from "@/lib/swing/api";
+import { hasSessions, sessionHours, sessionSpans, useSessions } from "@/lib/desk/sessions";
 import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
   const [tf, setTf] = useState<FxChartTf | "1d">("60m");
   const [strat, setStrat] = useState("");
   const [studies, toggleStudy] = useStudies();
+  const [sessionsOn, toggleSessions] = useSessions();
   const [full, setFull] = useState(false);
   const [off, setOff] = useState<Layer[]>([]);
   const [hot, setHot] = useState<Trade | null>(null);
@@ -53,6 +55,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
   const { q, d, tick, bar, price, moving, every } = useFxChart(sym, tf);
   const t = useDesk<FxTrades>("fx/trades", { sym, tf, strat }, { enabled: !!sym && !!strat && tf !== "1d", every });
   const layers = useMemo(() => Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) as Layers, [off]);
+  const sessions = useMemo(() => (sessionsOn && d && hasSessions(d.tf) ? sessionSpans(d.candles) : undefined), [sessionsOn, d]);
   const trades = strat && tf !== "1d" ? t.data : undefined;
   const s = trades?.summary;
   const first = d?.candles[0]?.time ?? 0;
@@ -104,6 +107,9 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
                   {label}
                 </button>
               ))}
+              <button type="button" className={cn("btn", sessionsOn && hasSessions(tf) && "on")} aria-pressed={sessionsOn && hasSessions(tf)} disabled={!hasSessions(tf)} title={hasSessions(tf) ? sessionHours(Date.now() / 1000) : "Shown on candles up to 1 hour"} onClick={toggleSessions}>
+                Sessions
+              </button>
             </div>
             <div className="grp" role="group" aria-label="Indicators">
               {STUDIES.filter((s) => s.key !== "vwap").map((s) => (
@@ -130,7 +136,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
             <div style={{ minWidth: 0 }}>
               <div className="mcw">
                 {d ? (
-                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} />
+                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} sessions={sessions} />
                 ) : (
                   <div className="wait">
                     <LabState label="Chart" error={q.error} loading={q.isPending} onRetry={() => void q.refetch()} />

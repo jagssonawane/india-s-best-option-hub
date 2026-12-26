@@ -322,6 +322,14 @@ export interface IctAnswer {
   setups: { sym: string; tf: string; at: number; concepts: string[]; entry: number; stop: number; target: number; digits: number }[];
 }
 /** A trade idea of the playbook on the last closed 5-minute candle. */
+/** What trades like a signal earned so far, and the dollars a new one may therefore risk. */
+export interface FxStrength {
+  word: "Strong" | "Medium" | "Weak";
+  risk: number;
+  n: number;
+  /** Null when there are too few. */
+  avgR: number | null;
+}
 export interface PlayIdea {
   sym: string;
   strat: string;
@@ -335,7 +343,8 @@ export interface PlayIdea {
   tp2: number;
   rr: number;
   pips: number;
-  /** For `risk` dollars between entry and stop. */
+  strength: FxStrength;
+  /** For the dollars its strength allows between entry and stop. */
   lots: number;
   /** When a waiting limit order is cancelled. */
   ends: number | null;
@@ -379,7 +388,9 @@ export interface HtfSignal extends Trade {
   target: number;
   rr: number;
   pips: number;
-  lots: number;
+  /** Both only while it can be traded or runs. */
+  strength?: FxStrength;
+  lots?: number;
   half: boolean;
   R?: number;
   how?: "stop" | "target" | "time";
@@ -416,7 +427,7 @@ export interface HtfPlot {
   sym: string;
   tf: HtfTf;
   last: number;
-  read: Pick<Read, "price" | "liquidity" | "chart"> & { bias: 1 | 0 | -1; range: { lo: number; hi: number } | null };
+  read: Pick<Read, "price" | "liquidity" | "chart"> & { bias: 1 | 0 | -1; range: { lo: number; hi: number; time?: number } | null };
   trades: HtfSignal[];
 }
 export type SectorReturns = Record<string, number | null>;
@@ -432,13 +443,16 @@ export interface SectorTable {
   meta: LabMeta;
 }
 
-/** Save or remove one of the user's own strategies; answers with the whole list. */
-export async function saveStrategy(body: StrategyDraft | { remove: string }): Promise<StrategyBook> {
-  const res = await fetch(`${PROXY_BASE}/api/desk/strategies`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "omit" });
-  const answer = (await res.json().catch(() => null)) as { data: StrategyBook | null; meta?: { reason?: string }; error?: string } | null;
+async function deskPost<T>(route: string, body: unknown): Promise<T> {
+  const res = await fetch(`${PROXY_BASE}/api/desk/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "omit" });
+  const answer = (await res.json().catch(() => null)) as { data: T | null; meta?: { reason?: string }; error?: string } | null;
   if (!answer?.data) throw new Error(answer?.meta?.reason ?? answer?.error ?? "The desk service did not answer");
   return answer.data;
 }
+
+/** Save or remove one of the user's own strategies; answers with the whole list. */
+export const saveStrategy = (body: StrategyDraft | { remove: string }) => deskPost<StrategyBook>("strategies", body);
+export const saveFavourites = (list: string[]) => deskPost<{ list: string[] }>("fx/favourites", { list });
 
 export async function deskGet<T>(route: string, params?: Record<string, string | undefined>, signal?: AbortSignal): Promise<T> {
   const { data, meta } = await proxyGet<T>(`/api/desk/${route}`, params, { signal, timeoutMs: 105_000 });

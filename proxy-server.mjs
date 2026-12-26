@@ -4799,7 +4799,7 @@ export const server = http.createServer(async (req, res) => {
   if (path.startsWith("/api/x/engine/")) return handleEngineHttp(req, res, path.slice("/api/x/engine/".length), params, origin);
   if (path === "/api/x/recorder/config") return handleRecorderConfigHttp(req, res, origin);
   if (isSessionLogin && req.method !== "POST") return send(res, 405, { error: "Method not allowed", reason: "Use POST with a JSON body" }, { Allow: "POST" });
-  if (req.method === "POST" && !isTradePost && !isSessionLogin && path !== "/api/desk/strategies") return send(res, 405, { error: "Method not allowed" });
+  if (req.method === "POST" && !isTradePost && !isSessionLogin && path !== "/api/desk/strategies" && path !== "/api/desk/fx/favourites") return send(res, 405, { error: "Method not allowed" });
   if (req.method === "GET" && isTradePost) return send(res, 405, { error: "Method not allowed", reason: "Use POST with a JSON body" }, { Allow: "POST" });
 
   try {

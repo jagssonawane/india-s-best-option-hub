@@ -809,8 +809,8 @@ export function createEngine({
     const fired = [];
     try {
       const got = await getPlaybook();
-      if (got.busy) return { ran: false, reason: "copying" }; // the candles arrive meanwhile: asked again on the next round
-      Object.assign(runtime.playbook, { slot, at: t, checked: got.checked, error: got.problem ? (PLAYBOOK_PROBLEMS[got.problem] ?? got.problem) : null });
+      // While candles arrive, the favourites are ready first: they are announced now and the rest is asked for on the next round.
+      if (!got.busy) Object.assign(runtime.playbook, { slot, at: t, checked: got.checked, error: got.problem ? (PLAYBOOK_PROBLEMS[got.problem] ?? got.problem) : null });
       const key = (s) => `${s.sym}:${s.strat}:${s.side}:${s.at}`;
       const fresh = got.ready.filter((s) => t / 1000 - s.at < PLAYBOOK_MAX_AGE_SEC && !state.playbook.includes(key(s)));
       if (fresh.length) {
@@ -818,7 +818,7 @@ export function createEngine({
         persist();
       }
       for (const s of fresh) fired.push(...(await announce(key(s), ["playbook", `${s.sym} ${s.side > 0 ? "buy" : "sell"}, ${s.strat}`, playbookText(s), s.sym, s.side > 0 ? "bullish" : "bearish"])));
-      return { ran: true, fired };
+      return got.busy ? { ran: false, reason: "copying", fired } : { ran: true, fired };
     } catch (e) {
       Object.assign(runtime.playbook, { slot, at: t, error: String(e?.message || e).slice(0, 160) });
       return { ran: false, reason: "error" };

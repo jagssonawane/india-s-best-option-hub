@@ -198,7 +198,7 @@ export function playbookText(s) {
     `${side} ${s.order === "limit" ? `limit ${p(s.entry)}${s.ends ? `, cancel at ${time(s.ends * 1000)}` : ", filled already"}` : `now, near ${p(s.entry)}`}`,
     `Stop ${p(s.stop)} (${s.pips} pips)`,
     `Half out at ${p(s.tp1)}, the rest at ${p(s.tp2)} (${s.rr}R)`,
-    s.lots > 0 ? `${s.lots.toFixed(2)} lots risk $100` : "Even 0.01 lots risk more than $100",
+    `${s.strength.word} signal: ${s.lots > 0 ? `${s.lots.toFixed(2)} lots risk $${s.strength.risk}` : `even 0.01 lots risk more than $${s.strength.risk}`}`,
     `Why: ${s.why}`,
     ...(past ? [past.avgR === null ? `Record: only ${past.n} past trades, too few to judge` : `Record: ${past.n} past trades, ${past.win}% won, average ${past.avgR > 0 ? "+" : ""}${past.avgR}R`] : []),
     ...(s.news ? [`Stand aside: US news at ${time(s.news.at)} (${s.news.title})`] : []),

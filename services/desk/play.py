@@ -14,10 +14,11 @@ from lab import playbook as P
 DIR = "play"
 SYMS = [p["sym"] for p in fx.PAIRS if p["group"] != "Exotic"]         # the spread of exotic pairs is wider than most of these stops
 RECENT = 20_000         # 5-minute candles the live scan reads: three months, enough for the daily structure
-RISK = 100              # dollars, for the lot size of a suggestion
+RISK = 100              # dollars, the most a suggestion risks
+SHARE = {"Strong": 1, "Medium": 0.5, "Weak": 0.25}        # part of RISK by strength
 NAMES = list(P.SETUPS)
-STATE = {"running": False, "problem": None, "done": 0, "at": None}
-_lock, _scan_lock, _live = threading.Lock(), threading.Lock(), {}
+STATE = {"running": False, "problem": None, "done": 0, "at": None, "copied": set()}
+_lock, _scan_lock, _live = threading.Lock(), threading.Lock(), {}         # _live: pair -> (time of its file, its scan)
 
 
 def path(sym):
@@ -26,6 +27,12 @@ def path(sym):
 
 def have():
     return [s for s in SYMS if path(s).exists()]
+
+
+def order():
+    """Every pair, the user's favourites first."""
+    first = fx.favourites() or []
+    return sorted(SYMS, key=lambda s: s not in first)
 
 
 def stamp(syms):
@@ -72,10 +79,18 @@ def trades(sym, name, full=True, only=0, spread=None):
     return sorted(out, key=lambda t: t["t_in"])
 
 
-def lots_for(sym, risk_price):
-    """Lots at which `risk_price` between entry and stop loses RISK dollars, rounded down to 0.01."""
+def strength(past):
+    """How trades like this one ended, after costs, decides what a new one may risk. It never risks more than RISK. (A count of
+    agreeing reasons was tried first: on 3,097 past trades, more of them did not mean better results.)"""
+    avg, err = past["summary"]["avgR"], past["err"]
+    word = "Weak" if avg is None or err is None or avg <= 0 else "Strong" if avg - 2 * err > 0 else "Medium"
+    return {"word": word, "risk": RISK * SHARE[word], "n": past["summary"]["n"], "avgR": avg}
+
+
+def lots_for(sym, risk_price, risk):
+    """Lots at which `risk_price` between entry and stop loses `risk` dollars, rounded down to 0.01."""
     each = risk_price * fx.contract(sym) * fx.usd_rate(sym)(time.time())
-    return float(np.floor(RISK / each * 100) / 100) if each > 0 else 0.0
+    return float(np.floor(risk / each * 100) / 100) if each > 0 else 0.0
 
 
 FLIP = {"low": "high", "lows": "highs", "above": "below", "fall": "rise"}
@@ -103,7 +118,7 @@ def scan_pair(sym):
                 e = f.get("fill", o["entry"])
                 p = lambda v: round(side * v, dg)
                 ready.append({"sym": sym, "strat": name, "side": side, "status": f["status"], "at": int(x["t"][o["at"]]) + 300, "order": "limit" if o["limit"] else "market", "entry": p(e), "stop": p(o["stop"]),
-                              "tp1": p(o["tp1"]), "tp2": p(o["tp2"]), "rr": round((o["tp2"] - e) / (e - o["stop"]), 1), "pips": round((e - o["stop"]) / fx.pip(sym), 1), "lots": lots_for(sym, e - o["stop"]),
+                              "tp1": p(o["tp1"]), "tp2": p(o["tp2"]), "rr": round((o["tp2"] - e) / (e - o["stop"]), 1), "pips": round((e - o["stop"]) / fx.pip(sym), 1),
                               "ends": o["ends"] if o["limit"] and f["status"] == "PENDING" else None, "why": words(o["why"], side), "half": bool(f.get("half")), "R": round(f["R"], 2) if "R" in f else None, "digits": dg})
             if x["forming"] and not any(f["status"] != "CLOSED" for _, f in got):
                 w = max(x["forming"], key=lambda w: w["i"])
@@ -115,9 +130,10 @@ def _update():
     """New candles of every pair, from a MetaTrader that is already open."""
     try:
         problem = None
-        for i, s in enumerate(SYMS):
+        for i, s in enumerate(order()):
             why = fx.ask(s, "5m", "history")[1]
             STATE["done"] = i + 1
+            STATE["copied"].add(s)
             if why in ("mt5-closed", "mt5-not-set-up", fx.NO_BRIDGE):
                 problem = why
                 break
@@ -131,26 +147,43 @@ def update():
     """Starts a copy unless one runs or one was started since the newest candle closed."""
     with _lock:
         if not STATE["running"] and (STATE["at"] or 0) // 300 < (time.time() - 5) // 300:
-            STATE.update(running=True, done=0, at=time.time())     # a pair that failed is asked again after the next candle
+            STATE.update(running=True, done=0, at=time.time(), copied=set())     # a pair that failed is asked again after the next candle
             threading.Thread(target=_update, daemon=True).start()
     return STATE["running"]
 
 
+def rescan(cache, lock, scan):
+    """Scans the pairs with new candles, favourites in a round of their own: they are answered at once, even while the others are
+    still being copied, and the next question brings the rest. (more to come, scans of all pairs so far, favourites first)"""
+    update()
+    with lock:
+        first, done = fx.favourites() or [], set(have())
+        syms = [s for s in order() if s in done]
+        files = dict(zip(syms, stamp(syms)))
+        old = [s for s in syms if s not in cache or cache[s][0] != files[s]]
+        busy = STATE["running"]
+        now = [s for s in old if s in first and (not busy or s in STATE["copied"])]
+        now = now or ([] if busy else old)       # a running copy may have written half a line
+        if now:
+            with ProcessPoolExecutor(min(4, len(now))) as ex:
+                for s, r in zip(now, ex.map(scan, now, chunksize=2 if len(now) > 8 else 1)):
+                    cache[s] = (files[s], r)
+        return busy or len(now) < len(old), [cache[s][1] for s in syms if s in cache]
+
+
 def setups():
     """The newest answer at once; new candles are fetched behind it, so asking again a little later gives them."""
-    busy = update()
-    syms = have()
-    key = stamp(syms)
-    with _scan_lock:
-        if not busy and syms and _live.get("key") != key:
-            with ProcessPoolExecutor(4) as ex:
-                rows = list(ex.map(scan_pair, syms, chunksize=2))
-            _live.update(key=key, rows=rows)
-    rows, now = _live.get("rows", []), time.time()
+    busy, rows = rescan(_live, _scan_lock, scan_pair)
+    now, first = time.time(), fx.favourites() or []
     waits = lambda s: not s["ends"] or s["ends"] > now
-    past = {r["strat"]: {**r["summary"], "err": r["err"]} for r in table()["rows"]} if any(r["ready"] for r in rows) else {}
+    past = {r["strat"]: r for r in table()["rows"]} if any(r["ready"] for r in rows) else {}
+
+    def sized(s):
+        r = past[s["strat"]]
+        k = strength(r)
+        return {**s, "past": {**r["summary"], "err": r["err"]}, "strength": k, "lots": lots_for(s["sym"], abs(s["entry"] - s["stop"]), k["risk"])}
     return {"busy": busy, "done": STATE["done"], "of": len(SYMS), "problem": STATE["problem"], "checked": len(rows), "last": max((r["last"] for r in rows), default=None), "risk": RISK,
-            "ready": sorted(({**s, "past": past.get(s["strat"])} for r in rows for s in r["ready"] if waits(s)), key=lambda s: -s["at"]),
+            "ready": sorted((sized(s) for r in rows for s in r["ready"] if waits(s)), key=lambda s: (s["sym"] not in first, -s["at"])),
             "forming": sorted((s for r in rows for s in r["forming"] if waits(s)), key=lambda s: -s["at"]),
             "states": {r["sym"]: r["state"] for r in rows}}
 

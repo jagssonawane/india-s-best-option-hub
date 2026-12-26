@@ -35,6 +35,18 @@ export function breakLines(candles: readonly Candle[], events: NonNullable<LabCh
   });
 }
 
+/** The index of the candle a time falls in; the first candle for an earlier time. Brokers open some candles late, so times rarely match exactly. */
+export function candleAt(candles: readonly Pick<Candle, "time">[], t: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (candles[mid].time <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 /** Labels in one column, in price order, each at its price or as near as its neighbours allow. Prices off the pane get none. */
 export function stackTags(tags: readonly Tag[], height: number, gap: number): (Tag & { at: number })[] {
   const out = tags

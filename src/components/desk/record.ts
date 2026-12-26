@@ -1,5 +1,5 @@
 /** Words shared by the pages that test ICT and SMC rules on the 5-minute candles. */
-import type { FxPast, HtfSignal } from "@/lib/desk/api";
+import type { FxPast, HtfPlot, HtfSignal } from "@/lib/desk/api";
 
 export const PROBLEMS: Record<string, string> = {
   "mt5-bridge-off": "The MetaTrader daemon does not answer, so nothing new is found. Run “npm run desk:bridge” once on this computer.",
@@ -30,4 +30,18 @@ export function liveNote(s: HtfSignal, tick: { bid: number; ask: number }): { r:
   const r = ((out - s.p_in) * s.side) / Math.abs(s.p_in - s.stop);
   const past = (level: number) => (out - level) * s.side >= 0;
   return { r, note: !((out - s.stop) * s.side > 0) ? "Price is at the stop" : past(s.target) ? "Price is at the last exit" : past(s.tp1) && !s.half ? "Price is at the first exit" : null };
+}
+
+/** The levels of the larger timeframe in words: its trend, where the price stands in its swing, and where the better entries are. */
+export function reading(read: HtfPlot["read"], label: string, price: number, digits: number, when: (t: number) => string): string {
+  if (!read.bias) return `${label} has no trend yet.`;
+  const up = read.bias > 0;
+  const last = read.chart.events?.at(-1);
+  const trend = `${label} trend is ${up ? "up" : "down"}${last ? `: the last break was a ${last.dir === "bull" ? "bullish" : "bearish"} ${last.type} of ${last.level.toFixed(digits)} on ${when(last.time)}` : ""}.`;
+  if (!read.range) return trend;
+  const { lo, hi } = read.range;
+  const part = (p: number) => (up ? hi - p * (hi - lo) : lo + p * (hi - lo)).toFixed(digits);
+  const place = price > hi ? "above" : price < lo ? "below" : price > (lo + hi) / 2 ? "in the upper half (premium) of" : "in the lower half (discount) of";
+  const ote = up ? `${part(0.79)} to ${part(0.62)}` : `${part(0.62)} to ${part(0.79)}`;
+  return `${trend} Price is ${place} its swing from ${lo.toFixed(digits)} to ${hi.toFixed(digits)}. ${up ? "Buys fit in the lower" : "Sells fit in the upper"} half, best from ${ote} (OTE).`;
 }

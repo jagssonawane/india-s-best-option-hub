@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: forex favourites and signal strength
+
+- Favourite pairs are saved by the desk service (`services/desk/data/fx/favourites.json`), so they outlast browser data and are the same
+  in every browser. They are copied, scanned, listed and announced before the other pairs.
+- Each forex signal (ICT tracker, playbook, Telegram) has a strength and lots for it. Strength is what past signals like it earned after
+  the spread, not a count of reasons: see `docs/SCORING.md`. It lowers the risk below $100 and never raises it.
+
+## Unreleased: forex structure, chart labels and MetaTrader copies
+
+- The MetaTrader reader can no longer start MetaTrader. When an open one did not answer, every retry had started another copy of it.
+- Structure (ICT tracker and forex playbook): a wick through a swing no longer hides the break that follows, so some BOS, order blocks
+  and swing ranges are new, and past results moved a little. All three timeframes of the ICT tracker still lost money.
+- ICT tracker chart: lines start at the candle that made the level (gold's were one candle late), names of long lines stay in view, OTE
+  and 50% show their prices, zones show their direction. The chart's reading stands above it in words, with a key to the labels below.
+- Forex charts: a "Sessions" button shades the Asia, London, New York and Silver Bullet windows on candles up to 1 hour (`src/lib/desk/sessions.ts`).
+
 ## Unreleased: Docker for the desk service, and a MetaTrader daemon
 
 - `npm run docker` now also runs the desk service, so the strategy screener and all forex pages work in Docker. The containers reach
