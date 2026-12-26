@@ -5,7 +5,8 @@ import { SmartChart, type Layer, type Layers } from "@/components/swing/SmartCha
 import { PairPerformance } from "@/components/desk/PairPerformance";
 import { LabState } from "@/components/swing/parts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useDesk, type FxChart, type FxChartTf, type FxLive, type FxTrades } from "@/lib/desk/api";
+import { useDesk, type FxChartTf, type FxTrades } from "@/lib/desk/api";
+import { CHART_TFS, OLD, clock, useFxChart, when } from "./useFxChart";
 import type { LabChart, Trade, TradesAnswer } from "@/lib/swing/api";
 import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
@@ -25,14 +26,6 @@ export const FX_TFS = [
   { value: "60m", label: "1H" },
   { value: "4h", label: "4H" },
 ] as const;
-const CHART_TFS = [{ value: "1m", label: "1m" }, { value: "5m", label: "5m" }, ...FX_TFS, { value: "1d", label: "D" }] as const;
-const clock = (t: number | string) => new Date(Number(t) * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
-const OLD: Record<string, string> = {
-  "mt5-closed": "MetaTrader is closed, so they are not refreshing",
-  "mt5-not-set-up": "the MetaTrader reader is not installed, so they are not refreshing",
-  "mt5-no-answer": "MetaTrader is not answering, trying again",
-};
-const when = (t: number) => new Date(t * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 
 export interface FxOpen {
   sym: string;
@@ -57,25 +50,9 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
     setFull(false);
   }, [open]);
   const sym = open?.sym;
-  // Each refresh copies this pair's candles again and reads its order blocks, gaps and structure from them.
-  const every = tf === "1m" ? 10_000 : 30_000;
-  const q = useDesk<FxChart>("fx/chart", { sym, tf }, { enabled: !!sym, every });
+  const { q, d, tick, bar, price, moving, every } = useFxChart(sym, tf);
   const t = useDesk<FxTrades>("fx/trades", { sym, tf, strat }, { enabled: !!sym && !!strat && tf !== "1d", every });
   const layers = useMemo(() => Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) as Layers, [off]);
-  const d = q.data;
-  // The price itself comes from MetaTrader's memory, so it can be asked for every 2 seconds while the chart is open.
-  const l = useDesk<FxLive>("fx/live", { sym, tf }, { enabled: !!sym && !!d, every: (x) => (!x || x.reason ? 30_000 : 2000) });
-  const tick = l.data && !l.data.reason && l.data.bid !== null && l.data.ask !== null ? { ...l.data, bid: l.data.bid, ask: l.data.ask } : null;
-  const bar = tick?.candles[tick.candles.length - 1] ?? null;
-  const newest = d?.candles[d.candles.length - 1]?.time ?? 0;
-  const { refetch } = q;
-  // A new candle began: read the finished one and its levels again now.
-  useEffect(() => {
-    if (newest && bar && bar.time > newest) void refetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bar?.time]);
-  const price = tick?.bid ?? d?.ltp;
-  const moving = !!tick?.at && Date.now() / 1000 - tick.at < 120;
   const trades = strat && tf !== "1d" ? t.data : undefined;
   const s = trades?.summary;
   const first = d?.candles[0]?.time ?? 0;

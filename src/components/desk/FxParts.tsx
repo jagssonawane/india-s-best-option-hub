@@ -7,6 +7,7 @@ import { formatDateIST, formatTimeIST } from "@/lib/options";
 import { deskGet, useDesk, type FxBridge } from "@/lib/desk/api";
 
 const REASONS: Record<string, string> = {
+  "mt5-bridge-off": "Option Hub runs in Docker and the MetaTrader daemon does not answer. Run “npm run desk:bridge” once on this computer.",
   "mt5-closed": "MetaTrader 5 is closed. Open it and log in, then sync. Option Hub never opens it, because that would also start any trading robot on its charts.",
   "mt5-not-set-up": "The MetaTrader reader is not installed. Run “npm run desk:mt5” once (about 100 MB).",
 };

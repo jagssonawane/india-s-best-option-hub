@@ -78,6 +78,7 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | Forex screener `/forex-screener` | Strength meter, top gainers and losers, currency heatmap, strategy signals on 15m, 1H and 4H candles, ICT/SMC buy setups | `/api/desk/fx/market`, `fx/screen`, `fx/trades`, `ict` |
 | Forex smart money `/forex-smart-money` | The Smart money stage for 57 pairs since 17:00 New York: move, tick volume, structure, order blocks, currency strength, spread | `/api/desk/fx/stage` (`services/desk/stage.py`) |
 | Forex playbook `/forex-playbook` | Eight ICT and SMC setups on 30 pairs after each 5-minute candle: entry, stop, two exits, lots for $100, patterns still forming, and each setup's past record; Telegram alerts | `/api/desk/playbook`, `playbook/table` (`services/market-lab/lab/playbook.py`, `services/desk/play.py`) |
+| Forex ICT tracker `/forex-ict` | ICT and SMC levels of the 1-hour, 4-hour or daily chart on 30 pairs, fixed on any candle length; signals confirmed on a smaller candle, followed live, with their past record | `/api/desk/fx/htf`, `fx/htf/plot` (`services/desk/htf.py`), `fx/chart`, `fx/live` |
 | Forex backtester `/forex-backtest` | One strategy on saved candles with lots, spread, stop and target in pips, buy, sell or both; dollars and pips | `/api/desk/backtest` |
 | Forex calendar `/forex-calendar` | Major and medium events of the week in IST | `/api/x/forex-calendar` |
 | Strategies `/strategies` | The rules of every strategy; create your own | `/api/desk/strategies` |

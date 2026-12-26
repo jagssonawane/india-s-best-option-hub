@@ -2,10 +2,15 @@
  * Starts the desk service (services/desk): stock screen, AI scan and forex.
  *   node scripts/desk-service.mjs           start it, unless one already answers
  *   node scripts/desk-service.mjs --setup   create its Python environment
+ *   node scripts/desk-service.mjs --bridge  install the daemon that connects MetaTrader to the desk service in Docker (Mac)
+ *   node scripts/desk-service.mjs --bridge-stop  remove it
  *   node scripts/desk-service.mjs --mt5     also fetch the Windows Python that reads MetaTrader 5 through its own Wine (Mac)
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
@@ -32,6 +37,53 @@ if (process.argv.includes("--setup") || process.argv.includes("--mt5")) {
     writeFileSync(`${DIR}.mt5/python/python311._pth`, "python311.zip\n.\nsite\n");
   }
   process.exit(0);
+}
+
+// The MetaTrader daemon: a macOS LaunchAgent, so it starts at login and again if it ever stops.
+if (process.argv.includes("--bridge") || process.argv.includes("--bridge-stop")) {
+  const label = "in.optionhub.mt5-bridge";
+  const plist = `${homedir()}/Library/LaunchAgents/${label}.plist`;
+  const log = `${homedir()}/Library/Logs/optionhub-mt5-bridge.log`;
+  const domain = `gui/${process.getuid?.()}`;
+  const launchctl = (...args) => spawnSync("launchctl", args, { stdio: "ignore" }).status === 0;
+  if (process.platform !== "darwin") {
+    console.error("The MetaTrader daemon needs a Mac: it uses MetaTrader's own Wine.");
+    process.exit(1);
+  }
+  const start = process.argv.includes("--bridge");
+  if (start && !existsSync(PY)) {
+    console.error("Run once: npm run desk:mt5");
+    process.exit(1);
+  }
+  launchctl("bootout", `${domain}/${label}`);
+  for (let i = 0; i < 40 && launchctl("print", `${domain}/${label}`); i++) await sleep(250); // it leaves a moment later
+  if (!start) {
+    rmSync(plist, { force: true });
+    console.log("MetaTrader daemon stopped and removed.");
+    process.exit(0);
+  }
+  const x = (s) => `<string>${s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</string>`;
+  mkdirSync(dirname(plist), { recursive: true });
+  writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key>${x(label)}
+<key>ProgramArguments</key><array>${x(PY)}${x("-u")}${x(`${DIR}mt5_bridge.py`)}</array>
+<key>WorkingDirectory</key>${x(DIR)}
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>StandardOutPath</key>${x(log)}
+<key>StandardErrorPath</key>${x(log)}
+</dict></plist>
+`);
+  let up = launchctl("bootstrap", domain, plist);
+  for (let i = 0; up !== "yes" && i < 40; i++) {
+    await sleep(500);
+    // Any answer will do: 503 means "npm run dev" is using MetaTrader and the daemon waits.
+    if (await fetch("http://127.0.0.1:8813/bridge", { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) up = "yes";
+  }
+  console.log(up === "yes" ? `MetaTrader daemon running; it starts again at every login. Log: ${log}` : `The MetaTrader daemon does not answer. If macOS asked for access to a folder, allow it and run this again. Log: ${log}`);
+  process.exit(up === "yes" ? 0 : 1);
 }
 
 const port = process.env.DESK_PORT || "8811";

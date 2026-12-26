@@ -1,7 +1,10 @@
-# docker compose up --build   →   http://localhost:4001
+# npm run docker   (docker compose up -d --build)   →   http://localhost:4001
 #
-# Dhan keys are optional. Copy .env.example to .env and fill them in; the file
-# is read at runtime and never copied into the image (.dockerignore).
+# Stop "npm run dev" first: both use ports 4001 and 4002, and the same data folders.
+# Forex prices: MetaTrader 5 stays on this computer. Run "npm run desk:bridge" once: a daemon connects it to the containers.
+# The database, the Kite CLI and the TradingView scraper have their own files and are reached through this computer.
+#
+# Settings come from .env (see .env.example), read at runtime and never copied into an image (.dockerignore).
 services:
   terminal:
     build:
@@ -17,6 +20,16 @@ services:
     environment:
       PROXY_ALLOWED_ORIGINS: http://localhost:4001,http://127.0.0.1:4001
       MARKET_LAB_URL: http://swing-engine:8810
+      DESK_URL: http://desk:8811
+      # Inside a container 127.0.0.1 is the container, so the addresses in .env do not work here.
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:+http://host.docker.internal:8124}
+      KITE_CLI_URL: http://host.docker.internal:8812
+      TV_SCRAPER_URL: http://host.docker.internal:8010
+      STOCKDB_URL: http://host.docker.internal:8080
+      # The only folder that can be written.
+      RECORD_DIR: .cache/snapshots
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       # Bound to localhost only: the proxy can hold your broker token.
       - "127.0.0.1:4001:4001"
@@ -25,23 +38,49 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      # Proxy last-good cache survives restarts.
-      - proxy-cache:/app/.cache
+      # Saved answers, alerts and Telegram bots. PROXY_CACHE_DIR=./.cache in .env shares those of "npm run dev".
+      - ${PROXY_CACHE_DIR:-proxy-cache}:/app/.cache
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
 
-  # Python calculations behind the "Swing trading" pages. Only the proxy talks to it. Before the first
-  # start, download the history and run the backtest: docker compose run --rm swing-engine python -m lab.setup
+  # Python calculations behind the "Swing trading" pages. Only the proxy talks to it. Uses the folder of "npm run swing:setup";
+  # without one, fill it once: docker compose run --rm swing-engine python -m lab.setup
   swing-engine:
     build: services/market-lab
     image: mrchartist/swing-engine:local
     volumes:
-      - swing-data:/app/data
+      - ./services/market-lab/data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # Strategy screener, AI scan and the forex pages. Only the proxy talks to it.
+  desk:
+    build:
+      context: services
+      dockerfile: desk/Dockerfile
+    image: mrchartist/desk:local
+    environment:
+      MT5_BRIDGE_URL: http://host.docker.internal:8813
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:+http://host.docker.internal:8124}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      STOCKDB_URL: http://host.docker.internal:8080
+      STOCKSENSE_CONFIG: /run/ai-config.toml
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # The folders of "npm run dev". The MetaTrader daemon writes the forex candles into the first one.
+      - ./services/desk/data:/srv/hub/services/desk/data
+      - ./services/market-lab/data:/srv/hub/services/market-lab/data
+      # The AI features are off until STOCKSENSE_CONFIG in .env names the file with the model and its key.
+      - ${STOCKSENSE_CONFIG:-/dev/null}:/run/ai-config.toml:ro
+    init: true
+    mem_limit: 3g
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
 
 volumes:
-  swing-data:
   proxy-cache:

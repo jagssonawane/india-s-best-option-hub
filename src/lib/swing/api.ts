@@ -33,6 +33,8 @@ export interface Liquidity {
   pdc?: number | null;
   or_hi?: number | null;
   or_lo?: number | null;
+  /** Named prices of a larger timeframe. */
+  levels?: { label: string; price: number }[];
   swept?: string[];
 }
 export interface ShortRead {
@@ -109,7 +111,8 @@ export interface Read {
   buyers_pct?: number | null;
   events: { time: string; text: string }[];
   chart: {
-    events?: { time: number; type: string; dir: Dir; level: number }[];
+    /** `from`: the swing it broke, when these candles are not the chart's own. */
+    events?: { time: number; type: string; dir: Dir; level: number; from?: number }[];
     obs?: Zone[];
     fvgs?: Zone[];
     vwap?: { time: number; value: number }[];

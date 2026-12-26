@@ -1,0 +1,237 @@
+"""ICT and SMC levels of a larger timeframe (1 hour, 4 hours or a day) and the signals they give, for the Forex ICT tracker.
+Everything is read from closed 5-minute candles, so the levels do not depend on the candles a chart shows.
+Rules are written for buying; for selling the chart is turned upside down, as in the playbook, whose building blocks these are."""
+import threading
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import pandas as pd
+
+import fx
+import play
+from lab import playbook as P
+
+TFS = {"60m": ("h1", 60, 5), "4h": ("h4", 240, 15), "1d": ("d1", 1440, 60)}     # its candles, their minutes, minutes of the candle that confirms
+NAMES = {"ob": "Order block", "fvg": "Fair value gap", "sweep": "Liquidity sweep"}
+LIFE = 120              # larger candles a level stays of use, and after which an open trade is closed
+WAIT = 2                # larger candles to wait for the confirmation after a touch
+SHOWN = 40              # signals of the page's list
+_scan, _lock = {}, threading.Lock()
+
+
+def _zones(x, k):
+    """Order blocks and fair value gaps for buying: (kind, bottom, top, their first candle, the candle whose close completes them)."""
+    h, l, c, o = k["h"], k["l"], k["c"], k["o"]
+    atr = pd.Series(h - l).ewm(alpha=1 / 14, adjust=False).mean().values
+    out = []
+    for j, _, low in k["s"]["breaks"]:
+        ob = next((b for b in range(low, max(low - 4, -1), -1) if c[b] < o[b]), None)
+        if ob is not None:
+            out.append(("ob", l[ob:low + 1].min(), h[ob], ob, j))
+    for j in range(2, k["closed"]):
+        if l[j] - h[j - 2] >= P.GAP_ATR * atr[j] and c[j - 1] - o[j - 1] >= P.BODY_ATR * atr[j - 2]:
+            out.append(("fvg", h[j - 2], l[j], j - 1, j))
+    return [z for z in out if z[4] < k["closed"]]
+
+
+def _holds(q, i):
+    """The smaller candle that 5-minute candle i belongs to."""
+    b = q["done"][i]
+    return b - 1 if b and q["last"][b - 1] == i else b
+
+
+def _confirm(x, q, start, floor, minutes):
+    """From 5-minute candle `start`: the smaller candle that closes above the last lower high while none closes under `floor`.
+    (its last 5-minute candle, lowest price on the way), "wait" when the candles end first, or None."""
+    a = _holds(q, start)
+    known = q["sh"][q["sh"] < a - 1]             # a swing high needs one more closed candle
+    if not len(known):
+        return None
+    goal, end, low = q["h"][known[-1]], P._until(x, start, minutes), np.inf
+    for b in range(a, q["closed"]):
+        i = q["last"][b]
+        if i > end:
+            return None
+        low = min(low, q["l"][b])
+        if q["c"][b] < floor:
+            return None
+        if b > a and q["c"][b] > goal:
+            return i, low
+    return "wait" if x["t"][-1] < x["t"][start] + minutes * 60 else None
+
+
+def _side(x, tf):
+    """Levels, trades and waiting patterns of one direction."""
+    name, size, small = TFS[tf]
+    k, q = x[name], P._candles(x, small)
+    for c in (k, q):
+        c["closed"] = int(c["done"][-1])
+    q["sh"] = P._swing_highs(q["h"])
+    at = lambda a: np.where(k["done"] > 0, k["s"][a][np.maximum(k["done"] - 1, 0)], 0)
+    trend = at("trend")
+    x = {**x, "lo1": at("lo"), "hi1": at("hi")}  # the playbook's order then judges by this timeframe's swing range
+    l, ideas, zones, waiting = x["l"], {}, [], []
+
+    def idea(kind, touch, floor, bottom):
+        if trend[touch] != 1:
+            return
+        got = _confirm(x, q, touch, floor, WAIT * size)
+        if got == "wait":
+            waiting.append({"kind": kind, "at": int(x["t"][touch]) + 300, "ends": int(x["t"][touch]) + 300 + WAIT * size * 60})
+        elif got and trend[got[0]] == 1:
+            i, low = got
+            old = ideas.get(i, (set(), np.inf))
+            ideas[i] = (old[0] | {kind}, min(old[1], bottom, low))
+
+    for kind, lo, hi, first, j in _zones(x, k):
+        i = k["last"][j]
+        end = P._until(x, i, LIFE * size)
+        hit = np.nonzero(l[i + 1:end + 1] <= hi)[0]
+        touch = i + 1 + int(hit[0]) if len(hit) else None
+        closes = k["c"][j + 1:k["closed"]]
+        dead = (closes < lo).any() or kind == "fvg" and (l[i + 1:] <= lo).any() or x["t"][-1] > x["t"][i] + LIFE * size * 60
+        if not dead:
+            zones.append({"kind": kind, "lo": lo, "hi": hi, "time": int(x["t"][k["first"][first]]), "tested": touch is not None})
+        if touch is not None:
+            idea(kind, touch, lo, lo)
+
+    lows, rest = P._swing_highs(-k["l"][:k["closed"]]), []
+    for j in lows:                               # resting lows: stops wait under them until price goes there
+        price, i = k["l"][j], k["last"][j + 1]
+        end = P._until(x, i, LIFE * size)
+        under = np.nonzero(l[i + 1:end + 1] < price)[0]
+        if not len(under):
+            if x["t"][-1] <= x["t"][i] + LIFE * size * 60:
+                rest.append({"price": price, "time": int(x["t"][k["first"][j]])})
+            continue
+        touch = i + 1 + int(under[0])
+        b = _holds(q, touch)
+        if b < q["closed"] and q["c"][b] > price:            # taken and closed back above in one smaller candle
+            idea("sweep", touch, q["l"][b], q["l"][b])
+
+    trades, busy = [], -1
+    for i, (kinds, bottom) in sorted(ideas.items()):
+        if i <= busy:
+            continue
+        window = P._window(x, i, P.WINDOWS)
+        o = P._order(x, i, x["c"][i], bottom, None, x["hi1"][i], "", window, limit=False, close_at=int(x["t"][i]) + 300 + LIFE * size * 60)
+        f = o and P.follow(x, o)
+        if f:
+            busy = f.get("out", x["n"])
+            trades.append((sorted(kinds, key=list(NAMES).index), window, o, f))
+    return {"zones": zones, "rest": rest, "trades": trades, "waiting": waiting, "trend": int(trend[-1]), "lo": x["lo1"][-1], "hi": x["hi1"][-1]}
+
+
+def _breaks(x, k):
+    """Every break of the structure, each way, with the swing it broke."""
+    s, out = k["s"], []
+    for j in range(1, k["closed"]):
+        if s["ago"][j] or not s["trend"][j]:
+            continue
+        up = s["trend"][j] > 0
+        level, a = (s["hi"][j - 1], k["h"]) if up else (s["lo"][j - 1], k["l"])
+        i = np.nonzero(a[:j] == level)[0]
+        if len(i):
+            out.append({"type": "BOS" if s["bos"][j] else "CHoCH", "dir": "bull" if up else "bear", "level": level, "from": int(x["t"][k["first"][i[-1]]]), "time": int(x["t"][k["first"][j]])})
+    return out
+
+
+def _read(sym, x, tf, up, down):
+    """What the chart draws, in the shape of the smart-money reader. The same for every candle length."""
+    dg, price, k = fx.digits(sym), x["c"][-1], x[TFS[tf][0]]
+    r = lambda v: round(float(v), dg)
+    zones = {"ob": [], "fvg": []}
+    for side, s in ((1, up), (-1, down)):
+        for z in s["zones"]:
+            lo, hi = sorted((side * z["lo"], side * z["hi"]))
+            near = hi if price > hi else lo if price < lo else price
+            zones[z["kind"]].append({"dir": side, "lo": r(lo), "hi": r(hi), "time": z["time"], "tested": z["tested"], "dist_pct": round(float(near / price - 1) * 100, 3)})
+    d, label = x["d1"], {"60m": "1H", "4h": "4H", "1d": "D"}[tf]
+    n = int(d["done"][-1])
+    week = pd.Index(pd.to_datetime(x["wall"][d["first"]] * 60, unit="s")).to_period("W-SAT")
+    old = week[:n] == week[-1] - 1
+    levels = [("PDH", d["h"][n - 1]), ("PDL", d["l"][n - 1])] if n else []
+    if old.any():
+        levels += [("PWH", d["h"][:n][old].max()), ("PWL", d["l"][:n][old].min())]
+    near = lambda s, side: sorted((side * z["price"] for z in s["rest"]), key=lambda v: abs(v - price))[:2]
+    levels += [(f"{label} high", v) for v in near(down, -1)] + [(f"{label} low", v) for v in near(up, 1)]
+    named = {}
+    for a, v in levels:                          # one price with two names is one line
+        if a not in named.setdefault(r(v), []):
+            named[r(v)].append(a)
+    lo, hi = up["lo"], up["hi"]
+    ev = _breaks(x, k)
+    return {"bias": up["trend"], "price": r(price),
+            "liquidity": {"levels": [{"label": ", ".join(a), "price": v} for v, a in named.items()]},
+            "range": {"lo": r(lo), "hi": r(hi)} if hi > lo else None,
+            "chart": {"obs": zones["ob"], "fvgs": zones["fvg"], "events": [{**e, "level": r(e["level"])} for e in ev[-12:]], "vwap": []}}
+
+
+def _signal(sym, x, side, tf, t):
+    """A trade in the shape the chart and the page read, in the pair's own prices."""
+    kinds, window, o, f = t
+    p = lambda v: round(float(side * v), fx.digits(sym))
+    e = f.get("fill", o["entry"])
+    stop = e - f["r"] if "r" in f else o["stop"]
+    out = {"sym": sym, "digits": fx.digits(sym), "side": side, "status": {"PENDING": "SIGNAL"}.get(f["status"], f["status"]), "concepts": [NAMES[a] for a in kinds], "session": window,
+           "at": int(x["t"][o["at"]]) + 300, "t_in": int(x["t"][f["in"]] if "in" in f else x["t"][o["at"]]), "p_in": p(e), "stop": p(stop), "tp1": p(e + (e - stop)), "target": p(o["tp2"]),
+           "rr": round(float((o["tp2"] - e) / (e - stop)), 1), "pips": round(float((e - stop) / fx.pip(sym)), 1), "lots": play.lots_for(sym, e - stop), "half": bool(f.get("half")), "R": round(float(f["R"]), 2) if "R" in f else None}
+    if f["status"] == "CLOSED":
+        out.update(t_out=int(x["t"][f["out"]]), p_out=p(f["px"]), how=f["how"])
+    return out
+
+
+def of_pair(sym, d=None):
+    """All three timeframes of one pair. Every scan reads all stored candles, so a level or signal never depends on when it was asked for."""
+    d = play.candles(sym) if d is None else d
+    xs, out = {s: P.build(d, s, levels=False) for s in (1, -1)}, {"sym": sym, "last": int(d.index[-1].timestamp())}
+    for tf in TFS:
+        up, down = _side(xs[1], tf), _side(xs[-1], tf)
+        read = _read(sym, xs[1], tf, up, down)
+        trades = sorted((_signal(sym, xs[s], s, tf, t) for s, g in ((1, up), (-1, down)) for t in g["trades"]), key=lambda t: t["at"])
+        own = {1: up, -1: down}.get(read["bias"])
+        zones = [{**z, "kind": NAMES[a], "pips": round(abs(z["dist_pct"]) / 100 * read["price"] / fx.pip(sym), 1)} for a, b in (("ob", "obs"), ("fvg", "fvgs")) for z in read["chart"][b] if z["dir"] == read["bias"]]
+        wait = max(own["waiting"], key=lambda w: w["at"], default=None) if own else None
+        out[tf] = {"read": read, "trades": trades, "zone": min(zones, key=lambda z: z["pips"], default=None), "wait": wait and {**wait, "kind": NAMES[wait["kind"]]}, "event": (read["chart"]["events"] or [None])[-1]}
+    return out
+
+
+def record(trades):
+    """What the rules earned, with the standard error, so that luck can be told from an edge."""
+    ts = sorted((t for t in trades if t["status"] == "CLOSED"), key=lambda t: t["t_out"])
+    rs = np.array([t["R"] for t in ts])
+    m = len(rs) // 2
+    return {"summary": fx.summary(ts), "first": round(float(rs[:m].sum()), 1), "second": round(float(rs[m:].sum()), 1), "err": round(float(rs.std(ddof=1) / np.sqrt(len(rs))), 2) if len(rs) > 1 else None}
+
+
+def _rows():
+    """The newest scan at once; new candles are fetched behind it, so asking again a little later gives them."""
+    busy, syms = play.update(), play.have()
+    key = play.stamp(syms)
+    with _lock:
+        if not busy and syms and _scan.get("key") != key:        # a running copy may have written half a line
+            with ProcessPoolExecutor(4) as ex:
+                rows = list(ex.map(of_pair, syms, chunksize=2))
+            _scan.update(key=key, rows={r["sym"]: r for r in rows})
+    return busy, _scan.get("rows", {})
+
+
+def board(tf):
+    busy, rows = _rows()
+    trades = [t for r in rows.values() for t in r[tf]["trades"]]
+    rank = {"SIGNAL": 0, "OPEN": 1, "CLOSED": 2}
+    return {"tf": tf, "confirm": TFS[tf][2], "busy": busy, "done": play.STATE["done"], "of": len(play.SYMS), "problem": play.STATE["problem"], "risk": play.RISK, "last": max((r["last"] for r in rows.values()), default=None),
+            "from": min((int(t["at"]) for t in trades), default=None),
+            "rows": [{"sym": s, "group": fx.BY_SYM[s]["group"], "digits": fx.digits(s), "price": r[tf]["read"]["price"], "bias": r[tf]["read"]["bias"], "event": r[tf]["event"], "zone": r[tf]["zone"],
+                      "wait": r[tf]["wait"] if r[tf]["wait"] and r[tf]["wait"]["ends"] > time.time() else None,
+                      "signal": next((t for t in reversed(r[tf]["trades"]) if t["status"] != "CLOSED"), None)} for s, r in rows.items()],
+            "signals": sorted(trades, key=lambda t: (rank[t["status"]], -t["at"]))[:SHOWN],
+            "record": [{"name": n, **record([t for t in trades if n == "All signals" or n in t["concepts"]])} for n in ("All signals", *NAMES.values())]}
+
+
+def plot(sym, tf):
+    _, rows = _rows()
+    if sym not in rows:
+        raise RuntimeError("The ICT tracker covers the 30 major, cross and metal pairs only" if sym not in play.SYMS else "No 5-minute candles of this pair yet")
+    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "read": rows[sym][tf]["read"], "trades": rows[sym][tf]["trades"]}

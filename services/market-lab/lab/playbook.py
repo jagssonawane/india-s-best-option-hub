@@ -71,9 +71,10 @@ def _swing_highs(h):
     return np.nonzero((h[1:-1] > h[:-2]) & (h[1:-1] >= h[2:]))[0] + 1
 
 
-def build(d, side=1, full=True):
+def build(d, side=1, full=True, levels=True):
     """`d`: closed 5-minute candles (open, high, low, close, spread in price), indexed by time with the broker's time zone.
-    `full` asks for the whole checklist; without it only the 1-hour trend must agree, and the half of its swing is not looked at."""
+    `full` asks for the whole checklist; without it only the 1-hour trend must agree, and the half of its swing is not looked at.
+    `levels`: also find the sweeps of resting lows, which only the eight setups need."""
     o, h, l, c = (d[k].values.astype(float) for k in ("open", "high", "low", "close"))
     if side < 0:
         o, h, l, c = -o, -l, -h, -c
@@ -99,7 +100,8 @@ def build(d, side=1, full=True):
         # Candle range theory: in a range, or with the daily trend unless the 1-hour chart has just turned against the 4-hour one.
         x["crt"] = x["range"] | (((d1 == 1) & (h1 == h4)) if full else h1 == 1)
     x["forming"] = []
-    _levels(x)
+    if levels:
+        _levels(x)
     return x
 
 

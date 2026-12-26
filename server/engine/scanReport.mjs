@@ -81,9 +81,9 @@ export function scanNotes(r) {
     return out;
   }
   if (r.entry !== null && r.status !== "invalid") {
-    if (r.best <= L.s2)
+    if (r.entry > L.s2 && r.best <= L.s2)
       add("outcomes", "s2", null, `S2 reached: ${r.symbol} ${price(L.s2)}, now ${price(last)}${since(last)}`);
-    if (r.best <= L.s3)
+    if (r.entry > L.s3 && r.best <= L.s3)
       add("outcomes", "s3", null, `S3 reached: ${r.symbol} ${price(L.s3)}, now ${price(last)}${since(last)}`);
   }
   if (vwap === null) return out;

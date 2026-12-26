@@ -118,7 +118,7 @@ def _update():
         for i, s in enumerate(SYMS):
             why = fx.ask(s, "5m", "history")[1]
             STATE["done"] = i + 1
-            if why in ("mt5-closed", "mt5-not-set-up"):
+            if why in ("mt5-closed", "mt5-not-set-up", fx.NO_BRIDGE):
                 problem = why
                 break
             problem = problem or why

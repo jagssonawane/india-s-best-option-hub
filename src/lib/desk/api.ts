@@ -1,7 +1,7 @@
 /** The desk service (services/desk) as the proxy passes it on: stock screen, AI scan and review, forex. */
 import { useQuery } from "@tanstack/react-query";
 import { PROXY_BASE, proxyGet } from "@/lib/api/proxyClient";
-import type { Candle, LabChart, LabMeta, Trade, SmLive, SmStock } from "@/lib/swing/api";
+import type { Candle, LabChart, LabMeta, Read, Trade, SmLive, SmStock, Zone } from "@/lib/swing/api";
 
 export interface Past {
   n: number;
@@ -363,6 +363,61 @@ export interface PlayTable {
   rows: { strat: string; logic: string; summary: FxPast; first: number; second: number; err: number | null }[];
   pairs: number;
   from: number;
+}
+/** The larger timeframe whose ICT levels are followed. */
+export type HtfTf = "60m" | "4h" | "1d";
+/** A signal of the ICT tracker: a trade the rules took, in at the next 5-minute candle. */
+export interface HtfSignal extends Trade {
+  sym: string;
+  digits: number;
+  concepts: string[];
+  /** The New York time window it fell into, or null. */
+  session: string | null;
+  at: number;
+  /** Half goes out here, the rest at `target`. */
+  tp1: number;
+  target: number;
+  rr: number;
+  pips: number;
+  lots: number;
+  half: boolean;
+  R?: number;
+  how?: "stop" | "target" | "time";
+}
+export interface HtfRow {
+  sym: string;
+  group: string;
+  digits: number;
+  price: number;
+  bias: 1 | 0 | -1;
+  event: { type: string; dir: "bull" | "bear"; time: number } | null;
+  /** The nearest level in the trend's direction. */
+  zone: (Zone & { kind: string; pips: number }) | null;
+  /** A level was touched: until `ends` the smaller candle may confirm it. */
+  wait: { kind: string; at: number; ends: number } | null;
+  signal: HtfSignal | null;
+}
+export interface HtfBoard {
+  tf: HtfTf;
+  /** Minutes of the candle that confirms a touch. */
+  confirm: number;
+  busy: boolean;
+  done: number;
+  of: number;
+  problem: string | null;
+  risk: number;
+  last: number | null;
+  from: number | null;
+  rows: HtfRow[];
+  signals: HtfSignal[];
+  record: { name: string; summary: FxPast; first: number; second: number; err: number | null }[];
+}
+export interface HtfPlot {
+  sym: string;
+  tf: HtfTf;
+  last: number;
+  read: Pick<Read, "price" | "liquidity" | "chart"> & { bias: 1 | 0 | -1; range: { lo: number; hi: number } | null };
+  trades: HtfSignal[];
 }
 export type SectorReturns = Record<string, number | null>;
 export interface SectorTable {

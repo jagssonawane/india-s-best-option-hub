@@ -6,6 +6,8 @@ import select
 import subprocess
 import threading
 import time
+import urllib.parse
+import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -272,6 +274,24 @@ PREFIX = os.environ.get("MT5_WINEPREFIX", str(Path.home() / "Library/Application
 PY = HERE / ".mt5" / "python" / "python.exe"
 STALLED = 300           # seconds without a finished pair
 SYNC = {"running": False, "problem": None, "done": 0, "total": 0}
+BRIDGE = os.environ.get("MT5_BRIDGE_URL", "").rstrip("/")            # in Docker: the daemon mt5_bridge.py on the computer that has MetaTrader
+NO_BRIDGE = "mt5-bridge-off"
+
+
+def _bridge(path, post=False, **q):
+    """The bridge's answer, or None when it does not answer."""
+    try:
+        with urllib.request.urlopen(f"{BRIDGE}/{path}?{urllib.parse.urlencode(q)}", b"" if post else None, timeout=ANSWER + 10) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+def _bridge_state(path, post=False):
+    got = _bridge(path, post) or {"open": False, "installed": True, "running": False, "problem": NO_BRIDGE, "done": 0, "total": 0}
+    SYNC.update({k: got[k] for k in SYNC})
+    m = meta()                                   # what this container can read counts, not what the bridge sees
+    return {**got, "synced": m and m["synced"], "server": m and m["server"], "pairs": len(m["pairs"]) if m else 0, "of": len(PAIRS)}
 
 
 def terminal_open():
@@ -279,6 +299,8 @@ def terminal_open():
 
 
 def bridge():
+    if BRIDGE:
+        return _bridge_state("bridge")
     m = meta()
     return {"open": terminal_open(), "installed": PY.exists() and Path(WINE).exists(), "synced": m and m["synced"], "server": m and m["server"], "pairs": len(m["pairs"]) if m else 0, "of": len(PAIRS), **SYNC}
 
@@ -306,6 +328,9 @@ def _idle():
 
 def ask(sym, tf, *more):
     """One question to the reader of open charts: its answer, and why there is none."""
+    if BRIDGE:
+        a = _bridge("ask", sym=sym, tf=tf, **({"what": more[0]} if more else {}))
+        return (a["got"], a["problem"]) if a else (None, NO_BRIDGE)
     if not PY.exists() or not Path(WINE).exists():
         return None, "mt5-not-set-up"
     if not terminal_open():
@@ -382,6 +407,8 @@ def _sync():
 
 def sync():
     """Copy fresh candles, only from a MetaTrader the user has open: opening it would also start the robots on its charts."""
+    if BRIDGE:
+        return _bridge_state("sync", post=True)
     with _lock:
         if not SYNC["running"]:
             if not PY.exists() or not Path(WINE).exists():

@@ -29,6 +29,7 @@ const SYMS = /^[A-Z0-9&,-]{1,6000}$/;
 const PAIR = /^[A-Z]{6}$/;
 const MARKET = /^(fx|swing)$/;
 const FX_TF = /^(15m|60m|4h|1d)$/;
+const LARGE_TF = /^(60m|4h|1d)$/;
 const CHART_TF = /^(1m|5m|15m|60m|4h|1d)$/;
 const DECIMAL = /^\d{1,5}(\.\d{1,2})?$/;
 const CHECKS = /^(full|trend)$/;
@@ -44,6 +45,8 @@ export const DESK_ROUTES = {
   "fx/trades": { sym: PAIR, tf: CHART_TF, strat: TEXT },
   "fx/market": {},
   "fx/stage": {},
+  "fx/htf": { tf: LARGE_TF },
+  "fx/htf/plot": { sym: PAIR, tf: LARGE_TF },
   "fx/pair": { sym: PAIR, tf: CHART_TF },
   "backtest": { market: MARKET, strat: TEXT, tf: FX_TF, sym: SYM, rr: /^\d{1,2}(\.\d)?$/, hold: /^\d{1,3}$/, side: /^(both|buy|sell)$/, lots: DECIMAL, spread: DECIMAL, sl: DECIMAL, tp: DECIMAL, checks: CHECKS },
   "playbook": {},

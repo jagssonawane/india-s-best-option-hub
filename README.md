@@ -455,8 +455,21 @@ Using another broker? Add its keys under **Broker Settings → All brokers**. Th
 ### Run with Docker
 
 ```bash
-docker compose up --build      # open http://localhost:4001
+npm run docker      # docker compose up -d --build, then open http://localhost:4001
 ```
+
+This starts the site with its proxy, the swing engine and the desk service (strategy screener and all forex pages). Stop
+`npm run dev` first: both use the same ports and the same data folders. `docker compose down` stops it; your data stays.
+
+- **Forex prices**: MetaTrader 5 cannot run in a container. On a Mac, run `npm run desk:mt5` and `npm run desk:bridge` once each. The
+  second installs a small daemon that connects while MetaTrader is open, starts at every login, and never opens MetaTrader itself.
+  `npm run desk:bridge:stop` removes it.
+- **Swing data**: the containers use the folder of `npm run swing:setup`. Without it, run
+  `docker compose run --rm swing-engine python -m lab.setup` once.
+- **AI scan**: set `STOCKSENSE_CONFIG` in `.env` to the file with the model and key. Without it the AI is off.
+- **Alerts and Telegram bots** are kept apart from those of `npm run dev`. `PROXY_CACHE_DIR=./.cache` in `.env` shares them.
+- The database, the Kite CLI and the TradingView scraper keep their own containers. They are reached through Docker Desktop's
+  `host.docker.internal`; on Linux they would also have to listen on Docker's network address.
 
 Ports are bound to `127.0.0.1` only, because the proxy can hold your broker token. Your `.env` file is read at runtime and never copied into the image.
 

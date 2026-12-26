@@ -3,6 +3,7 @@ import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
+import { PROBLEMS, verdict } from "@/components/desk/record";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { num, toneOf } from "@/components/stockScan/format";
 import { Disclaimer } from "@/components/stockScan/parts";
@@ -18,20 +19,7 @@ import { cn } from "@/lib/utils";
 const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
 const time = (sec: number) => formatTimeIST(sec * 1000);
 const signedR = (v: number | null) => (v === null ? num(null) : `${v > 0 ? "+" : ""}${num(v)}R`);
-const PROBLEMS: Record<string, string> = {
-  "mt5-closed": "MetaTrader 5 is closed, so nothing new is found. Open it and log in.",
-  "mt5-not-set-up": "The MetaTrader reader is not installed on this computer.",
-  "mt5-no-answer": "MetaTrader did not answer for some pairs. It is asked again after the next candle.",
-  "not-synced": "Some pairs were never copied. Press Sync on the Forex pairs page once.",
-};
 type Checks = "full" | "trend";
-
-/** Two standard errors on either side of the average: inside them, luck explains the result. */
-function verdict({ summary: s, err }: PlayTable["rows"][number]): [string, "neutral" | "bearish" | "bullish" | "warning"] {
-  if (s.avgR === null || err === null) return ["Too few trades", "neutral"];
-  if (s.avgR + 2 * err < 0) return ["Lost money", "bearish"];
-  return s.avgR - 2 * err > 0 ? ["Earned so far", "bullish"] : ["Could be luck", "warning"];
-}
 
 const orderOf = (s: PlayIdea) => (s.status === "OPEN" ? "Entry reached" : s.order === "limit" ? `Limit until ${time(s.ends!)}` : "At market now");
 const message = (s: PlayIdea) =>

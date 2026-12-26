@@ -312,6 +312,18 @@ export const ROUTES: RouteDef[] = [
     lazy: pageLoader("ForexPlaybook"),
   },
   {
+    path: "/forex-ict",
+    title: "Forex ICT tracker",
+    navLabel: "Forex ICT tracker",
+    group: "Forex trading",
+    icon: "ForexIct",
+    keywords: ["ict", "smc", "higher timeframe", "htf", "multi timeframe", "order block", "fair value gap", "fvg", "liquidity sweep", "premium", "discount", "ote", "bos", "choch", "1 hour", "4 hour", "forex"],
+    badge: "New",
+    description: "ICT and SMC levels of the 1-hour, 4-hour or daily chart, fixed on any candle length, with their signals followed live.",
+    page: "ForexIct",
+    lazy: pageLoader("ForexIct"),
+  },
+  {
     path: "/forex-backtest",
     title: "Forex backtester",
     navLabel: "Forex backtester",

@@ -1,0 +1,374 @@
+/** ICT and SMC levels of a larger timeframe, fixed on the chart whatever candles it shows, and the signals they give, followed live. */
+import { useMemo, useRef, useState } from "react";
+import { FullWindowButton } from "@/components/chart/FullWindowButton";
+import { PageHeader } from "@/components/PageHeader";
+import { ScrollRegion } from "@/components/ScrollRegion";
+import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
+import { PROBLEMS, liveNote, stateOf, verdict } from "@/components/desk/record";
+import { PublishButton } from "@/components/desk/PublishButton";
+import { CHART_TFS, OLD, useFxChart, when } from "@/components/desk/useFxChart";
+import { num, toneOf } from "@/components/stockScan/format";
+import { Disclaimer } from "@/components/stockScan/parts";
+import { Segmented } from "@/components/strategy/Segmented";
+import { SmartChart, type Layer, type Layers } from "@/components/swing/SmartChart";
+import { LabState, Panel } from "@/components/swing/parts";
+import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/chip";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useDesk, type FxChartTf, type HtfBoard, type HtfPlot, type HtfRow, type HtfSignal, type HtfTf } from "@/lib/desk/api";
+import { formatDateIST, formatTimeIST } from "@/lib/options";
+import type { LabChart, Trade } from "@/lib/swing/api";
+import { cn } from "@/lib/utils";
+import "@/components/swing/smart-money.css";
+
+const HTFS = [
+  { value: "60m", label: "1H" },
+  { value: "4h", label: "4H" },
+  { value: "1d", label: "Daily" },
+] as const;
+const LABEL: Record<HtfTf, string> = { "60m": "1H", "4h": "4H", "1d": "D" };
+const LAYERS: [Layer, string][] = [
+  ["ob", "Order blocks"],
+  ["fvg", "Fair value gaps"],
+  ["structure", "BOS and CHoCH"],
+  ["liquidity", "Liquidity"],
+  ["range", "50% and OTE"],
+  ["trades", "Signals"],
+];
+const NO_STUDIES = { ema50: false, ema200: false, bb: false, vwap: false, pivots: false };
+const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
+const signedR = (v: number | null | undefined) => (v === null || v === undefined ? num(null) : `${v > 0 ? "+" : ""}${num(v)}R`);
+const time = (sec: number) => formatTimeIST(sec * 1000);
+const minutes = (m: number) => (m < 60 ? `${m}-minute` : `${m / 60}-hour`);
+const touched = (kind: string) => (kind === "Liquidity sweep" ? "Liquidity swept" : `${kind} touched`);
+const sideWord = (v: 1 | -1) => <b className={v > 0 ? "text-bullish" : "text-bearish"}>{v > 0 ? "Buy" : "Sell"}</b>;
+
+/** New first, then running, then touched levels, then the pairs nearest to one. */
+const rank = (r: HtfRow) => (r.signal?.status === "SIGNAL" ? 0 : r.signal ? 1 : r.wait ? 2 : 3);
+const byInterest = (a: HtfRow, b: HtfRow) => rank(a) - rank(b) || (a.zone?.pips ?? Infinity) - (b.zone?.pips ?? Infinity) || a.sym.localeCompare(b.sym);
+
+const message = (s: HtfSignal) =>
+  [
+    `${s.side > 0 ? "Buy" : "Sell"} ${s.p_in.toFixed(s.digits)}, stop ${s.stop.toFixed(s.digits)} (${num(s.pips, 1)} pips)`,
+    `Half out at ${s.tp1.toFixed(s.digits)}, the rest at ${s.target.toFixed(s.digits)} (${num(s.rr, 1)}R)`,
+    `Why: ${s.concepts.join(", ")}`,
+  ].join("\n");
+
+export default function ForexIct() {
+  useDocumentTitle("Forex ICT tracker");
+  const [htf, setHtf] = useState<HtfTf>("4h");
+  const [tf, setTf] = useState<FxChartTf | "1d">("15m");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [off, setOff] = useState<Layer[]>([]);
+  const [fit, setFit] = useState(true);
+  const [full, setFull] = useState(false);
+  const [hot, setHot] = useState<Trade | null>(null);
+  const [goTo, setGoTo] = useState<Trade | null>(null);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const favourites = useFavourites();
+  const chartBox = useRef<HTMLDivElement>(null);
+
+  const q = useDesk<HtfBoard>("fx/htf", { tf: htf }, { every: (d) => (d?.busy ? 5000 : 60_000) });
+  const b = q.data;
+  const rows = useMemo(() => [...(b?.rows ?? [])].sort(byInterest), [b]);
+  // The pair on screen when nobody has chosen one: the most interesting at the start. It must not change under the reader's eyes.
+  const first = useRef<string>();
+  first.current ??= rows[0]?.sym;
+  const sym = picked ?? first.current;
+  const p = useDesk<HtfPlot>("fx/htf/plot", { sym, tf: htf }, { enabled: !!sym, every: b?.busy ? 5000 : 60_000 });
+  const { q: chart, d, tick, bar, price, moving } = useFxChart(sym, tf);
+  const plotted = p.data;
+  const read = plotted?.read;
+
+  // The candles are those of the chosen length; the levels are the larger timeframe's own and never change with them.
+  const data = useMemo(() => (d ? ({ ...d, read: read ?? null } as unknown as LabChart) : null), [d, read]);
+  const plot = useMemo(() => (read ? { label: LABEL[htf], bias: read.bias, range: read.range, fit } : undefined), [read, htf, fit]);
+  const layers = useMemo(() => ({ vwap: false, ...Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) }) as Layers, [off]);
+  const trades = useMemo(() => (plotted ? { sym: plotted.sym, trades: plotted.trades } : null), [plotted]);
+  const running = plotted?.trades.filter((t) => t.status !== "CLOSED").pop() ?? null;
+  const row = b?.rows.find((r) => r.sym === sym);
+  const now = running && tick ? liveNote(running, tick) : null;
+
+  const show = (s: string, trade: Trade | null = null) => {
+    setPicked(s);
+    setGoTo(trade);
+    chartBox.current?.scrollIntoView?.({ block: "nearest" });
+  };
+  const pairButton = (s: string, trade: Trade | null = null) => (
+    <button type="button" onClick={() => show(s, trade)} aria-pressed={s === sym} className="rounded-chip font-semibold hover:underline focus-visible:shadow-focus focus-visible:outline-none">
+      {s}
+    </button>
+  );
+  const larger = <Segmented<HtfTf> ariaLabel="Larger timeframe" value={htf} onChange={setHtf} options={HTFS} size="md" />;
+  const seen = rows.filter((r) => matches(r, filter, favourites));
+
+  const chartPanel = (b: HtfBoard) => (
+    <Panel>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <Label htmlFor="ict-pair" className="sr-only">
+          Pair
+        </Label>
+        <Select value={sym} onValueChange={(s) => show(s)}>
+          <SelectTrigger id="ict-pair" className="w-32">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {b.rows.map((r) => (
+              <SelectItem key={r.sym} value={r.sym}>
+                {r.sym}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {full ? larger : null}
+        <Segmented<FxChartTf | "1d"> ariaLabel="Candles on the chart" value={tf} onChange={setTf} options={CHART_TFS} size="md" />
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Levels on the chart">
+          {LAYERS.map(([k, label]) => (
+            <Chip key={k} selected={layers[k]} onClick={() => setOff((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k]))}>
+              {label}
+            </Chip>
+          ))}
+          <Chip selected={fit} title="Keep the nearest level above and below the price on the screen" onClick={() => setFit(!fit)}>
+            Fit levels
+          </Chip>
+        </div>
+        <div className="ml-auto">
+          <FullWindowButton full={full} onChange={setFull} />
+        </div>
+      </div>
+      <p className="mb-2 text-body-sm text-muted-foreground">
+        {d && price !== undefined && price !== null ? (
+          <>
+            <b className="font-num text-foreground">{price.toFixed(d.digits)}</b> · {moving ? <b className="text-bullish">Live</b> : tick ? "no new prices: the market is quiet or closed" : (OLD[d.meta.reason ?? ""] ?? "waiting for the live price")}
+            {tick?.at ? ` · last price ${when(tick.at)}` : ""}
+            {plotted ? ` · ${LABEL[htf]} levels from closed candles up to ${when(plotted.last + 300)} IST` : ""}
+          </>
+        ) : (
+          "Loading"
+        )}
+      </p>
+      <div className={cn("ml relative", full ? "h-[max(320px,calc(100dvh-230px))]" : "h-[380px] md:h-[540px]")}>
+        {data ? (
+          <SmartChart data={data} digits={d?.digits} layers={layers} all={false} trades={trades} hot={hot} live={bar} goTo={goTo} studies={NO_STUDIES} plot={plot} />
+        ) : (
+          <LabState label="Chart" error={chart.error} loading={chart.isPending} onRetry={() => void chart.refetch()} />
+        )}
+      </div>
+      {p.error && !plotted ? <LabState label="Levels" error={p.error} onRetry={() => void p.refetch()} /> : null}
+      {running ? (
+        <p className="mt-2 text-body-sm" role="status">
+          {sideWord(running.side)} {running.p_in.toFixed(running.digits)} · {stateOf(running)} · stop {running.stop.toFixed(running.digits)}, half out {running.tp1.toFixed(running.digits)}, the rest {running.target.toFixed(running.digits)} ·{" "}
+          {running.concepts.join(", ")}
+          {now ? (
+            <>
+              {" "}
+              · price now <b className={cn("font-num", toneOf(now.r))}>{signedR(now.r)}</b> from the entry
+              {now.note ? <b className="text-warning"> · {now.note}; counted when the 5-minute candle closes</b> : null}
+            </>
+          ) : null}
+        </p>
+      ) : row?.wait ? (
+        <p className="mt-2 text-body-sm" role="status">
+          {touched(row.wait.kind)} {when(row.wait.at)}. A signal needs a {minutes(b.confirm)} candle that breaks the structure {row.bias > 0 ? "upwards" : "downwards"} by {when(row.wait.ends)}.
+        </p>
+      ) : (
+        <p className="mt-2 text-body-sm text-muted-foreground">No signal on {sym} now.</p>
+      )}
+    </Panel>
+  );
+
+  return (
+    <div className="space-y-3 pb-4">
+      <PageHeader
+        variant="compact"
+        title="Forex ICT tracker"
+        description="ICT and SMC levels of a larger timeframe on 30 pairs. They stay in place on the chart whatever candles you choose, and their signals are followed after every 5-minute candle."
+        source={<Badge variant="info">MetaTrader 5 candles</Badge>}
+        actions={full ? null : larger}
+      />
+      <LabState label="Forex ICT tracker" error={b ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />
+      {b ? (
+        <>
+          {b.problem ? <p className="text-body-sm text-warning">{PROBLEMS[b.problem] ?? b.problem}</p> : null}
+          {!b.rows.length ? (
+            <p role="status" className="text-body-sm text-muted-foreground">
+              {b.busy ? `Copying 5-minute candles, ${b.done} of ${b.of} pairs. The first time takes about a minute.` : "No 5-minute candles yet. Open MetaTrader 5 and log in first."}
+            </p>
+          ) : (
+            <>
+              <div ref={chartBox} data-ict-chart="">
+                {full ? null : chartPanel(b)}
+              </div>
+              <Dialog open={full} onOpenChange={setFull}>
+                <DialogContent className="block h-dvh max-h-none max-w-none overflow-auto rounded-none p-2 pt-12 sm:left-0 sm:top-0 sm:max-h-none sm:w-full sm:translate-x-0 sm:rounded-none">
+                  <DialogTitle className="sr-only">Forex ICT tracker, {sym}</DialogTitle>
+                  <DialogDescription className="sr-only">The chart over the whole window. Escape closes it.</DialogDescription>
+                  {chartPanel(b)}
+                </DialogContent>
+              </Dialog>
+
+              <Panel title="Pairs" note={b.last ? `Candles up to ${formatDateIST(new Date(b.last * 1000))}, ${time(b.last + 300)}${b.busy ? `. Copying new ones, ${b.done} of ${b.of}` : ""}` : undefined}>
+                <div className="mb-2">
+                  <FxPick value={filter} onChange={setFilter} />
+                </div>
+                <ScrollRegion label="Pairs" className="max-h-[420px] overflow-y-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="px-3">Pair</TableHead>
+                        <TableHead className="px-3">{LABEL[htf]} trend</TableHead>
+                        <TableHead className="px-3">State</TableHead>
+                        <TableHead className="px-3">Nearest level with the trend</TableHead>
+                        <TableHead className="px-3 text-right">Pips away</TableHead>
+                        <TableHead className="px-3 text-right">Price</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {seen.map((r) => (
+                        <TableRow key={r.sym} data-state={r.sym === sym ? "selected" : undefined}>
+                          <TableCell className="whitespace-nowrap px-3">
+                            <FavStar sym={r.sym} /> {pairButton(r.sym)}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap px-3 text-body-sm">
+                            <b className={r.bias > 0 ? "text-bullish" : r.bias < 0 ? "text-bearish" : undefined}>{r.bias > 0 ? "Up" : r.bias < 0 ? "Down" : "None"}</b>
+                            {r.event ? <span className="text-muted-foreground"> · {r.event.type} {when(r.event.time)}</span> : null}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap px-3 text-body-sm">
+                            {r.signal ? (
+                              <>
+                                {sideWord(r.signal.side)} {stateOf(r.signal)} <span className={cn("font-num", toneOf(r.signal.R))}>{r.signal.status === "OPEN" ? signedR(r.signal.R) : ""}</span>
+                              </>
+                            ) : r.wait ? (
+                              `${touched(r.wait.kind)}, waiting until ${when(r.wait.ends)}`
+                            ) : (
+                              <span className="text-muted-foreground">Watching</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap px-3 text-body-sm">
+                            {r.zone ? (
+                              <>
+                                {r.zone.kind} <span className="font-num">{r.zone.lo.toFixed(r.digits)}–{r.zone.hi.toFixed(r.digits)}</span>
+                                {r.zone.tested ? <span className="text-muted-foreground"> · touched before</span> : null}
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">None open</span>
+                            )}
+                          </TableCell>
+                          <TableCell className={cell}>{r.zone ? (r.zone.pips === 0 ? "inside" : num(r.zone.pips, 1)) : num(null)}</TableCell>
+                          <TableCell className={cell}>{r.price.toFixed(r.digits)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollRegion>
+                {seen.length ? null : <p className="text-body-sm text-muted-foreground">No pair fits the search.</p>}
+              </Panel>
+
+              <Panel title="Signals" note="New and running first, then the latest finished ones. Times in IST">
+                {b.signals.length ? (
+                  <ScrollRegion label="Signals" className="max-h-[480px] overflow-y-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="px-3">Pair</TableHead>
+                          <TableHead className="px-3">Found</TableHead>
+                          <TableHead className="px-3">Level</TableHead>
+                          <TableHead className="px-3">State</TableHead>
+                          <TableHead className="px-3 text-right">Result</TableHead>
+                          <TableHead className="px-3 text-right">Entry</TableHead>
+                          <TableHead className="px-3 text-right">Stop</TableHead>
+                          <TableHead className="px-3 text-right">Half out</TableHead>
+                          <TableHead className="px-3 text-right">Rest out</TableHead>
+                          <TableHead className="px-3 text-right">Lots for ${b.risk}</TableHead>
+                          <TableHead className="px-3">
+                            <span className="sr-only">Publish</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {b.signals.map((s) => (
+                          <TableRow key={`${s.sym}-${s.at}-${s.side}`} onMouseEnter={() => setHot(s.sym === sym ? (plotted?.trades.find((t) => t.at === s.at && t.side === s.side) ?? null) : null)} onMouseLeave={() => setHot(null)}>
+                            <TableCell className="whitespace-nowrap px-3">
+                              {pairButton(s.sym, s)} {sideWord(s.side)}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap px-3 text-body-sm">
+                              {when(s.at)}
+                              {s.session ? <span className="block text-muted-foreground">{s.session}</span> : null}
+                            </TableCell>
+                            <TableCell className="px-3 text-body-sm">{s.concepts.join(", ")}</TableCell>
+                            <TableCell className="whitespace-nowrap px-3 text-body-sm">{stateOf(s)}</TableCell>
+                            <TableCell className={cn(cell, toneOf(s.R))}>{signedR(s.R)}</TableCell>
+                            <TableCell className={cell}>{s.p_in.toFixed(s.digits)}</TableCell>
+                            <TableCell className={cn(cell, "text-bearish")}>
+                              {s.stop.toFixed(s.digits)}
+                              <span className="block text-body-sm text-muted-foreground">{num(s.pips, 1)} pips</span>
+                            </TableCell>
+                            <TableCell className={cn(cell, "text-bullish")}>{s.tp1.toFixed(s.digits)}</TableCell>
+                            <TableCell className={cn(cell, "text-bullish")}>
+                              {s.target.toFixed(s.digits)}
+                              <span className="block text-body-sm text-muted-foreground">{num(s.rr, 1)}R</span>
+                            </TableCell>
+                            <TableCell className={cell}>{s.lots > 0 ? num(s.lots) : "under 0.01"}</TableCell>
+                            <TableCell className="px-3 text-right">{s.status === "CLOSED" ? null : <PublishButton compact title={`${s.sym}: ${LABEL[htf]} ICT signal`} text={message(s)} />}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </ScrollRegion>
+                ) : (
+                  <p className="text-body-sm text-muted-foreground">No signal in the saved candles.</p>
+                )}
+              </Panel>
+
+              <Panel title="How these signals did" note={b.from ? `${LABEL[htf]} levels, ${b.rows.length} pairs since ${formatDateIST(new Date(b.from * 1000))}, recorded spread paid` : undefined}>
+                <ScrollRegion label="Results by level">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="px-3">Level</TableHead>
+                        <TableHead className="px-3 text-right">Trades</TableHead>
+                        <TableHead className="px-3 text-right">Won</TableHead>
+                        <TableHead className="px-3 text-right">Average</TableHead>
+                        <TableHead className="px-3 text-right">Total</TableHead>
+                        <TableHead className="px-3 text-right">First, second half</TableHead>
+                        <TableHead className="px-3">Verdict</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {b.record.map((r) => {
+                        const [word, tone] = verdict(r);
+                        return (
+                          <TableRow key={r.name}>
+                            <TableCell className="whitespace-nowrap px-3 font-semibold">{r.name}</TableCell>
+                            <TableCell className={cell}>{r.summary.n}</TableCell>
+                            <TableCell className={cell}>{r.summary.win === null ? num(null) : `${num(r.summary.win, 0)}%`}</TableCell>
+                            <TableCell className={cn(cell, toneOf(r.summary.avgR))}>{signedR(r.summary.avgR)}</TableCell>
+                            <TableCell className={cn(cell, toneOf(r.summary.totR))}>{signedR(r.summary.totR)}</TableCell>
+                            <TableCell className={cell}>
+                              {signedR(r.first)}, {signedR(r.second)}
+                            </TableCell>
+                            <TableCell className="px-3">
+                              <Badge variant={tone}>{word}</Badge>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </ScrollRegion>
+                <p className="mt-2 max-w-[90ch] text-body-sm text-muted-foreground">
+                  A signal needs four things, for buying (selling is the same upside down): the larger timeframe&apos;s last break of structure points up; price comes back to an order block or a fair value gap for the first time, or takes out a resting low and closes back above it; within two larger candles a {minutes(b.confirm)} candle closes above the last lower high; and the entry is in the lower half of the larger timeframe&apos;s swing with at least 2R to its high. The stop is under the level. Half goes out at 1R, the rest at the swing&apos;s high. 1R is the distance from entry to stop.
+                </p>
+              </Panel>
+            </>
+          )}
+        </>
+      ) : null}
+      <Disclaimer />
+    </div>
+  );
+}

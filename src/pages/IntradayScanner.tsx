@@ -476,7 +476,7 @@ export default function IntradayScanner() {
       <PageHeader
         variant="compact"
         title="NK F&O Screener"
-        description="Two rule-based scans of the F&O stocks on 5-minute candles: breakouts from R1 or R2 towards R3, and failed strong opens that turn down through S1. See the latest session or replay past days."
+        description="Two rule-based scans of the F&O stocks: breakouts from R1 or R2 towards R3 on 15-minute closes, and failed strong opens that turn down through S1 on 1-hour closes. See the latest session or replay past days."
         source={
           saved ? null : (
             <SourceBadge source={sample ? "sample" : source} asOf={intraday.data?.asOf} loading={loading} />
@@ -837,8 +837,8 @@ export default function IntradayScanner() {
           <>
             <p>
               Watch: the 09:15 to 09:30 candle closes above {level.toUpperCase()} and the stock is up on the day.
-              Signal: a later 5-minute candle closes above R2 and the VWAP, until 15:00. Stop: the low of the last
-              complete 15-minute candle. Target: R3.
+              Signal: a later 15-minute candle closes above R2 and the VWAP, from 09:45 until 15:00. Stop: the low of
+              that candle. Target: R3. Stop and target are followed on 5-minute candles.
             </p>
             <p>
               Checks: its sector is up 1% or more and not behind NIFTY; the price is above its 20-day average; no 10-day
@@ -849,8 +849,9 @@ export default function IntradayScanner() {
         ) : (
           <p>
             Watch: the first hour closes above the previous close with an upper wick more than twice the rest of its
-            range, and the stock then turns down on the day. Signal: a later 5-minute candle closes below S1 and the
-            VWAP. S2 and S3 are the goals; there is no stop, and the result runs to 15:15.
+            range, and the stock then turns down on the day. Signal: a later 1-hour candle closes below S1 and the VWAP,
+            at 11:15, 12:15, 13:15 or 14:15. S2 and S3 are the goals, followed on 5-minute candles; there is no stop,
+            and the result runs to 15:15.
           </p>
         )}
         <p>

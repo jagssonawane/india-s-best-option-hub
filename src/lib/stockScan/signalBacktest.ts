@@ -11,24 +11,23 @@ export interface Circumstance {
 /** Fixed limits, not fitted to the chosen days: a limit fitted to them would always look good. */
 export const CIRCUMSTANCES: Record<IntradayScanner, Circumstance[]> = {
   r1r3: [
-    { id: "used", label: "Had already moved over 125% of its usual daily range", test: (f) => (f.used ?? 0) > 125, since2022: { won: 47, avg: -15 } },
-    { id: "wide", label: "Stop more than 3% away", test: (f) => (f.risk ?? 0) > 3, since2022: { won: 50, avg: -17 } },
-    { id: "tight", label: "Stop less than 0.75% away", test: (f) => f.risk !== null && f.risk < 0.75, since2022: { won: 34, avg: -8 } },
-    { id: "late", label: "Signal after 09:45", test: (_f, r) => (r.signalAt as number) > 585, since2022: { won: 37, avg: -10 } },
-    { id: "market", label: "NIFTY was down on the day", test: (f) => (f.market ?? 0) < 0, since2022: { won: 49, avg: -11 } },
-    { id: "atR3", label: "Already at or above R3", test: (f) => f.goal <= 0, since2022: { won: 32, avg: -11 } },
-    { id: "checks", label: "Sector, trend or room check failed", test: (_f, r) => Object.values(r.checks ?? {}).some((c) => c[0] === false), since2022: { won: 49, avg: -9 } },
+    { id: "used", label: "Had already moved over 125% of its usual daily range", test: (f) => (f.used ?? 0) > 125, since2022: { won: 36, avg: -9 } },
+    { id: "tight", label: "Stop less than 0.75% away", test: (f) => f.risk !== null && f.risk < 0.75, since2022: { won: 29, avg: -8 } },
+    { id: "late", label: "Signal after 09:45", test: (_f, r) => (r.signalAt as number) > 585, since2022: { won: 34, avg: -9 } },
+    { id: "market", label: "NIFTY was down on the day", test: (f) => (f.market ?? 0) < 0, since2022: { won: 34, avg: -10 } },
+    { id: "atR3", label: "Already at or above R3", test: (f) => f.goal <= 0, since2022: { won: 30, avg: -4 } },
+    { id: "checks", label: "Sector, trend or room check failed", test: (_f, r) => Object.values(r.checks ?? {}).some((c) => c[0] === false), since2022: { won: 34, avg: -7 } },
   ],
   fire: [
-    { id: "used", label: "Had already moved over 125% of its usual daily range", test: (f) => (f.used ?? 0) > 125, since2022: { won: 38, avg: -15 } },
-    { id: "far", label: "S2 more than 1.3% away", test: (f) => f.goal > 1.3, since2022: { won: 40, avg: -13 } },
-    { id: "gap", label: "Opened less than 0.4% up", test: (f) => f.gap < 0.4, since2022: { won: 40, avg: -13 } },
-    { id: "late", label: "Signal after 13:30", test: (_f, r) => (r.signalAt as number) > 810, since2022: { won: 36, avg: -9 } },
-    { id: "market", label: "NIFTY was up more than 0.4%", test: (f) => (f.market ?? 0) > 0.4, since2022: { won: 41, avg: -6 } },
+    { id: "used", label: "Had already moved over 125% of its usual daily range", test: (f) => (f.used ?? 0) > 125, since2022: { won: 44, avg: -7 } },
+    { id: "far", label: "S2 more than 1.3% away", test: (f) => f.goal > 1.3, since2022: { won: 49, avg: -9 } },
+    { id: "gap", label: "Opened less than 0.4% up", test: (f) => f.gap < 0.4, since2022: { won: 41, avg: -12 } },
+    { id: "late", label: "Signal after 13:30", test: (_f, r) => (r.signalAt as number) > 810, since2022: { won: 40, avg: -7 } },
+    { id: "market", label: "NIFTY was up more than 0.4%", test: (f) => (f.market ?? 0) > 0.4, since2022: { won: 42, avg: -5 } },
   ],
 };
 /** All signals of the same five years, for comparison. */
-export const SINCE_2022: Record<IntradayScanner, { n: number; won: number; avg: number }> = { r1r3: { n: 5891, won: 48, avg: -8 }, fire: { n: 2790, won: 42, avg: -6 } };
+export const SINCE_2022: Record<IntradayScanner, { n: number; won: number; avg: number }> = { r1r3: { n: 5410, won: 34, avg: -7 }, fire: { n: 1623, won: 44, avg: -5 } };
 /** The circumstances of a signal; none for one saved by an older version. */
 export const circumstancesOf = (r: IntradayRow): string[] => (r.facts ? CIRCUMSTANCES[r.scanner].filter((c) => c.test(r.facts as SignalFacts, r)).map((c) => c.id) : []);
 

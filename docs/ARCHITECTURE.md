@@ -100,7 +100,15 @@ A FastAPI service (port 8811, `DESK_URL`) behind `GET /api/desk/*`; the proxy ch
 - `fx.py` tests strategies on candles in `data/fx`. `mt5_sync.py` writes them; it runs on Windows Python inside
   MetaTrader's own Wine, and only when the terminal is already open. Pairs are in `pairs.json`.
 
-It has no Docker image yet: with Docker these pages say the service is off.
+In Docker (`services/desk/Dockerfile`) it cannot reach MetaTrader, so with `MT5_BRIDGE_URL` set `fx.py` asks `mt5_bridge.py`:
+
+```
+MetaTrader 5 (Wine) <-> mt5_sync.py <-> mt5_bridge.py (macOS LaunchAgent, 127.0.0.1:8813) <-> desk container <-> proxy <-> page
+                                              candles: services/desk/data/fx, a folder both sides share
+```
+
+The daemon connects within 20 seconds of MetaTrader opening and keeps the connection. While `npm run dev` runs it steps aside, because two
+programs must not write the same candle files. Its log is `~/Library/Logs/optionhub-mt5-bridge.log`.
 
 ### 1e. Company data: `server/company`
 

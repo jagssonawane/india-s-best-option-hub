@@ -10,6 +10,7 @@ import pytest
 import ai
 import backtest
 import fx
+import htf
 import ict
 import market
 import play
@@ -119,6 +120,35 @@ def test_sync_never_starts_a_closed_metatrader(monkeypatch):
     monkeypatch.setattr(fx, "WINE", str(fx.HERE / "pairs.json"))
     monkeypatch.setattr(fx, "_sync", lambda: pytest.fail("started"))
     assert fx.sync()["problem"] == "mt5-closed"
+
+
+def test_in_docker_metatrader_is_asked_through_the_bridge_and_a_missing_one_is_named(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import mt5_bridge
+    monkeypatch.setattr(fx, "ROOT", tmp_path)
+    asked = []
+    monkeypatch.setattr(mt5_bridge, "desk_runs", lambda: False)
+    monkeypatch.setattr(mt5_bridge, "fx", types.SimpleNamespace(ask=lambda *a: (asked.append(a), (b'{"bid": 1.1}', None))[1], sync=lambda: {**dict(open=True, installed=True, synced=5, server="Demo", pairs=9, of=57, problem=None, done=0, total=9), "running": True}, meta=lambda: {"pairs": {"GBPUSD": {}}}, bridge=lambda: {"open": True, "installed": True, "synced": 5, "server": "Demo", "pairs": 9, "of": 57, "running": True, "problem": None, "done": 2, "total": 9}))
+    page = TestClient(mt5_bridge.app, base_url="http://127.0.0.1")
+    monkeypatch.setattr(fx, "BRIDGE", "http://bridge")
+    monkeypatch.setattr(fx, "SYNC", dict(fx.SYNC))
+    monkeypatch.setattr(fx.subprocess, "Popen", lambda *a, **k: pytest.fail("a container cannot start MetaTrader's reader"))
+    monkeypatch.setattr(fx.urllib.request, "urlopen", lambda url, data, timeout: __import__("io").BytesIO(page.request("GET" if data is None else "POST", url.replace("http://bridge", "")).content))
+    assert fx.ask("EURUSD", "5m", "tick") == ('{"bid": 1.1}', None) and fx.fresh("EURUSD", "1m") is None
+    assert asked == [("EURUSD", "5m", "tick"), ("EURUSD", "1m")]
+    assert fx.bridge()["done"] == 2 and fx.SYNC["running"] and fx.bridge()["synced"] is None         # no candles in this folder
+    assert fx.sync()["running"] and page.get("/sync").status_code == 405                    # a link in a web page cannot start a copy
+    assert mt5_bridge.beat() == "connected to MetaTrader" and asked[-1] == ("GBPUSD", "5m", "tick")
+    assert page.get("/ask?sym=EURUSD&tf=7m").status_code == 422
+    assert page.get("/bridge", headers={"host": "evil.example"}).status_code == 400
+    monkeypatch.setattr(mt5_bridge, "desk_runs", lambda: True)
+    n = len(asked)
+    assert page.get("/ask?sym=EURUSD&tf=5m").status_code == 503 and "npm run dev" in mt5_bridge.beat() and len(asked) == n
+
+    def refused(*a, **k):
+        raise ConnectionRefusedError
+    monkeypatch.setattr(fx.urllib.request, "urlopen", refused)
+    assert fx.ask("EURUSD", "5m") == (None, "mt5-bridge-off") and fx.sync()["problem"] == "mt5-bridge-off" and not fx.SYNC["running"]
 
 
 def copier(monkeypatch, tmp_path, lines, **k):
@@ -333,6 +363,33 @@ def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
             assert np.allclose([o[1:] for o in mine[0]], [np.array(o[1:]) + 2.2 for o in other[0]], atol=1e-8), name
     print(count)
     assert sum(count.values()) > 60 and sum(v > 0 for v in count.values()) >= 6, count
+
+
+def test_larger_timeframe_levels_and_signals_never_look_ahead_and_selling_mirrors_buying(monkeypatch):
+    monkeypatch.setattr(fx, "meta", lambda: None)
+    pick = lambda r, tf, end: [(t["at"], t["side"], t["p_in"], t["stop"], t["target"], t["concepts"]) for t in r[tf]["trades"] if t["t_in"] <= end]
+    seen = 0
+    for seed in range(3):
+        d = walk(seed)
+        end = int(d.index[15000].timestamp())
+        whole, part = htf.of_pair("EURUSD", d), htf.of_pair("EURUSD", d.iloc[:15001])
+        turned = htf.of_pair("EURUSD", (2.2 - d[["open", "low", "high", "close"]]).set_axis(["open", "high", "low", "close"], axis=1).assign(spread=0.0))
+        for tf in htf.TFS:
+            assert pick(whole, tf, end) == pick(part, tf, end)
+            mine, other = whole[tf]["trades"], turned[tf]["trades"]
+            assert [(t["at"], -t["side"], t["concepts"]) for t in mine] == [(t["at"], t["side"], t["concepts"]) for t in other]
+            for kind in ("obs", "fvgs"):
+                assert sorted(z["lo"] for z in whole[tf]["read"]["chart"][kind]) == pytest.approx(sorted(2.2 - z["hi"] for z in turned[tf]["read"]["chart"][kind]), abs=2e-5)
+            seen += len(mine)
+    assert seen > 20
+
+
+def test_an_order_block_is_the_last_falling_candle_and_a_close_through_it_ends_it():
+    o = [10, 11, 10.5, 9, 10, 12, 13]
+    c = [11, 10.5, 9, 10, 12, 13, 14]
+    k = {"o": np.array(o, float), "c": np.array(c, float), "h": np.maximum(o, c) + 0.1, "l": np.minimum(o, c) - 0.1, "s": {"breaks": [(5, 0, 3)]}, "closed": 7}
+    assert ("ob", 8.9, 10.6, 2, 5) in [(a, round(b, 6), round(d, 6), e, f) for a, b, d, e, f in htf._zones({}, k)]
+    assert not [z for z in htf._zones({}, {**k, "closed": 5}) if z[0] == "ob"]      # not before the candle that broke the structure has closed
 
 
 def idea(bars, side=1, spread=0.0, **k):

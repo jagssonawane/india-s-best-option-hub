@@ -1,11 +1,30 @@
 # Changelog
 
+## Unreleased: Docker for the desk service, and a MetaTrader daemon
+
+- `npm run docker` now also runs the desk service, so the strategy screener and all forex pages work in Docker. The containers reach
+  ClickHouse, the Kite CLI and the TradingView scraper, and use the data folders of `npm run dev`.
+- `npm run desk:bridge` installs a daemon on a Mac that stays connected to an open MetaTrader 5 and passes its prices to the containers.
+  It starts at login, never opens MetaTrader and places no orders. `npm run desk:bridge:stop` removes it.
+
+## Unreleased: Forex ICT tracker
+
+- New page `/forex-ict`, separate from the forex screener and the playbook: order blocks, fair value gaps, BOS and CHoCH, resting highs
+  and lows, 50% and OTE of the 1-hour, 4-hour or daily chart on 30 pairs. You pick the larger timeframe; its levels stay at the same
+  prices and times on 1-minute to daily candles.
+- Signals: a level touched with the larger trend and confirmed by a smaller candle (5 minutes for 1H, 15 for 4H, 1 hour for daily),
+  with entry, stop, two exits and lots. Scanned after every 5-minute candle; the chosen pair's price moves every 2 seconds.
+- The page shows what the same signals earned since August 2025. So far all three timeframes lost money.
+
 ## Unreleased: NK F&O Screener matches Chartink and Zerodha, and shows why signals failed
 
 - The stock list is today's F&O list from Zerodha's public file, read once a day (new route `/api/x/fno-stocks`). The built-in list
   was old: 31 stocks such as ADANIPOWER were missing and 17 had left F&O.
 - R1, R2, R3 and S1, S2, S3 equal Zerodha's intraday chart: they use the last price traded the day before, and R3/S3 are the pivot
   plus or minus twice the day's range, everywhere in the app. Which stocks get listed still follows the official close, as on Chartink.
+- R1 to R3 signals now come from 15-minute closes (09:45 to 15:00) instead of 5-minute ones. The stop is the low of that candle.
+- Fire and Forget signals now come from 1-hour closes (11:15 to 14:15) instead of 5-minute ones. S2 and S3 count only when reached after
+  the signal. Both scans still follow a running trade on 5-minute candles.
 - An R1 to R3 signal needs more than 99,999 shares traded that day, as on Chartink.
 - Backtest: how many signals reached the target, "Why signals failed" with a switch to leave out each circumstance, a figure for
   each since 2022, and what was against every single trade.

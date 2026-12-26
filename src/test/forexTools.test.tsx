@@ -10,6 +10,8 @@ import { PublishButton } from "@/components/desk/PublishButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { engineStore } from "@/lib/alerts/serverEngine";
 import ForexBacktest from "@/pages/ForexBacktest";
+import { SmartChart } from "@/components/swing/SmartChart";
+import ForexIct from "@/pages/ForexIct";
 import ForexPlaybook from "@/pages/ForexPlaybook";
 import ForexSmartMoney from "@/pages/ForexSmartMoney";
 import SectorPerformance from "@/pages/SectorPerformance";
@@ -157,6 +159,40 @@ it("shows a playbook idea with its order, lots and news, and calls luck luck", a
   expect(screen.getByText(/waiting for the shift/)).toBeInTheDocument();
   expect(await screen.findByText("Could be luck")).toBeInTheDocument();
   expect(screen.getByText("Lost money")).toBeInTheDocument();
+});
+
+// jsdom has no canvas: what the page hands to the chart is what counts here.
+vi.mock("@/components/swing/SmartChart", () => ({ SmartChart: vi.fn(() => <div data-testid="chart" />) }));
+
+it("keeps the larger timeframe's levels while the candles change, and follows the running signal", async () => {
+  const signal = { sym: "EURUSD", digits: 5, side: -1, status: "OPEN", concepts: ["Order block"], session: "London", at: 1798100000, t_in: 1798100000, p_in: 1.1, stop: 1.101, tp1: 1.099, target: 1.097, rr: 3, pips: 10, lots: 1, half: false, R: 0.4 };
+  const read = { price: 1.0996, bias: -1, range: { lo: 1.09, hi: 1.11 }, liquidity: { levels: [{ label: "4H low", price: 1.09 }] }, chart: { obs: [{ dir: -1, lo: 1.1, hi: 1.1008, time: 1798000000, dist_pct: 0.03 }], fvgs: [], events: [] } };
+  const row = (sym: string, more: object) => ({ sym, group: "Major", digits: 5, price: 1.0996, bias: -1, event: null, zone: null, wait: null, signal: null, ...more });
+  const record = { name: "All signals", summary: { n: 400, win: 19, avgR: -0.2, totR: -80, pf: 0.7, dd: 98 }, first: -50, second: -30, err: 0.05 };
+  const candles = [{ time: 1798099000, open: 1.1, high: 1.1, low: 1.1, close: 1.1, volume: 1 }];
+  open(<ForexIct />, {
+    "desk/fx/htf/plot": { sym: "EURUSD", tf: "4h", last: 1798101000, read, trades: [signal] },
+    "desk/fx/htf": { tf: "4h", confirm: 15, busy: false, done: 0, of: 30, problem: null, risk: 100, last: 1798101000, from: 1756000000, rows: [row("AUDCAD", {}), row("GBPUSD", { wait: { kind: "Fair value gap", at: 1798100000, ends: 1798128000 } }), row("EURUSD", { signal })], signals: [signal], record: [record] },
+    "desk/fx/chart": { sym: "EURUSD", tf: "15m", digits: 5, ltp: 1.1, prev: 1.1, candles, read: { chart: { obs: ["the chart's own"] } }, meta: { asOf: 1798101000, reason: null } },
+    "desk/fx/live": { reason: null, at: Math.floor(Date.now() / 1000), bid: 1.0987, ask: 1.0988, candles },
+  });
+  expect(await screen.findByText(/Price is at the first exit/)).toBeInTheDocument(); // a sale is closed at the buyer's price
+  expect(screen.getByText("+1.20R")).toBeInTheDocument();
+  const pairs = screen.getByRole("region", { name: "Pairs" });
+  expect(within(pairs).getAllByRole("button", { name: /^[A-Z]{6}$/ }).map((x) => x.textContent)).toEqual(["EURUSD", "GBPUSD", "AUDCAD"]);
+  expect(screen.getByText("Lost money")).toBeInTheDocument();
+  const drawn = () => vi.mocked(SmartChart).mock.lastCall![0];
+  const before = drawn();
+  expect(before.data.read).toEqual(read);
+  expect(before.plot).toEqual({ label: "4H", bias: -1, range: read.range, fit: true });
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Candles on the chart" })).getByText("5m"));
+  await vi.waitFor(() => expect(calls.some((c) => c.url.includes("fx/chart") && c.url.includes("tf=5m"))).toBe(true));
+  await vi.waitFor(() => expect(drawn().data).not.toBe(before.data));
+  expect(drawn().data.read).toBe(before.data.read); // the very same levels
+  expect(drawn().plot).toBe(before.plot);
+  expect(calls.filter((c) => c.url.includes("fx/htf/plot")).every((c) => c.url.includes("tf=4h"))).toBe(true);
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Larger timeframe" })).getByText("1H"));
+  await vi.waitFor(() => expect(calls.some((c) => c.url.includes("fx/htf/plot") && c.url.includes("tf=60m"))).toBe(true));
 });
 
 it("shows the pairs' volume, spread and structure, and filters by currency", async () => {

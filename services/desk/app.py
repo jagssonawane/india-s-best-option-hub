@@ -10,6 +10,7 @@ import ai
 import backtest
 import company
 import fx
+import htf
 import ict
 import market
 import play
@@ -90,6 +91,16 @@ def fx_market():
 @app.get("/api/fx/stage")
 def fx_stage():
     return stage.board()
+
+
+@app.get("/api/fx/htf")
+def fx_htf(tf: str = Query("60m", pattern="^(60m|4h|1d)$")):
+    return htf.board(tf)
+
+
+@app.get("/api/fx/htf/plot")
+def fx_htf_plot(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", pattern="^(60m|4h|1d)$")):
+    return htf.plot(sym, tf)
 
 
 @app.get("/api/fx/pair")

@@ -237,6 +237,17 @@ export const TOURS: Record<string, PageTour> = {
       { title: "How the eight setups did", purpose: "Each setup's past trades on the same pairs, with the spread paid.", helps: "Read the verdict before you trade one. Fewer than 20 trades prove nothing." },
     ],
   },
+  "/forex-ict": {
+    who: "Forex traders who read the larger timeframe and enter on a smaller one",
+    with: ["/forex-playbook", "/forex-calendar"],
+    steps: [
+      { title: "Forex ICT tracker", at: HEADER, purpose: "Order blocks, fair value gaps, structure and liquidity of the 1-hour, 4-hour or daily chart on 30 pairs. The switch on the right picks that timeframe.", helps: "Start with 4H for fewer, wider levels, or 1H for more signals." },
+      { title: "The chart", at: "[data-ict-chart]", purpose: "Change the candles from 1 minute to a day: the levels stay at the same prices and times.", helps: "Go down to 5 or 15 minutes to watch how price behaves inside a level." },
+      { title: "Pairs", purpose: "The trend, the nearest level and the state of every pair: watching, touched, new signal or running.", helps: "Pairs with something going on stand first. Click one to see it on the chart." },
+      { title: "Signals", purpose: "New, running and past signals with entry, stop, both exits and the result so far.", helps: "They are worked out again from closed candles only, so an old signal never changes afterwards." },
+      { title: "How these signals did", purpose: "The same rules on the saved candles, with the spread paid.", helps: "Read the verdict before you follow a signal." },
+    ],
+  },
   "/forex-backtest": {
     who: "Forex traders who want to test a rule before risking money",
     with: ["/forex-screener", "/strategies"],

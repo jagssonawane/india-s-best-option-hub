@@ -331,6 +331,13 @@ export const ForexScreenerIcon = createIcon("ForexScreenerIcon", <>
   <path d="M18.6 16.6l2.4 2.4" />
 </>);
 
+/** Forex ICT tracker: a price path that turns at a marked zone. */
+export const ForexIctIcon = createIcon("ForexIctIcon", <>
+  <rect x="3.5" y="14" width="17" height="5" rx="1" {...soft} />
+  <path d="M3.5 14h17M3.5 19h17" />
+  <path d="M4 6l5 9 4-6 3 3 4-7" />
+</>);
+
 /** Service health: pulse line inside a rounded monitor. */
 export const ServiceHealthIcon = createIcon("ServiceHealthIcon", <>
   <rect x="3.5" y="4.5" width="17" height="15" rx="3" {...soft} />

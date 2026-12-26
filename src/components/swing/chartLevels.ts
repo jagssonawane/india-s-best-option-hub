@@ -26,6 +26,7 @@ export function nearZones(zones: readonly Zone[]): Zone[] {
 export function breakLines(candles: readonly Candle[], events: NonNullable<LabChart["read"]>["chart"]["events"], limit: number): BreakLine[] {
   const at = new Map(candles.map((c, i) => [c.time, i]));
   return (events ?? []).slice(-limit).flatMap((e) => {
+    if (e.from !== undefined) return candles.length && e.time >= candles[0].time ? [{ type: e.type, dir: e.dir, level: e.level, from: e.from, to: e.time }] : [];
     const end = at.get(e.time);
     if (end === undefined) return [];
     let i = end - 1;

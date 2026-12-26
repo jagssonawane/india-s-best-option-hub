@@ -250,14 +250,14 @@ describe("scanner alerts", () => {
 
   function scanSetup(over = {}) {
     const x = setup();
-    const five = [121, 121, 122, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p));
+    const five = [121, 121, 122, 122, 123, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p));
     const getCandles = vi.fn(async (_s, interval) => (interval === "D" ? [c(t0 - 86400, 100, 90, 110)] : five));
     const engine = createEngine({
       store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, getHolidays: async () => [],
       marketFromChain, quoteFromChain: contractQuote, getCandles, fetchImpl: x.fetchImpl, now: () => x.clock.t, ...over,
     });
     engine.setTelegram({ token: TOKEN, chatId: "42" });
-    x.clock.t = (t0 + 21 * 60) * 1000; // 09:36
+    x.clock.t = (t0 + 31 * 60) * 1000; // 09:46
     return { ...x, engine, getCandles, five };
   }
 
@@ -268,7 +268,7 @@ describe("scanner alerts", () => {
     engine.setScanners(BODY);
     expect((await engine.scanTick()).ran).toBe(true);
     expect(titles(sent)).toEqual(["R1 to R3 breakout: the 09:30 list", "R1 to R3 breakout: 1 new signal"]);
-    expect(sent[1].body.text).toContain("AAA 124.00 at 09:35");
+    expect(sent[1].body.text).toContain("AAA 124.00 at 09:45");
     expect(await engine.scanTick()).toMatchObject({ ran: false, reason: "waiting" }); // same candle
     clock.t += 300_000;
     await engine.scanTick();
@@ -309,11 +309,11 @@ describe("scanner alerts", () => {
     x.engine.setHub({ pictures: true });
     await x.engine.scanTick();
     expect(calls.map((y) => y.method)).toEqual(["sendMessage", "sendPhoto"]); // the list stays text
-    expect(signal()[0].body.caption).toContain("AAA 124.00 at 09:35");
+    expect(signal()[0].body.caption).toContain("AAA 124.00 at 09:45");
     const [chart] = drawCharts.mock.calls[0][0];
-    expect(chart).toMatchObject({ symbol: "AAA", title: "R1 to R3 breakout, signal at 09:35", markers: [{ text: "Buy", time: t0 + 900 + 19_800 }] });
-    expect(chart.lines.map((l) => [l.label, l.price])).toEqual([["Entry", 124], ["Stop", 120], ["R2", 120], ["R3", 140]]);
-    x.five.push(c(t0 + 1200, 141, 125, 141));
+    expect(chart).toMatchObject({ symbol: "AAA", title: "R1 to R3 breakout, signal at 09:45", markers: [{ text: "Buy", time: t0 + 1500 + 19_800 }] });
+    expect(chart.lines.map((l) => [l.label, l.price])).toEqual([["Entry", 124], ["Stop", 121], ["R2", 120], ["R3", 140]]);
+    x.five.push(c(t0 + 1800, 141, 125, 141));
     x.clock.t += 300_000;
     await x.engine.scanTick();
     expect(calls.find((y) => y.body.caption?.includes("R3 reached: AAA"))?.method).toBe("sendPhoto");
@@ -342,7 +342,7 @@ describe("scanner alerts", () => {
     clock.t = (t0 + 373 * 60) * 1000; // 15:28, the feed is behind
     await engine.scanTick();
     expect(save.mock.calls.at(-1)[0].complete).toBe(false);
-    for (let i = 4; i < 72; i++) five.push(c(t0 + i * 300, 124));
+    for (let i = 6; i < 72; i++) five.push(c(t0 + i * 300, 124));
     clock.t = (t0 + 384 * 60) * 1000; // 15:39
     await engine.scanTick();
     expect(save.mock.calls.at(-1)[0].complete).toBe(true);
@@ -364,12 +364,12 @@ describe("scanner alerts", () => {
     const { engine, sent, clock, getCandles, five } = scanSetup();
     engine.setScanners(BODY);
     await engine.scanTick(); // signal at 124; R3 of 110/90/100 is 140
-    five.push(c(t0 + 1200, 141, 125, 141));
+    five.push(c(t0 + 1800, 141, 125, 141));
     clock.t += 300_000;
     await engine.scanTick();
     expect(sent.at(-2).body.text).toContain("R3 reached: AAA 140.00, +12.9% since the signal at 124.00");
-    expect(sent.at(-1).body.text).toMatch(/^R1 to R3 breakout: update 09:40[^]*1 running, 0 watching[^]*AAA 141.00/);
-    for (let i = 5; i < 72; i++) five.push(c(t0 + i * 300, 141));
+    expect(sent.at(-1).body.text).toMatch(/^R1 to R3 breakout: update 09:50[^]*1 running, 0 watching[^]*AAA 141.00/);
+    for (let i = 7; i < 72; i++) five.push(c(t0 + i * 300, 141));
     clock.t = (t0 + 361 * 60) * 1000; // 15:16
     await engine.scanTick();
     clock.t += 300_000;
@@ -380,7 +380,7 @@ describe("scanner alerts", () => {
 
     const dead = scanSetup();
     dead.engine.setScanners(BODY);
-    dead.clock.t = (t0 + 90 * 60) * 1000; // 10:45, newest candle 09:35
+    dead.clock.t = (t0 + 90 * 60) * 1000; // 10:45, newest candle 09:45
     await dead.engine.scanTick();
     expect(titles(dead.sent)).toContain("Scanner prices have stopped");
     expect(getCandles).toHaveBeenCalled();
@@ -402,7 +402,7 @@ describe("scanner alerts", () => {
 
   it("starts each scanner at its own time and updates as often as asked", async () => {
     const { engine, sent, clock, five } = scanSetup();
-    for (let i = 4; i < 30; i++) five.push(c(t0 + i * 300, 124));
+    for (let i = 6; i < 30; i++) five.push(c(t0 + i * 300, 124));
     engine.setHub({ scans: { r1r3: { startAt: "09:45", every: 15 } } });
     engine.setScanners({ ...BODY, fire: true });
     clock.t = (t0 + 29 * 60) * 1000; // 09:44
@@ -442,7 +442,7 @@ describe("scanner alerts", () => {
   });
 
   it("scans stored candles, and downloads only what the database lacks", async () => {
-    const stored = { D: [c(t0 - 86400, 100, 90, 110)], 5: [c(t0 - 63_000, 100), ...[121, 121, 122, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p))] };
+    const stored = { D: [c(t0 - 86400, 100, 90, 110)], 5: [c(t0 - 63_000, 100), ...[121, 121, 122, 122, 123, 124].map((p, i) => c(t0 + i * 300, p, p - 1, p))] };
     const candles = { due: () => false, status: () => ({ configured: true }), live: vi.fn(async () => 1), fill: vi.fn(), read: vi.fn(async (_s, interval) => new Map([["AAA", stored[interval]], ["NIFTY", stored[interval]]])) };
     const { engine, sent, getCandles, clock } = scanSetup({ candles });
     engine.setScanners(BODY);
@@ -488,7 +488,7 @@ describe("scanner alerts", () => {
     await engine.scanTick();
     expect(sent.find((s) => s.body.text.includes("new signal")).body.text).toContain("125 CE");
     expect(sent.at(-1).body.text).toContain("AAA 125 CE above its R1 6.00, last 6.50");
-    five.push(c(t0 + 1200, 125));
+    five.push(c(t0 + 1800, 125));
     clock.t += 300_000;
     await engine.scanTick();
     expect(sent.filter((s) => s.body.text.includes("Option levels"))).toHaveLength(1);

@@ -4517,6 +4517,7 @@ function serviceHealth() {
       id: "mt5", name: "MetaTrader 5", use: "Forex pairs and forex screener", where: "Program on this computer",
       check: async () => {
         const b = await askDesk("fx/bridge");
+        if (b.problem === "mt5-bridge-off") throw new Error("The daemon does not answer. Run once: npm run desk:bridge");
         if (!b.installed) return { off: true };
         if (!b.open) throw new Error("Closed. Open it and log in to copy new candles");
         return b.server ? { where: `Program on this computer · ${b.server}` } : undefined;

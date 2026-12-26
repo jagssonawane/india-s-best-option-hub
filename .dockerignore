@@ -26,7 +26,7 @@ Thumbs.db
 # Docker files themselves
 Dockerfile
 .dockerignore
-docker-compose.yml
+docker-compose*.yml
 
 # Local AI/tool artefacts
 .lovable
@@ -38,3 +38,11 @@ screenshots
 
 # The swing engine has its own image (docker-compose.yml)
 services
+
+# Not part of the site
+docs
+.impeccable
+.pytest_cache
+crates
+src-tauri
+e2e

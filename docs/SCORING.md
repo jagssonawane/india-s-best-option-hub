@@ -138,6 +138,12 @@ each move divided by that pair's usual one. 5 is neutral; 0 and 10 are an averag
 York, and the volume is compared with the same hours of the last 20 days. It counts price changes at your broker,
 because forex has no central exchange.
 
+**Forex ICT tracker**, `services/desk/htf.py`. No score: a signal is there or not. Measured on 30 pairs, August 2025 to 24 December
+2026, recorded spread paid, average per trade with its standard error: 1H levels 1,326 trades, 20% won, -0.26R (0.03); 4H 428 trades,
+19% won, -0.18R (0.07); daily 81 trades, 17% won, -0.22R (0.11). All three lost money. Order blocks on 1H broke even over 36 trades, too
+few to mean anything. The rules were set before this was measured and not adjusted to it. "Won" leaves out trades that took half at 1R
+and were then stopped, which end near 0R.
+
 ### Options
 
 | Score | Range | Formula | File |
@@ -163,11 +169,11 @@ No score. They are rules that are met or not; judge them by their backtest.
 
 "Why signals failed" on the NK F&O Screener compares trades under a circumstance with all others. Measured on 3 January 2022 to
 24 December 2026, today's F&O stocks and 17 that left, ₹10,000 a trade, the screener's own exits, after charges, no slippage:
-R1 to R3 had 5,891 trades, 48% won, average -₹8; Fire and Forget 2,790 trades, 42% won, average -₹6. Neither made money.
-Difference per trade against the other trades, with the 95% range from resampling whole days: R1 to R3, over 125% of the usual daily
-range already used, -₹9 (-18 to 0); stop more than 3% away, -₹11 (-24 to +2). Fire and Forget, opened less than 0.4% up, -₹13 (-29
-to -1); S2 more than 1.3% away, -₹14 (-27 to 0); range over 125%, -₹11 (-24 to +2). The others are not different from chance, and
-with twelve tried, one or two of these can be chance as well. Leaving them out makes the loss smaller, not a profit. The limits are
+R1 to R3 (15-minute closes) had 5,410 trades, 34% won, average -₹7; Fire and Forget (1-hour closes) 1,623 trades, 44% won,
+average -₹5. Neither made money. Other entries for R1 to R3 were no better: 5-minute closes 48% won, -₹8; 15-minute closes with the stop under the
+candle before, 47% won, -₹8. Fire and Forget on 5-minute closes: 2,799 trades, 42% won, -₹6. Difference per trade against the other trades, with the 95% range from resampling whole days: no
+circumstance of either scan is different from chance (R1 to R3, range over 125%: -₹3, -9 to +3; Fire and Forget, opened less than 0.4%
+up: -₹11, -29 to +5), so leaving them out is not a proven improvement. The limits are
 fixed in `src/lib/stockScan/signalBacktest.ts`; they were chosen with this same data, so expect less from them on new days. Stocks that left F&O earlier are missing, which flatters the past a little.
 
 ## Rules for reading any score here

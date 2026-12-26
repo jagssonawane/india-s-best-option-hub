@@ -12,6 +12,9 @@ describe("smart-money levels on the chart", () => {
   it("draws a break from the swing it broke", () => {
     const candles = [10, 14, 12, 11, 15].map((high, time) => ({ time, high, low: high - 2, open: high - 1, close: high - 1 }) as Candle);
     expect(breakLines(candles, [{ time: 4, type: "BOS", dir: "bull", level: 14 }], 6)).toEqual([{ type: "BOS", dir: "bull", level: 14, from: 1, to: 4 }]);
+    // A larger timeframe names its own swing: its times need not be candles of this chart, but one that ended before them is not drawn.
+    const own = { type: "BOS", dir: "bull" as const, level: 14, from: -8 };
+    expect(breakLines(candles, [{ ...own, time: -4 }, { ...own, time: 2.5 }], 6)).toEqual([{ ...own, to: 2.5 }]);
     expect(breakLines(candles, [{ time: 99, type: "BOS", dir: "bull", level: 14 }], 6)).toEqual([]);
   });
   it("never lets two labels touch, keeps their order and stays inside the pane", () => {

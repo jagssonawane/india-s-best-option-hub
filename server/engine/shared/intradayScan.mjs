@@ -7,14 +7,15 @@
  *   the levels  as on Zerodha's intraday chart: from the last price traded in the session before
  *
  * R1→R3 breakout (long): the 09:15–09:30 candle closed above R2 (or R1) with the stock up on the day →
- * watch. A later 5-minute close above R2 and the VWAP, until 15:00 → signal. Stop: the low of the last
- * completed 15-minute candle. Target: R3. Three checks (sector, 20-day average, room to R3) mark it; when
+ * watch. A later 15-minute close above R2 and the VWAP, from 09:45 until 15:00 → signal. Stop: the low of
+ * that candle. Target: R3. Stop and target are followed on 5-minute candles. Three checks (sector, 20-day average, room to R3) mark it; when
  * they were made and none failed, half is booked at R3, the stop moves to the entry and then trails the
  * 15-minute lows.
  *
  * Fire and Forget (short): the first hour closed above the previous close with an upper wick more than
- * twice the rest of its range; the stock then turns down on the day → watch. A later 5-minute close
- * below S1 and the VWAP → signal. S2 and S3 are the goals.
+ * twice the rest of its range; the stock then turns down on the day → watch. A later 1-hour close
+ * below S1 and the VWAP, at 11:15, 12:15, 13:15 or 14:15 → signal. S2 and S3 are the goals, followed on
+ * 5-minute candles.
  *
  * Both days end at 15:15. A stop and a target inside one candle count as the stop.
  */
@@ -294,17 +295,15 @@ export function scanBreakout({
 
     if (s.status !== "watching") continue;
     s.checks = judge({ price: bar.close, r3: L.r3, before, sector: sectorAt(bar.end) });
-    if (bar.end > LAST_ENTRY || bar.vwap === null || bar.close <= L.r2 || bar.close <= bar.vwap || (bar.volume !== null && bar.volume <= MIN_SHARES)) continue;
+    if (!quarter || bar.end > LAST_ENTRY || bar.vwap === null || bar.close <= L.r2 || bar.close <= bar.vwap || (bar.volume !== null && bar.volume <= MIN_SHARES)) continue;
     if (bar.close >= L.r3 && !strong(s.checks)) {
       s.status = "skipped";
       s.endedAt = bar.end;
       s.note = "Already at or above R3";
       break;
     }
-    const end = OPEN + Math.floor((bar.end - OPEN) / 15) * 15;
-    const previous = merge(bars, end - 15, end);
-    if (!previous || previous.low >= bar.close) {
-      s.note = "Waiting: no usable 15-minute low for the stop";
+    if (quarter.low >= bar.close) {
+      s.note = "Waiting: the 15-minute candle closed at its low, no room for the stop";
       continue;
     }
     if (require && Object.values(s.checks).some((c) => c[0] === false)) {
@@ -316,9 +315,9 @@ export function scanBreakout({
       note: "",
       signalAt: bar.end,
       entry: bar.close,
-      stop: previous.low,
+      stop: quarter.low,
       best: bar.close,
-      facts: circumstances({ bar, bars, before, goal: L.r3, stop: previous.low, side: "BUY", market: marketAt(bar.end) }),
+      facts: circumstances({ bar, bars, before, goal: L.r3, stop: quarter.low, side: "BUY", market: marketAt(bar.end) }),
     });
   }
 
@@ -329,7 +328,7 @@ export function scanBreakout({
     s.note = s.partial === null ? "Neither R3 nor the stop by 15:15" : "Half booked at R3, the rest closed at 15:15";
   } else if (over && s.status === "watching") {
     s.status = "no_signal";
-    s.note ||= "No 5-minute close above R2 and the VWAP";
+    s.note ||= "No 15-minute close above R2 and the VWAP after the first candle";
   }
   if (s.entry === null) return { ...s, resultPct: null, money: null };
   const out = s.exit ?? s.last;
@@ -427,23 +426,25 @@ export function scanFire({ symbol, bars, before, marketAt = () => null, prevLast
       s.note = "Closed above the VWAP, 5% over its first hourly close below S1";
       break;
     }
-    if (s.entry === null && bar.vwap !== null && bar.close < L.s1 && bar.close < bar.vwap) {
+    if (s.entry === null && h && h.end <= LAST_ENTRY && h.vwap !== null && h.close < L.s1 && h.close < h.vwap) {
       Object.assign(s, { status: "signal", signalAt: bar.end, entry: bar.close, best: bar.close, facts: circumstances({ bar, bars, before, goal: L.s2, side: "SELL", market: marketAt(bar.end) }) });
     }
   }
   if (s.entry !== null && s.status === "signal") {
-    if (s.best <= L.s3) s.note = "Reached S3";
-    else if (s.best <= L.s2) s.note = "Reached S2";
+    // A goal the price had already passed at the signal was not reached by the trade.
+    const next = s.entry > L.s2 ? "S2" : s.entry > L.s3 ? "S3" : null;
+    const reached = next !== null && s.best <= (next === "S2" ? L.s2 : L.s3);
+    if (reached) s.note = s.best <= L.s3 ? "Reached S3" : "Reached S2";
     if (over) {
-      s.status = s.best <= L.s2 ? "target" : "closed";
-      s.note ||= "S2 was not reached by 15:15";
+      s.status = reached ? "target" : "closed";
+      s.note ||= next ? `${next} was not reached by 15:15` : "Already at or below S3 at the signal";
       s.endedAt = END;
     }
   } else if (over && s.entry === null && s.status !== "invalid") {
     s.note =
       s.status === "candidate"
         ? "Its first hour fits, but it never turned down on the day"
-        : "No 5-minute close below S1 and the VWAP";
+        : "No 1-hour close below S1 and the VWAP by 14:15";
     s.status = "no_signal";
   }
   if (s.entry === null) return { ...s, resultPct: null, money: null };
