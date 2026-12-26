@@ -2,7 +2,9 @@ import { useId, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Segmented } from "@/components/strategy/Segmented";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,10 +12,10 @@ import { axisProps, gridProps, tokenColor, tooltipCursor, tooltipItemStyle, tool
 import { downloadText } from "@/lib/download";
 import { formatDateIST } from "@/lib/options";
 import { splitByDay, type SeriesMap } from "@/lib/stockScan/candles";
-import { backtestSignals, type SignalPlan } from "@/lib/stockScan/signalBacktest";
+import { CIRCUMSTANCES, SINCE_2022, backtestSignals, studyCircumstances, type SignalPlan } from "@/lib/stockScan/signalBacktest";
 import { useSeries } from "@/lib/stockScan/useSeries";
 import { cn } from "@/lib/utils";
-import { clock, type IntradayRow } from "../../../server/engine/shared/intradayScan.mjs";
+import { clock, type IntradayRow, type IntradayScanner } from "../../../server/engine/shared/intradayScan.mjs";
 import { PANEL, num, rupees, toCsv, toneOf } from "./format";
 import { LoadError, LoadProgress, Stat } from "./parts";
 
@@ -22,12 +24,73 @@ const SHOWN = 100;
 /** A number inside the limits; null when the box is empty; undefined when it cannot be used. */
 const read = (text: string, min: number, max: number) => (text.trim() === "" ? null : Number(text) >= min && Number(text) <= max ? Number(text) : undefined);
 
+const VERDICT = { worse: { label: "Worse in both halves", variant: "bearish" }, unclear: { label: "No clear effect", variant: "neutral" }, few: { label: "Too few trades", variant: "neutral" } } as const;
+
+/** What the failed signals had in common, and a switch to leave such signals out of the backtest above. */
+function Study({ trades, scanner, skip, onSkip, measured, capital }: { trades: Parameters<typeof studyCircumstances>[0]; scanner: IntradayScanner; skip: string[]; onSkip: (ids: string[]) => void; measured: boolean; capital: number }) {
+  const uid = useId();
+  const rows = useMemo(() => studyCircumstances(trades, scanner), [trades, scanner]);
+  const long = SINCE_2022[scanner];
+  if (!measured) return <p className="text-body-sm text-muted-foreground">These days were saved before the screener noted the circumstances of a signal. Use Backtest for the same days to see why signals failed.</p>;
+  return (
+    <section aria-labelledby={`${uid}-h`} className="space-y-2">
+      <h3 id={`${uid}-h`} className="text-body font-semibold">
+        Why signals failed
+      </h3>
+      <p className="text-body-sm text-muted-foreground">
+        All were known when the signal came. Tick one to leave such signals out of the figures below. "Worse in both halves" means they earned less than the others in the first and in the second half of your days; with few trades that can still be chance.
+      </p>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="px-3">Leave out</TableHead>
+            <TableHead className="px-3">At the signal</TableHead>
+            <TableHead className="px-3 text-right">Trades</TableHead>
+            <TableHead className="px-3 text-right">Won</TableHead>
+            <TableHead className="px-3 text-right">Average</TableHead>
+            <TableHead className="px-3 text-right" title="The trades without this circumstance">Others</TableHead>
+            <TableHead className="px-3">Your days</TableHead>
+            <TableHead className="px-3 text-right" title={`${num(long.n, 0)} signals from 2022 to 2026, screener's rules`}>Since 2022</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map(({ circumstance: c, with: a, without: b, verdict }) => (
+            <TableRow key={c.id}>
+              <TableCell className="px-3 py-2">
+                <Checkbox id={`${uid}-${c.id}`} aria-label={`Leave out: ${c.label}`} checked={skip.includes(c.id)} onCheckedChange={(on) => onSkip(on === true ? [...skip, c.id] : skip.filter((x) => x !== c.id))} />
+              </TableCell>
+              <TableCell className="min-w-[220px] px-3 py-2 font-sans">
+                <label htmlFor={`${uid}-${c.id}`}>{c.label}</label>
+              </TableCell>
+              <TableCell className="px-3 py-2 text-right">{num(a.n, 0)}</TableCell>
+              <TableCell className="px-3 py-2 text-right">{a.n ? `${num((a.won / a.n) * 100, 0)}%` : num(null)}</TableCell>
+              <TableCell className={cn("px-3 py-2 text-right", toneOf(a.n ? a.avg : null))}>{a.n ? rupees(a.avg) : num(null)}</TableCell>
+              <TableCell className="px-3 py-2 text-right">{b.n ? rupees(b.avg) : num(null)}</TableCell>
+              <TableCell className="px-3 py-2">
+                <Badge variant={VERDICT[verdict].variant}>{VERDICT[verdict].label}</Badge>
+              </TableCell>
+              <TableCell className="px-3 py-2 text-right">
+                {c.since2022.won}% won, {rupees((c.since2022.avg * capital) / 10_000)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <p className="text-body-sm text-muted-foreground">
+        All {num(long.n, 0)} signals since 2022: {long.won}% won, {rupees((long.avg * capital) / 10_000)} each after charges. Leaving some out made the loss smaller, not a profit, and most of these differences are small enough to be chance.
+      </p>
+    </section>
+  );
+}
+
 /** Tests the listed signals with the user's own amount and exits. Without `candles` it loads those of the signalled stocks. */
 export function SignalBacktest({ rows, candles, name }: { rows: readonly IntradayRow[]; candles?: ReadonlyMap<string, SeriesMap>; name: string }) {
   const uid = useId();
   const [exits, setExits] = useState<SignalPlan["exits"]>("rules");
   const [text, setText] = useState({ capital: "10000", stop: "1", target: "2", perDay: "" });
   const [exitAt, setExitAt] = useState("15:15");
+  const [skip, setSkip] = useState<string[]>([]);
+  const [failedOnly, setFailedOnly] = useState(false);
   const days = useMemo(() => rows.map((r) => r.day).sort(), [rows]);
   const symbols = useMemo(() => [...new Set(rows.map((r) => r.symbol))].sort(), [rows]);
   const own = exits === "own";
@@ -41,13 +104,13 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
   const [hh, mm] = exitAt.split(":").map(Number);
   const at = hh * 60 + mm;
   const valid = capital !== undefined && perDay !== undefined && (!own || (stop !== undefined && target !== undefined && at >= 570 && at <= 915));
-  const result = useMemo(
-    () =>
-      valid && (!own || byDay)
-        ? backtestSignals(rows, (day, symbol) => byDay?.get(day)?.get(symbol), { capital: capital as number, exits, stop: stop ?? null, target: target ?? null, exitAt: at, perDay: perDay === null ? null : Math.floor(perDay as number) })
-        : null,
-    [rows, byDay, valid, own, capital, exits, stop, target, at, perDay],
-  );
+  const [result, everything] = useMemo(() => {
+    if (!valid || (own && !byDay)) return [null, null];
+    const run = (without: string[], most: number | null) =>
+      backtestSignals(rows, (day, symbol) => byDay?.get(day)?.get(symbol), { capital: capital as number, exits, stop: stop ?? null, target: target ?? null, exitAt: at, perDay: most, skip: without });
+    return [run(skip, perDay === null ? null : Math.floor(perDay as number)), run([], null)];
+  }, [rows, byDay, valid, own, capital, exits, stop, target, at, perDay, skip]);
+  const scanner = rows[0]?.scanner ?? "r1r3";
   const box = (k: keyof typeof text, label: string, placeholder?: string) => (
     <div className="space-y-1">
       <Label htmlFor={`${uid}-${k}`} className="text-label text-muted-foreground">
@@ -58,6 +121,9 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
   );
   const r = result;
   const n = r?.trades.length ?? 0;
+  const listed = r ? (failedOnly ? r.trades.filter((t) => t.net <= 0) : r.trades) : [];
+  const ends = (status: IntradayRow["status"][]) => rows.filter((x) => status.includes(x.status)).length;
+  const nameOf = (id: string) => CIRCUMSTANCES[scanner].find((c) => c.id === id)?.label ?? id;
   return (
     <section className={cn(PANEL, "space-y-3 p-4")} aria-labelledby={`${uid}-h`}>
       <h2 id={`${uid}-h`} className="text-headline">
@@ -99,7 +165,12 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
       ) : null}
       {own && !candles && loaded.isPending ? <LoadProgress {...loaded.progress} label="Loading the candles of these signals" /> : null}
       {own && !candles && loaded.isError ? <LoadError error={loaded.error} onRetry={() => void loaded.refetch()} /> : null}
-      {r && n === 0 ? <p className="text-body-sm text-muted-foreground">None of these signals has a result yet.</p> : null}
+      <p className="text-body-sm text-muted-foreground">
+        How the signals ended by the screener's rules: {ends(["target"])} reached {scanner === "fire" ? "S2" : "R3"}, {scanner === "fire" ? "" : `${ends(["stopped"])} were stopped, `}
+        {ends(["closed", "invalid"])} did neither by 15:15.
+      </p>
+      {r && n === 0 ? <p className="text-body-sm text-muted-foreground">{skip.length ? "No signal is left with these circumstances left out." : "None of these signals has a result yet."}</p> : null}
+      {everything?.trades.length ? <Study trades={everything.trades} scanner={scanner} skip={skip} onSkip={setSkip} measured={rows.some((x) => x.facts)} capital={capital as number} /> : null}
       {r && n > 0 ? (
         <>
           <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
@@ -132,15 +203,18 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
           {n < 30 ? <p className="text-body-sm text-warning">Only {n} trades: too few to judge the plan. Choose a longer period.</p> : null}
           <details>
             <summary className="cursor-pointer text-body-sm font-semibold">
-              Trades{n > SHOWN ? `, the last ${SHOWN} of ${n}` : ` (${n})`}
+              Trades{listed.length > SHOWN ? `, the last ${SHOWN} of ${listed.length}` : ` (${listed.length})`}
             </summary>
+            <label className="mr-3 inline-flex items-center gap-2 text-body-sm">
+              <Checkbox checked={failedOnly} onCheckedChange={(on) => setFailedOnly(on === true)} /> Only the ones that lost
+            </label>
             <Button
               size="sm"
               variant="ghost"
               onClick={() =>
                 downloadText(
                   `backtest_${name}.csv`,
-                  toCsv(["day", "symbol", "side", "signal", "entry", "exit", "closed_by", "net"], r.trades.map((t) => [t.day, t.symbol, t.side, clock(t.signalAt), t.entry.toFixed(2), t.exit.toFixed(2), t.why, t.net.toFixed(2)])),
+                  toCsv(["day", "symbol", "side", "signal", "entry", "exit", "closed_by", "net", "against_it"], listed.map((t) => [t.day, t.symbol, t.side, clock(t.signalAt), t.entry.toFixed(2), t.exit.toFixed(2), t.why, t.net.toFixed(2), t.against.map(nameOf).join("; ")])),
                 )
               }
             >
@@ -155,10 +229,11 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
                   <TableHead className="px-3 text-right">Exit</TableHead>
                   <TableHead className="px-3">Closed by</TableHead>
                   <TableHead className="px-3 text-right">Net</TableHead>
+                  <TableHead className="px-3">What was against it</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {r.trades
+                {listed
                   .slice(-SHOWN)
                   .reverse()
                   .map((t) => (
@@ -171,6 +246,7 @@ export function SignalBacktest({ rows, candles, name }: { rows: readonly Intrada
                       <TableCell className="px-3 py-2 text-right">{num(t.exit)}</TableCell>
                       <TableCell className="px-3 py-2">{WHY[t.why]}</TableCell>
                       <TableCell className={cn("px-3 py-2 text-right", toneOf(t.net))}>{rupees(t.net)}</TableCell>
+                      <TableCell className="min-w-[220px] px-3 py-2 font-sans text-body-sm text-muted-foreground">{t.against.map(nameOf).join(". ")}</TableCell>
                     </TableRow>
                   ))}
               </TableBody>

@@ -27,7 +27,7 @@ describe("chart studies", () => {
   });
 
   it("reads pivots from the previous day, or none", () => {
-    expect(Object.fromEntries(pivotLevels({ high: 110, low: 90, close: 100 }))).toEqual({ P: 100, R1: 110, S1: 90, R2: 120, S2: 80, R3: 130, S3: 70 });
+    expect(Object.fromEntries(pivotLevels({ high: 110, low: 90, close: 100 }))).toEqual({ P: 100, R1: 110, S1: 90, R2: 120, S2: 80, R3: 140, S3: 60 });
     expect(pivotLevels({ high: 110, low: 90 })).toEqual([]);
   });
 });

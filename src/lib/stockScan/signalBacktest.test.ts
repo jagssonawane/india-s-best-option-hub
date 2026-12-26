@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IntradayRow, ScanCandle } from "../../../server/engine/shared/intradayScan.mjs";
-import { backtestSignals, type SignalPlan } from "./signalBacktest";
+import { backtestSignals, studyCircumstances, type SignalPlan } from "./signalBacktest";
 
 const DAY = "2026-12-24";
 const row = (o: Partial<IntradayRow>) => ({ day: DAY, symbol: "A", side: "BUY", status: "closed", signalAt: 600, entry: 100, exit: 103, last: 103, partial: null, ...o }) as IntradayRow;
@@ -27,6 +27,19 @@ describe("backtest of screener signals", () => {
     expect(r.trades[0].net).toBeLessThan(3000);
     expect(r.trades[1].net).toBeLessThan(1000);
     expect(r.trades[1].net).toBeGreaterThan(850);
+  });
+  it("names what was against a trade, leaves such trades out, and judges only with enough of them", () => {
+    const facts = { change: 2, gap: 1, vwap: 0.5, goal: 2, risk: 1, used: 50, volume: 20, market: 0.5 };
+    const rows = Array.from({ length: 100 }, (_, i) => {
+      const bad = i % 2 === 0;
+      return row({ scanner: "r1r3", day: `2026-${i < 50 ? "10" : "11"}-${String((i % 25) + 1).padStart(2, "0")}`, signalAt: 580, exit: bad ? 98 : 101, facts: { ...facts, used: bad ? 150 : 50 } });
+    });
+    const all = run(rows, [], { exits: "rules" });
+    const used = studyCircumstances(all.trades, "r1r3").find((x) => x.circumstance.id === "used");
+    expect(used).toMatchObject({ with: { n: 50, won: 0 }, without: { n: 50, won: 50 }, verdict: "worse" });
+    expect(studyCircumstances(all.trades.slice(0, 20), "r1r3")[0].verdict).toBe("few");
+    expect(run(rows, [], { exits: "rules", skip: ["used"] }).trades).toHaveLength(50);
+    expect(run([row({ scanner: "r1r3" })], [], { exits: "rules", skip: ["used"] }).trades[0].against).toEqual([]); // saved without facts
   });
   it("counts the first signals of a day, the fall and both halves", () => {
     const rows = [row({ signalAt: 700, symbol: "LATE" }), row({}), row({ day: "2026-12-26", exit: 90 })];

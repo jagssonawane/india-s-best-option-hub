@@ -1,7 +1,10 @@
 /**
  * Rules of the two intraday stock scanners, shared by the browser (live view and replay) and the
- * background engine (Telegram). Pure: 5-minute candles in, one row out. The levels are the floor
- * pivots of the previous session; the VWAP is built from the candles (typical price × volume).
+ * background engine (Telegram). Pure: 5-minute candles in, one row out. The VWAP is built from the
+ * candles (typical price × volume). Two sites give two sets of pivots, so each has its own use:
+ *   the list    as on Chartink: from the exchange's official close (its screeners "stocks-greater-than-r1"
+ *               and "fire-and-forget-pattern"), with more than 99,999 shares traded
+ *   the levels  as on Zerodha's intraday chart: from the last price traded in the session before
  *
  * R1→R3 breakout (long): the 09:15–09:30 candle closed above R2 (or R1) with the stock up on the day →
  * watch. A later 5-minute close above R2 and the VWAP, until 15:00 → signal. Stop: the low of the last
@@ -23,28 +26,40 @@ export const FIRST_HOUR = 615;
 const LAST_ENTRY = 900;
 const END = 915;
 const INVALID_MOVE = 0.05;
+const MIN_SHARES = 99_999;
 export const POSITION_INR = 10_000;
 
 const IST_OFFSET_SEC = 19_800;
 const minuteOf = (sec) => Math.floor(((sec + IST_OFFSET_SEC) % 86_400) / 60);
 /** 00:00 IST of an ISO day, in seconds. */
 const midnight = (day) => Date.parse(`${day}T00:00:00+05:30`) / 1000;
+const isoDay = (sec) => new Date((sec + IST_OFFSET_SEC) * 1000).toISOString().slice(0, 10);
 
-/** Floor pivots, S3 to R3 (the same formulas as src/lib/levels/pivots.ts). */
+/** Pivots, S3 to R3, with Zerodha's formulas (the same as src/lib/levels/pivots.ts). */
 export function pivotLevels({ high, low, close }) {
   const p = (high + low + close) / 3;
   return {
     p,
     r1: 2 * p - low,
     r2: p + high - low,
-    r3: high + 2 * (p - low),
+    r3: p + 2 * (high - low),
     s1: 2 * p - high,
     s2: p - (high - low),
-    s3: low - 2 * (high - p),
+    s3: p - 2 * (high - low),
   };
 }
 
-/** The day's completed 5-minute candles with start/end minutes and the running VWAP. */
+/** The session before with the last price traded, when that is known and fits the day's range. */
+const chartDay = (prev, last) => (last >= prev.low * 0.999 && last <= prev.high * 1.001 ? { ...prev, close: last } : prev);
+
+/** False when only one of the daily and the intraday prices is adjusted for a split: every level would be wrong. */
+function sameScale({ before, prevLast, bars }) {
+  const { close } = before[before.length - 1];
+  const off = (price, limit) => price / close > 1 + limit || close / price > 1 + limit;
+  return !off(bars[0].open, 0.5) && (prevLast === null || !off(prevLast, 0.05));
+}
+
+/** The day's completed 5-minute candles with start/end minutes, the running VWAP and volume (null when unknown). */
 export function sessionBars(candles, day, nowSec = Infinity) {
   const from = midnight(day);
   const rows = candles
@@ -73,6 +88,7 @@ export function sessionBars(candles, day, nowSec = Infinity) {
       low: c.low,
       close: c.close,
       vwap: vol > 0 ? value / vol : null,
+      volume: weighted ? vol : null,
     };
   });
 }
@@ -94,6 +110,29 @@ function merge(bars, start, end) {
 }
 
 const endsCandle = (bar, size) => (bar.end - OPEN) % size === 0;
+
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+/** What was known when the signal came, in percent, for the study of failed signals. Null: not known. */
+function circumstances({ bar, bars, before, goal, stop = null, side, market }) {
+  const prev = before[before.length - 1];
+  const past = bars.filter((b) => b.end <= bar.end);
+  const recent = before.slice(-14);
+  const range = mean(recent.map((d) => d.high - d.low));
+  const volume = mean(recent.map((d) => d.volume ?? 0));
+  const dir = side === "BUY" ? 1 : -1;
+  const from = (x) => (bar.close / x - 1) * 100;
+  return {
+    change: from(prev.close),
+    gap: (past[0].open / prev.close - 1) * 100,
+    vwap: from(bar.vwap),
+    goal: (goal / bar.close - 1) * 100 * dir,
+    risk: stop === null ? null : (1 - stop / bar.close) * 100 * dir,
+    used: range && recent.length >= 5 ? ((Math.max(...past.map((b) => b.high)) - Math.min(...past.map((b) => b.low))) / range) * 100 : null,
+    volume: volume && bar.volume !== null ? (bar.volume / volume) * 100 : null,
+    market,
+  };
+}
 
 /**
  * The three checks at `price`. Each is [true | false | null, text]; null means its data is missing,
@@ -166,7 +205,8 @@ export function money(side, entry, exits, capital = POSITION_INR) {
  * One stock's day under the R1→R3 rules, or null when it is not on the 09:30 list.
  * `before`: daily candles before the day, oldest first. `sectorAt(minute)` → { name, own, nifty } | null.
  * `over`: the day is finished, so whatever is still open closes at the last price. `listed`: follow it
- * even when its first candle does not qualify (a pasted list).
+ * even when its first candle does not qualify (a pasted list). `prevLast`: the last price traded in the
+ * session before. `marketAt(minute)` → NIFTY's change on the day in percent | null.
  */
 export function scanBreakout({
   symbol,
@@ -175,14 +215,16 @@ export function scanBreakout({
   level = "r2",
   require = false,
   sectorAt = () => null,
+  marketAt = () => null,
+  prevLast = null,
   over = false,
   listed = false,
 }) {
   const prev = before[before.length - 1];
   const first = merge(bars, OPEN, FIRST_15);
   if (!prev || !first) return null;
-  const L = pivotLevels(prev);
-  if (!listed && !(first.close > L[level] && first.close > prev.close)) return null;
+  const L = pivotLevels(chartDay(prev, prevLast));
+  if (!listed && !(first.close > pivotLevels(prev)[level] && first.close > prev.close)) return null;
 
   const s = {
     scanner: "r1r3",
@@ -204,6 +246,7 @@ export function scanBreakout({
     partialAt: null,
     best: null,
     checks: null,
+    facts: null,
     last: first.close,
     vwap: first.vwap,
   };
@@ -251,7 +294,7 @@ export function scanBreakout({
 
     if (s.status !== "watching") continue;
     s.checks = judge({ price: bar.close, r3: L.r3, before, sector: sectorAt(bar.end) });
-    if (bar.end > LAST_ENTRY || bar.vwap === null || bar.close <= L.r2 || bar.close <= bar.vwap) continue;
+    if (bar.end > LAST_ENTRY || bar.vwap === null || bar.close <= L.r2 || bar.close <= bar.vwap || (bar.volume !== null && bar.volume <= MIN_SHARES)) continue;
     if (bar.close >= L.r3 && !strong(s.checks)) {
       s.status = "skipped";
       s.endedAt = bar.end;
@@ -275,6 +318,7 @@ export function scanBreakout({
       entry: bar.close,
       stop: previous.low,
       best: bar.close,
+      facts: circumstances({ bar, bars, before, goal: L.r3, stop: previous.low, side: "BUY", market: marketAt(bar.end) }),
     });
   }
 
@@ -327,12 +371,12 @@ function outcome(s, bar, r3) {
 }
 
 /** One stock's day under the Fire and Forget rules, or null when its first hour does not fit. */
-export function scanFire({ symbol, bars, before, over = false, listed = false }) {
+export function scanFire({ symbol, bars, before, marketAt = () => null, prevLast = null, over = false, listed = false }) {
   const prev = before[before.length - 1];
   const hour = merge(bars, OPEN, FIRST_HOUR);
   if (!prev || !hour) return null;
   if (!listed && !(hour.close > prev.close && hour.high - hour.close > 2 * (hour.close - hour.low))) return null;
-  const L = pivotLevels(prev);
+  const L = pivotLevels(chartDay(prev, prevLast));
   const s = {
     scanner: "fire",
     symbol,
@@ -353,6 +397,7 @@ export function scanFire({ symbol, bars, before, over = false, listed = false })
     partialAt: null,
     best: null,
     checks: null,
+    facts: null,
     last: hour.close,
     vwap: hour.vwap,
   };
@@ -383,7 +428,7 @@ export function scanFire({ symbol, bars, before, over = false, listed = false })
       break;
     }
     if (s.entry === null && bar.vwap !== null && bar.close < L.s1 && bar.close < bar.vwap) {
-      Object.assign(s, { status: "signal", signalAt: bar.end, entry: bar.close, best: bar.close });
+      Object.assign(s, { status: "signal", signalAt: bar.end, entry: bar.close, best: bar.close, facts: circumstances({ bar, bars, before, goal: L.s2, side: "SELL", market: marketAt(bar.end) }) });
     }
   }
   if (s.entry !== null && s.status === "signal") {
@@ -408,7 +453,8 @@ export function scanFire({ symbol, bars, before, over = false, listed = false })
 
 /**
  * The whole list for one day. `daily` and `intraday` map a symbol to its candles; `sectors` maps a
- * symbol to its sector name. Sector moves are the plain average of the members' change on the day.
+ * symbol to its sector name. `previous` maps a symbol to intraday candles of the session before, for the last
+ * price traded; without them the official close is used. Sector moves are the plain average of the members' change on the day.
  */
 export function scanDay({
   scanner,
@@ -416,6 +462,7 @@ export function scanDay({
   symbols,
   daily,
   intraday,
+  previous = new Map(),
   sectors = {},
   nowSec = Infinity,
   level,
@@ -435,11 +482,14 @@ export function scanDay({
     // Levels of an older day would be wrong without anyone noticing: a stock without the last session is left out.
     const own = dailyBefore.get(symbol);
     const before = lastDay(own) === session ? own : [];
-    return { before, bars: sessionBars(intraday.get(symbol) ?? [], day, nowSec) };
+    const last = previous.get(symbol)?.findLast((b) => b.time < from);
+    // Only a candle from the end of that very session holds its last price.
+    const isLast = last && before.length && last.time >= midnight(isoDay(before[before.length - 1].time)) + 925 * 60;
+    return { before, prevLast: isLast ? last.close : null, bars: sessionBars(intraday.get(symbol) ?? [], day, nowSec) };
   };
   for (const symbol of symbols) {
     const x = load(symbol);
-    if (x.before.length && merge(x.bars, OPEN, needed)) stocks.set(symbol, x);
+    if (x.before.length && merge(x.bars, OPEN, needed) && sameScale(x)) stocks.set(symbol, x);
     else skipped.push(symbol);
   }
 
@@ -450,6 +500,7 @@ export function scanDay({
     return c === null || !prev ? null : (c / prev - 1) * 100;
   };
   const nifty = load("NIFTY");
+  const marketAt = (minute) => closeBy(nifty, minute);
   const memo = new Map();
   const sectorAt = (name) => (minute) => {
     if (!name) return null;
@@ -472,8 +523,8 @@ export function scanDay({
   for (const [symbol, x] of stocks) {
     const row =
       scanner === "fire"
-        ? scanFire({ symbol, ...x, over, listed })
-        : scanBreakout({ symbol, ...x, level, require, over, listed, sectorAt: sectorAt(sectors[symbol]) });
+        ? scanFire({ symbol, ...x, marketAt, over, listed })
+        : scanBreakout({ symbol, ...x, marketAt, level, require, over, listed, sectorAt: sectorAt(sectors[symbol]) });
     if (row) rows.push({ ...row, day });
   }
   rows.sort((a, b) => (a.signalAt ?? 9999) - (b.signalAt ?? 9999) || a.symbol.localeCompare(b.symbol));

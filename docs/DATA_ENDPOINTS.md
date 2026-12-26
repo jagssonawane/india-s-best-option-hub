@@ -237,6 +237,10 @@ The Futures page lays these over the end-of-day bhavcopy (`src/lib/futures/live.
 against yesterday's file, and a contract with no trades today keeps yesterday's price (its last
 traded price can be weeks old).
 
+### `GET /api/x/fno-stocks` (Node proxy)
+Today's F&O stocks from Zerodha's public instrument file, no sign-in: `{ symbols: string[] }`, under the names this app stores
+candles by (LTIM, ICICIPRULI). Cache 1 hour. The page and the engine use it only with 150 names or more.
+
 ### `GET /api/x/fno-quotes` (Node proxy)
 Every NSE F&O stock's quote in one Dhan `/marketfeed/quote` call (the stocks with option contracts
 in Dhan's scrip master, about 216): the fallback for NSE's "securities in F&O" list when

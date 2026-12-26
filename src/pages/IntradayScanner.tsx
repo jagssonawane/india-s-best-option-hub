@@ -47,10 +47,12 @@ import {
   isTradingDay,
   istDateString,
   nowIST,
+  previousTradingDay,
   tradingDayOnOrBefore,
 } from "@/lib/options";
 import { STATIC_FNO_STOCKS, STATIC_SECTOR_OF, dedupeSymbols } from "@/lib/screener/universe";
 import { INTRADAY_LOOKBACK_DAYS, STORED_SPAN_DAYS, lastFinishedDay, splitByDay } from "@/lib/stockScan/candles";
+import { proxyGet } from "@/lib/api/proxyClient";
 import { checkAgainstRecord } from "@/lib/stockScan/recordCheck";
 import { useDailySeries, useSeries } from "@/lib/stockScan/useSeries";
 import { sourceDisplayName } from "@/lib/marketData/sourceName";
@@ -69,8 +71,19 @@ import {
   type IntradayStatus,
 } from "../../server/engine/shared/intradayScan.mjs";
 
-const ALL = ["NIFTY", ...STATIC_FNO_STOCKS];
 const PAGE_ROWS = 100;
+
+/** Today's F&O stocks; the built-in list until the proxy has answered, or when it cannot. */
+function useFnoStocks(): readonly string[] {
+  const { data } = useQuery({
+    queryKey: ["fno-stocks"],
+    queryFn: async () => (await proxyGet<{ symbols?: string[] }>("/api/x/fno-stocks")).data?.symbols ?? [],
+    staleTime: 12 * 3_600_000,
+    retry: 0,
+  });
+  return data && data.length >= 150 ? data : STATIC_FNO_STOCKS;
+}
+
 const REFRESH_MS = 5 * 60_000;
 const STATUS: Record<
   IntradayStatus,
@@ -194,6 +207,7 @@ function CandleNote({ candles: c }: { candles?: CandleStatus }) {
 function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean }) {
   const uid = useId();
   const engine = useEngineState();
+  const stocks = useFnoStocks();
   const [busy, setBusy] = useState(false);
   useEffect(() => void refreshEngineStatus(), []);
   const s = engine.status?.scanners;
@@ -206,7 +220,7 @@ function AlertsPanel({ level, require }: { level: "r1" | "r2"; require: boolean 
       level,
       require,
       ...patch,
-      symbols: STATIC_FNO_STOCKS,
+      symbols: stocks,
       sectors: STATIC_SECTOR_OF,
     });
     setBusy(false);
@@ -325,16 +339,25 @@ export default function IntradayScanner() {
   const live = mode === "latest" && day === istDateString() && getMarketSession() === "open";
   const span = mode === "latest" ? { from: day, to: day } : asked;
 
+  const stocks = useFnoStocks();
+  const ALL = useMemo(() => ["NIFTY", ...stocks], [stocks]);
   const daily = useDailySeries(ALL, past && asked ? addCalendarDays(asked.from, -60) : undefined, past);
   const intraday = useSeries({
     symbols: ALL,
     interval: "5",
-    from: span?.from ?? day,
+    // One session more: its last traded prices set the levels of the first day.
+    from: past && span ? previousTradingDay(span.from) : day,
     to: span?.to ?? day,
     history: past,
     enabled: !!span && !saved && daily.isSuccess,
     refetchMs: live ? REFRESH_MS : false,
   });
+
+  const dayBefore = previousTradingDay(day);
+  const before = useSeries({ symbols: ALL, interval: "5", from: dayBefore, to: dayBefore, enabled: mode === "latest" && intraday.isSuccess });
+
+  // Sample prices (proxy just stopped) must not set the levels of real ones.
+  const lastSession = mode === "latest" && before.data?.source !== "sample" ? before.data?.series : undefined;
 
   const records = useQuery({
     queryKey: ["nk-records", scanner, level, require, span?.from, span?.to],
@@ -348,22 +371,23 @@ export default function IntradayScanner() {
     () => dedupeSymbols(pasted.split(/[\s,;]+/)).filter((s) => /^[A-Z0-9&-]{1,20}$/.test(s)),
     [pasted],
   );
-  const unknown = list.filter((s) => !(s in STATIC_SECTOR_OF));
+  const unknown = list.filter((s) => !stocks.includes(s));
   const spanFrom = span?.from;
   const spanTo = span?.to;
   const scans = useMemo<DayScan[]>(() => {
     if (!daily.data || !intraday.data || !spanFrom || !spanTo) return [];
     const out: DayScan[] = [];
-    const known = list.filter((s) => s in STATIC_SECTOR_OF);
+    const known = list.filter((s) => stocks.includes(s));
     for (let d = spanFrom; d <= spanTo; d = addCalendarDays(d, 1)) {
       if (!isTradingDay(d)) continue;
       out.push(
         scanDay({
           scanner,
           day: d,
-          symbols: known.length ? known : STATIC_FNO_STOCKS,
+          symbols: known.length ? known : stocks,
           daily: daily.data.series,
           intraday: byDay.get(d) ?? new Map(),
+          previous: byDay.get(previousTradingDay(d)) ?? lastSession,
           sectors: STATIC_SECTOR_OF,
           nowSec: intraday.data.asOf / 1000,
           level,
@@ -373,7 +397,7 @@ export default function IntradayScanner() {
       );
     }
     return out;
-  }, [daily.data, intraday.data, byDay, spanFrom, spanTo, scanner, level, require, list]);
+  }, [daily.data, intraday.data, lastSession, byDay, stocks, spanFrom, spanTo, scanner, level, require, list]);
 
   const rows = saved ? (records.data?.rows.map((r) => r.row) ?? []) : scans.flatMap((s) => s.rows).reverse();
   const days = saved ? (records.data?.days.map((d) => d.day) ?? []) : scans.map((s) => s.day);
@@ -692,7 +716,7 @@ export default function IntradayScanner() {
                     <TableHead className="px-3">Signal</TableHead>
                     <TableHead className="px-3 text-right">Entry</TableHead>
                     {up ? <TableHead className="px-3 text-right">Stop</TableHead> : null}
-                    <TableHead className="px-3 text-right">{up ? "R2" : "S1"}</TableHead>
+                    <TableHead className="px-3 text-right" title="As on Zerodha's intraday chart: from the last price traded the day before">{up ? "R2" : "S1"}</TableHead>
                     <TableHead className="px-3 text-right">{up ? "R3" : "S2"}</TableHead>
                     <TableHead className="px-3 text-right">Last</TableHead>
                     <TableHead className="px-3 text-right" title="From entry to exit, or to the last price">

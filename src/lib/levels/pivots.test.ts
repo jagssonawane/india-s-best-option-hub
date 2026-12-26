@@ -11,8 +11,8 @@ describe("floorPivots", () => {
     expect(p.S1).toBeCloseTo(90);
     expect(p.R2).toBeCloseTo(120);
     expect(p.S2).toBeCloseTo(80);
-    expect(p.R3).toBeCloseTo(130);
-    expect(p.S3).toBeCloseTo(70);
+    expect(p.R3).toBeCloseTo(140);
+    expect(p.S3).toBeCloseTo(60);
   });
 
   it("matches a worked NIFTY example and keeps the ladder ordered", () => {
@@ -22,8 +22,8 @@ describe("floorPivots", () => {
     expect(p.S1).toBeCloseTo(24453.333, 2);
     expect(p.R2).toBeCloseTo(24746.667, 2);
     expect(p.S2).toBeCloseTo(24326.667, 2);
-    expect(p.R3).toBeCloseTo(24873.333, 2);
-    expect(p.S3).toBeCloseTo(24243.333, 2);
+    expect(p.R3).toBeCloseTo(24956.667, 2);
+    expect(p.S3).toBeCloseTo(24116.667, 2);
     expect([p.S3, p.S2, p.S1, p.P, p.R1, p.R2, p.R3]).toEqual([p.S3, p.S2, p.S1, p.P, p.R1, p.R2, p.R3].slice().sort((a, b) => a - b));
   });
 

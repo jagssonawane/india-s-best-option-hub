@@ -3562,6 +3562,9 @@ export async function handleX(route, params, creds = () => null, kite = null) {
     case "iv-history":
       return handleIvHistory(params);
 
+    case "fno-stocks":
+      return envelope("fno-stocks", 3600_000, "zerodha", async () => ({ data: { symbols: await fnoStocks() }, source: "zerodha" }));
+
     case "fno-quotes": {
       const dhanCreds = creds();
       return envelope(`fno-quotes:${kite ? "kitecli:" : ""}${dhanCreds ? credTag(dhanCreds) : "n"}`, 15000, "dhan", () => fnoQuotes(dhanCreds, kite));
@@ -4476,6 +4479,12 @@ async function ictSetups(market) {
   return ask("ict", `market=${market}`);
 }
 
+/** Today's F&O stocks from Zerodha's public instrument list, under the names this app stores candles by. */
+async function fnoStocks() {
+  const old = Object.fromEntries(Object.entries(RENAMED).map(([was, is]) => [is, was]));
+  return (await kiteOptionStocks(KITE_CLI)).map((s) => old[s] ?? s).sort();
+}
+
 /** The Kite CLI service and whether its user is signed in: { running, version, session }. */
 async function kiteCliStatus() {
   const answer = await ping(`${kiteCliUrl()}/health`, { json: true, timeoutMs: 20_000 }).catch(() => null);
@@ -4716,6 +4725,7 @@ export function getEngine() {
       const rows = out?.body?.data;
       return Array.isArray(rows) ? rows.map((h) => h.date) : null;
     },
+    getStocks: fnoStocks,
     tickFor: (id) => freshTick(`NSE_FNO:${id}`) || freshTick(`BSE_FNO:${id}`),
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
     getIct: ictSetups,

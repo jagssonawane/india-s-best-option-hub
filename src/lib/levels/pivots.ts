@@ -48,7 +48,7 @@ export function isValidSession(s: Partial<SessionHLC> | null | undefined): s is 
  *   P = (H + L + C) / 3
  *   R1 = 2P − L,  S1 = 2P − H
  *   R2 = P + (H − L),  S2 = P − (H − L)
- *   R3 = H + 2(P − L),  S3 = L − 2(H − P)
+ *   R3 = P + 2(H − L),  S3 = P − 2(H − L)   as on Zerodha's charts; some sites use H + 2(P − L)
  */
 export function floorPivots(s: Partial<SessionHLC> | null | undefined): FloorPivots | null {
   if (!isValidSession(s)) return null;
@@ -61,8 +61,8 @@ export function floorPivots(s: Partial<SessionHLC> | null | undefined): FloorPiv
     S1: 2 * P - H,
     R2: P + range,
     S2: P - range,
-    R3: H + 2 * (P - L),
-    S3: L - 2 * (H - P),
+    R3: P + 2 * range,
+    S3: P - 2 * range,
   };
 }
 

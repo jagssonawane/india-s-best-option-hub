@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: NK F&O Screener matches Chartink and Zerodha, and shows why signals failed
+
+- The stock list is today's F&O list from Zerodha's public file, read once a day (new route `/api/x/fno-stocks`). The built-in list
+  was old: 31 stocks such as ADANIPOWER were missing and 17 had left F&O.
+- R1, R2, R3 and S1, S2, S3 equal Zerodha's intraday chart: they use the last price traded the day before, and R3/S3 are the pivot
+  plus or minus twice the day's range, everywhere in the app. Which stocks get listed still follows the official close, as on Chartink.
+- An R1 to R3 signal needs more than 99,999 shares traded that day, as on Chartink.
+- Backtest: how many signals reached the target, "Why signals failed" with a switch to leave out each circumstance, a figure for
+  each since 2022, and what was against every single trade.
+- Stocks whose daily and minute candles are on different sides of a split (BOSCHLTD, TECHM) are left out instead of giving wrong signals.
+
 ## Unreleased: Zerodha Kite CLI as a price source
 
 - Broker settings, "Where prices come from": choose which live source is asked first (Automatic, Zerodha Kite CLI, Zerodha API keys,

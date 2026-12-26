@@ -54,7 +54,7 @@ a heading means renaming the step (`at`).
 | Watchlist `/watchlist` | Own list of indices and F&O stocks | `pages/Watchlist.tsx` | Indices, F&O quotes, Ban list |
 | Events `/events` | Results, dividends and expiries, with past results-day moves | `components/events`, `lib/events` | `/api/x/event-calendar`, Bhavcopy |
 | Stock scanner `/stock-scanner` | 13 daily scans, own scans, and a backtest of any scan | `lib/stockScan`, `components/stockScan` | Stock candles (daily) |
-| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, backtest with own stop, target and amount, own list, background alerts, chart pictures on Telegram | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `server/engine/chartPicture.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
+| NK F&O Screener `/nk-fno-screener` | R1 to R3 breakout and Fire and Forget: latest session, replay of past days checked against the live record, saved days, backtest with own stop, target and amount and the reasons why signals failed, own list, background alerts, chart pictures on Telegram | `server/engine/shared/intradayScan.mjs` (rules), `server/engine/scanRecorder.mjs`, `server/engine/chartPicture.mjs`, `lib/stockScan` | Stock candles (daily and 5-minute), engine, ClickHouse |
 | Sector rotation `/sector-rotation` | Relative rotation graph with arrows, tails and playback, a list in words, sector returns on their own and against NIFTY, stocks by strength in their sector (`docs/SCORING.md`) | `lib/rotation`, `components/rotation` | Stock candles (daily) |
 
 ### Swing trading

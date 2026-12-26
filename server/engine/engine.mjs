@@ -22,7 +22,7 @@ import { describeFill, evaluatePaper, mergePaperSync, paperRatchets, validatePap
 import { EngineInputError, chainSymbolsFor, validateRuleSet } from "./rules.mjs";
 import { engineWindow } from "./schedule.mjs";
 import { FIRST_15, FIRST_HOUR, clock, scanDay } from "./shared/intradayScan.mjs";
-import { DEFAULT_SCANNERS, validateScanners } from "./scanners.mjs";
+import { DEFAULT_SCANNERS, MAX_SCAN_SYMBOLS, validateScanners } from "./scanners.mjs";
 import { mergeHub, validateHub } from "./hub.mjs";
 import { SCAN_NAMES, listText, optionName, pickOption, playbookText, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
 import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
@@ -100,6 +100,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(symbol: string, expiry: string|null) => Promise<null|{symbol,expiry,spot,chain,ts,source,stale}>} o.getChain
  * @param {() => Promise<string[]|null>} [o.getBanList]
  * @param {() => Promise<string[]|null>} [o.getHolidays]
+ * @param {() => Promise<string[]|null>} [o.getStocks] today's F&O stocks; NSE changes the list several times a year
  * @param {(securityId: string) => null|{ltp,bid?,ask?}} [o.tickFor]
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
@@ -116,6 +117,7 @@ export function createEngine({
   getChain,
   getBanList = async () => null,
   getHolidays = async () => null,
+  getStocks = async () => null,
   quoteFromChain,
   marketFromChain,
   tickFor = () => null,
@@ -165,6 +167,8 @@ export function createEngine({
     scanBusy: false,
     scanSlot: null,
     scanDaily: null,
+    scanBefore: null,
+    stocksDay: null,
     lastScanAt: null,
     scanError: null,
     options: null,
@@ -501,10 +505,24 @@ export function createEngine({
   /** The 5-minute slot, a minute after each close for the feed to catch up. */
   const slotOf = (day, minute) => `${day}:${Math.floor((minute - 1) / 5)}`;
 
+  /** Once a day: the scanned stocks are the ones in F&O today. A list that cannot be right is not used. */
+  async function refreshStocks(day) {
+    if (runtime.stocksDay === day || !state.scanners.symbols.length) return;
+    runtime.stocksDay = day;
+    const list = await getStocks().catch(() => null);
+    if (!list || list.length < 150 || list.length > MAX_SCAN_SYMBOLS) return;
+    const symbols = [...list].sort();
+    if (symbols.join() === [...state.scanners.symbols].sort().join()) return;
+    state.scanners = { ...state.scanners, symbols };
+    runtime.scanDaily = null;
+    persist();
+  }
+
   /** Today's candles are kept also when no scanner runs, and finished days are completed twice a day. */
   async function candleTick() {
     if (!candles || disabled || !state.enabled) return;
     const t = now();
+    await refreshStocks(istDateOf(t));
     if (candles.due() && t >= runtime.fillAt) {
       runtime.fillAt = t + FILL_RETRY_MS;
       void candles.fill();
@@ -551,6 +569,12 @@ export function createEngine({
         const late = symbols.filter((s) => !hasDay(map.get(s), sessionBefore(day)));
         if (late.length) for (const [s, bars] of await seriesFor(late, "D", new Date(t - 60 * 86_400_000).toISOString().slice(0, 10), sessionBefore(day))) map.set(s, bars);
       }
+      const before = sessionBefore(day);
+      // The last price traded in the session before sets the levels; the next scan tries again without it.
+      if (runtime.scanBefore?.day !== before) {
+        const map = await seriesFor(symbols, "5", before, before).catch(() => new Map());
+        runtime.scanBefore = { day: map.size * 2 > symbols.length ? before : null, map };
+      }
       await refreshToday(day, slot);
       const intraday = await seriesFor(symbols, "5", day, day);
       if (!intraday.size) throw new Error("5-minute candles are not available");
@@ -559,7 +583,7 @@ export function createEngine({
 
       const scans = kinds.map((scanner) => ({
         scanner,
-        ...scanDay({ scanner, day, symbols: cfg.symbols, daily: runtime.scanDaily.map, intraday, sectors: cfg.sectors, nowSec, level: cfg.level, require: cfg.require }),
+        ...scanDay({ scanner, day, symbols: cfg.symbols, daily: runtime.scanDaily.map, intraday, previous: runtime.scanBefore.map, sectors: cfg.sectors, nowSec, level: cfg.level, require: cfg.require }),
       }));
       const newest = newestMinute(intraday, day, nowSec);
       const finished = (x) => x.over && x.checked * 2 >= cfg.symbols.length && newest >= 915;
