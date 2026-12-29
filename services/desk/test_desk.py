@@ -237,6 +237,40 @@ def test_ai_status_names_the_model_and_never_the_key(monkeypatch):
     assert ai.status() == {"model": None, "url": None, "problem": "ai-not-configured"}
 
 
+def test_statements_grow_against_the_same_quarter_a_year_before(monkeypatch):
+    rows = [["quarter", e, "total_revenue", v] for e, v in (("2026-09-30", 120), ("2026-06-30", 90), ("2025-09-30", 100))] + [["quarter", "2026-09-30", "net_income", 5], ["quarter", "2025-09-30", "net_income", -3]]
+    monkeypatch.setattr(ai.company, "ask", lambda sql: rows)
+    q = ai.company.statements("TCS")["quarter"]
+    assert [(x["ends"], x["sales_growth"]) for x in q] == [("2026-09-30", 20.0), ("2026-06-30", None), ("2025-09-30", None)]
+    assert q[0]["profit_growth"] is None            # from a loss a percentage says nothing
+    assert ai.company.statements("X' OR 1=1") == {"quarter": [], "year": []}
+
+
+def test_holding_review_keeps_only_what_the_facts_say_and_is_kept_for_a_week(monkeypatch, tmp_path):
+    asked = []
+
+    def model(schema, rules, message):
+        asked.append(message)
+        return schema(verdict="Sell", summary="Sales grew 20%. It will reach 900.", results="Sales were 120 crore.", news="A fine of 77 crore.", for_it=["Sales grew 20%", "Target 900"], against=["Profit is 5 crore"], watch="A better quarter.")
+    monkeypatch.setattr(ai, "SAVED", tmp_path)
+    monkeypatch.setattr(ai, "chosen", lambda: ("groq", "m", "secret"))
+    monkeypatch.setattr(ai, "ask", model)
+    monkeypatch.setattr(ai.screen, "data", lambda: {"rows": [], "day": "2026-12-29", "nifty": {"up": True}})
+    monkeypatch.setattr(ai.company, "one", lambda s: None)
+    monkeypatch.setattr(ai.company, "statements", lambda s: {"quarter": [{"ends": "2026-09-30", "sales": 120, "profit": 5, "sales_growth": 20.0, "profit_growth": None}], "year": []})
+    monkeypatch.setattr(ai, "headlines", lambda s, n: [{"day": "2026-12-20", "title": "Fined 77 crore", "source": "X", "link": "https://x"}])
+    r = ai.holding("ZZZ")
+    assert (r["summary"], r["for_it"], r["dropped"], r["news"]) == ("Sales grew 20%.", ["Sales grew 20%"], 1, "A fine of 77 crore.")
+    assert ai.holding("ZZZ") == r and len(asked) == 1 and "https://x" not in asked[0]
+    ai.holding("ZZZ", fresh=True)
+    assert len(asked) == 2
+    monkeypatch.setattr(ai.company, "statements", lambda s: {"quarter": [], "year": []})
+    with pytest.raises(RuntimeError, match="nothing to review"):
+        ai.holding("YYY")
+    with pytest.raises(RuntimeError):
+        ai.holding("../etc")
+
+
 def test_company_figures_come_from_clickhouse_and_the_rest_from_stockdb(monkeypatch):
     import company
 

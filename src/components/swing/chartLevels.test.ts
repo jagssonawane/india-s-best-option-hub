@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Candle, Zone } from "@/lib/swing/api";
-import { breakLines, candleAt, nearZones, stackTags } from "./chartLevels";
+import type { Candle, Pattern, PriceLevel, Zone } from "@/lib/swing/api";
+import { breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags } from "./chartLevels";
 
 const tag = (y: number) => ({ y, text: String(y), token: "up" });
 
@@ -8,6 +8,12 @@ describe("smart-money levels on the chart", () => {
   it("keeps the two nearest zones on each side of the price", () => {
     const zones = [-36, -31, -4.6, -10.8, 3, 9, 6].map((dist_pct) => ({ dist_pct }) as Zone);
     expect(nearZones(zones).map((z) => z.dist_pct)).toEqual([3, 6, -4.6, -10.8]);
+  });
+  it("numbers supports and resistances from the price outwards, and flags only the newest patterns", () => {
+    const l = [9, 4, -2, -7].map((dist_pct) => ({ dist_pct, side: dist_pct > 0 ? -1 : 1 }) as PriceLevel);
+    expect(namedLevels(l).map((x) => x.label)).toEqual(["R2", "R1", "S1", "S2"]);
+    const p = Array.from({ length: 9 }, (_, time) => ({ time }) as Pattern);
+    expect([shownPatterns(p, false).map((x) => x.time), shownPatterns(p, true).length]).toEqual([[3, 4, 5, 6, 7, 8], 9]);
   });
   it("draws a break from the swing it broke", () => {
     const candles = [10, 14, 12, 11, 15].map((high, time) => ({ time, high, low: high - 2, open: high - 1, close: high - 1 }) as Candle);

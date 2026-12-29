@@ -9,9 +9,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DEMO_ID, demoPortfolio } from "@/lib/portfolio/demo";
 import { loadStockJournal, parseStockJournal, saveStockJournal } from "@/lib/portfolio/journal";
 import { newId, parsePortfolios, type PortfolioState } from "@/lib/portfolio/store";
 import type { PortfolioView } from "./usePortfolio";
+
+/** Opens the demo portfolio beside the reader's own, and makes it the first time. */
+export function showDemo({ state, save }: PortfolioView) {
+  const have = state.portfolios.some((p) => p.id === DEMO_ID);
+  save({ ...state, portfolios: have ? state.portfolios : [...state.portfolios, demoPortfolio()], active: DEMO_ID });
+}
 
 export function PortfolioBar({ view }: { view: PortfolioView }) {
   const { state, save, one, today } = view;
@@ -59,7 +66,7 @@ export function PortfolioBar({ view }: { view: PortfolioView }) {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {state.portfolios.length > 1 ? <SelectItem value="all">All portfolios</SelectItem> : null}
+          {state.portfolios.filter((p) => p.id !== DEMO_ID).length > 1 ? <SelectItem value="all">All portfolios</SelectItem> : null}
           {state.portfolios.map((p) => (
             <SelectItem key={p.id} value={p.id}>
               {p.name}
@@ -75,6 +82,7 @@ export function PortfolioBar({ view }: { view: PortfolioView }) {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => setNaming({ id: null, name: "" })}>New portfolio</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => showDemo(view)}>Demo portfolio</DropdownMenuItem>
           <DropdownMenuItem disabled={!one} onSelect={() => one && setNaming({ id: one.id, name: one.name })}>
             Rename
           </DropdownMenuItem>

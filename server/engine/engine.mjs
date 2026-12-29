@@ -24,7 +24,7 @@ import { engineWindow } from "./schedule.mjs";
 import { FIRST_15, FIRST_HOUR, clock, scanDay } from "./shared/intradayScan.mjs";
 import { DEFAULT_SCANNERS, MAX_SCAN_SYMBOLS, validateScanners } from "./scanners.mjs";
 import { mergeHub, validateHub } from "./hub.mjs";
-import { SCAN_NAMES, listText, optionName, pickOption, playbookText, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
+import { SCAN_NAMES, byMove, listText, optionName, pickOption, playbookText, price, rotationText, scanNotes, signalText, summaryText, updateText } from "./scanReport.mjs";
 import { adjustGaps, rotationChanges } from "./shared/rotation.mjs";
 import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
 import { forexSession } from "./shared/forexHours.mjs";
@@ -613,7 +613,7 @@ export function createEngine({
         const late = first(`start:${scanner}`) && minute > (scanner === "fire" ? FIRST_HOUR : FIRST_15) + 25;
         const complete = checked * 2 >= cfg.symbols.length; // delayed candles: wait before saying "no stock"
         const listNow = complete && minute <= 900 && first(`list:${scanner}`);
-        if (listNow) out.push([`${scanner}_list`, `${name}: the ${startAt} list`, listText(scanner, rows, options)]);
+        if (listNow) out.push([`${scanner}_list`, `${name}: the ${startAt} list`, listText(scanner, rows, options), "", "info", byMove(rows).map((row) => ({ row, detail: listText(scanner, [row], options) }))]);
         const fresh = rows.filter((r) => r.signalAt !== null && first(`${scanner}:${r.symbol}`) && minute - r.signalAt <= RECENT_MIN);
         if (fresh.length) out.push([`${scanner}_signals`, `${name}: ${fresh.length} new signal${fresh.length === 1 ? "" : "s"}`, signalText(fresh, options), fresh[0].symbol, scanner === "r1r3" ? "bullish" : "bearish", fresh.map((row) => ({ row, detail: signalText([row], options) }))]);
         for (const row of rows)

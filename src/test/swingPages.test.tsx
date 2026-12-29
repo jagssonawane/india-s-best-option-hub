@@ -64,6 +64,23 @@ describe("swing pages", () => {
     expect(screen.getByRole("heading", { name: /Swing leaderboard/ })).toBeInTheDocument();
   });
 
+  it("lists stocks near a breakout for the chosen candle length, and the momentum list", async () => {
+    const row = { sym: "BHEL", sector: "Capital Goods", close: 454, turnover_cr: 390, pattern: { name: "Hammer", side: 1 }, state: "near", top: 464, dist_pct: 2.2, age: 11, ago: null, atr: 0.4, vol: null };
+    const signs = {
+      time: 1798000000, day: "2026-12-29", checked: 497, look: {}, mkt_up: true, meta: lab.meta,
+      tf: { "1d": [], "1w": [row], "1M": [{ ...row, sym: "SUNPHARMA", state: "above", dist_pct: -5.6 }] },
+      momentum: { ranked: "2026-11-30", cash: false, stocks: [{ sym: "HFCL", rise: 229.1, since: -2.75, new: true }], sell: ["TCS"] },
+    };
+    open(<SwingLab />, { "lab/swing": lab, "lab/signs": signs });
+    const table = async () => within(await screen.findByRole("region", { name: "Stocks near a breakout" }));
+    expect((await table()).getByRole("row", { name: /BHEL.*About to.*2.2% to go.*11 weeks.*Hammer/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "1 month" }));
+    expect((await table()).getByRole("row", { name: /SUNPHARMA.*Above, not closed.*5.6% above/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "1 day" }));
+    expect(screen.getByText("No stock is near this high now.")).toBeInTheDocument();
+    expect(screen.getByText("Left the list this month: TCS.")).toBeInTheDocument();
+  });
+
   it("counts only closed paper trades", async () => {
     open(<SwingIndexTrades />, { "lab/journal": { updated: 1, trades: [trade, { ...trade, t_in: 1798000300, status: "OPEN", R: -0.1, reason: undefined }] } });
     expect(await screen.findByText("1 not closed")).toBeInTheDocument();

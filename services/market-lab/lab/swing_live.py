@@ -9,6 +9,7 @@ import pandas as pd
 
 from sm import market as M
 from . import bars as B
+from . import signs as G
 from . import swing as S
 from . import swing_pf as P
 
@@ -22,7 +23,8 @@ CAND = {"strat": "VCP tightening break", "exit": "rr3_40", "k": 10,
                   "Stop: under the 10-day low (−0.3 ATR); target 3 × risk; exit after 40 trading days at the latest",
                   "Up to 10 positions of 10% each; when several trigger, take the strongest vs Nifty (63-day relative strength) first"]}
 OUT = M.DATA / "swing_summary.json"
-STATE = {"live": None, "t": 0}
+STATE = {"live": None, "t": 0, "signs": None}
+HOLD = 20           # stocks of the monthly momentum list
 EXIT_NAMES = {"trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
               "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
 
@@ -160,6 +162,79 @@ def scan(log=print):
     return STATE["live"]
 
 
+def near_breaks(d, tf):
+    """This stock's place on one candle length: about to break its resistance, above it in a candle that is not finished, or just through it."""
+    k, done = G.frame(d, tf)
+    b, i = G.breakout(k, G.LOOK[tf]), len(k) - 1
+    if i < G.LOOK[tf] + 1:
+        return None
+    fresh = [j for j in range(max(0, i - G.FRESH + 1), i + 1) if b["broke"][j] and (done or j < i)]
+    if fresh and k.close.iloc[-1] > b["top"][fresh[-1]]:
+        at, state = fresh[-1], "broke"
+    elif b["broke"][i] or b["near"][i]:
+        at, state = i, "above" if b["broke"][i] else "near"
+    else:
+        return None
+    top, c, vol = b["top"][at], k.close.iloc[-1], b["vol"][at]
+    return {"state": state, "top": round(float(top), 2), "dist_pct": round(float((top / c - 1) * 100), 2), "age": int(b["age"][at]), "ago": i - at if state == "broke" else None,
+            "atr": round(float((top - c) / b["atr"][i]), 2), "vol": round(float(vol), 2) if (done or at < i) and np.isfinite(vol) else None}
+
+
+def momentum(closes, up):
+    """The strongest stocks of the last finished month: the rise over 12 months without the newest one. Cash while the market filter is off."""
+    C = pd.DataFrame(closes).sort_index()
+    m = pd.PeriodIndex(pd.to_datetime(C.index), freq="M")
+    ends = [i for i in range(len(C) - 1) if m[i] != m[i + 1]] + ([len(C) - 1] if (pd.Timestamp(C.index[-1]) + pd.offsets.BDay(1)).to_period("M") != m[-1] else [])
+    ends = [i for i in ends if i >= 252][-2:]
+    if len(ends) < 2:
+        return None
+
+    def best(i):
+        if not up.get(C.index[i], False):
+            return {}
+        s = (C.iloc[i - 21] / C.iloc[i - 252] - 1).where(C.iloc[i].notna()).dropna().sort_values(ascending=False)
+        return {k: round(float(v * 100), 1) for k, v in s.iloc[:HOLD].items()}
+    old, new = best(ends[0]), best(ends[1])
+    last = C.iloc[-1]
+    since = lambda s: round(float((last[s] / C.iloc[ends[1]][s] - 1) * 100), 2) if np.isfinite(last[s]) else None
+    return {"ranked": str(C.index[ends[1]]), "cash": not new, "stocks": [{"sym": s, "rise": v, "since": since(s), "new": s not in old} for s, v in new.items()], "sell": [s for s in old if s not in new]}
+
+
+def scan_signs(log=print):
+    """After each close: breakouts about to come on daily, weekly and monthly candles, and the momentum list of the month."""
+    nifty = S.nifty_table().loc[:M.last_close().date()]
+    try:
+        cls = json.loads((M.DATA / "classification.json").read_text())
+    except Exception:
+        cls = {}
+    rows, closes, days = {tf: [] for tf in G.LOOK}, {}, {}
+    for s in [p.stem for p in sorted((B.ROOT / "1d").glob("*.pkl")) if p.stem not in S.SKIP]:
+        d = B.load(s, "1d")
+        if d is None:
+            continue
+        d = d[(d.volume > 0) & (d.index.date <= M.last_close().date())]
+        d = d[~d.index.duplicated(keep="last")]
+        if len(d) < 120 or (d.close.pct_change().abs().iloc[-60:] > 0.35).any():     # a split that is not in the older candles yet
+            continue
+        days[s] = d.index[-1].date()
+        closes[s] = pd.Series(d.close.values, index=[x.date() for x in d.index])
+        marks = [x for x in G.patterns(d.iloc[-40:]) if x[0] >= min(len(d), 40) - 3]
+        info = {"sym": s, "sector": (cls.get(s) or {}).get("sector") or "Other", "close": round(float(d.close.iloc[-1]), 2), "turnover_cr": round(float((d.close * d.volume).iloc[-50:].mean() / 1e7), 1),
+                "pattern": {"name": marks[-1][1], "side": marks[-1][2]} if marks else None}
+        for tf in G.LOOK:
+            r = near_breaks(d, tf)
+            if r:
+                rows[tf].append({**info, **r})
+    day = sorted(days.values())[len(days) // 2]
+    order = {"above": 0, "near": 1, "broke": 2}
+    out = {tf: sorted((r for r in v if days[r["sym"]] == day), key=lambda r: (order[r["state"]], r["atr"])) for tf, v in rows.items()}
+    n = nifty.dropna()
+    STATE["signs"] = {"time": int(time.time()), "day": str(day), "checked": sum(x == day for x in days.values()), "look": G.LOOK, "tf": out, "momentum": momentum(closes, (n.c > n.sma200).to_dict()),
+                      "mkt_up": bool(n.c.iloc[-1] > n.sma200.iloc[-1])}
+    log(f"breakout scan: " + ", ".join(f"{len(v)} {k}" for k, v in out.items()))
+    return STATE["signs"]
+
+
 def check(live, price, now):
     """The scan's stocks at the live price. `crossed` is when a waiting stock was first seen above its trigger today; it is only
     an entry if it also closes there on enough volume, which the next scan decides."""
@@ -281,6 +356,7 @@ def run(log=print):
             if (live is None or live["day"] < str(M.last_close().date())) and time.time() - tried > 1800:
                 tried = time.time()
                 scan(log)
+                scan_signs(log)
             elif live and M.is_open():
                 STATE["live"] = check(live, live_price, int(time.time()))
         except Exception as e:

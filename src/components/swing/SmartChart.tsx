@@ -23,12 +23,12 @@ import {
 import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { StudyLayer } from "@/components/chart/studyLayer";
 import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
-import { breakLines, candleAt, nearZones, stackTags, type Tag } from "./chartLevels";
+import { PATTERN_FLAGS, breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags, type Tag } from "./chartLevels";
 import type { SessionSpan } from "@/lib/desk/sessions";
 import { useInk, type Ink } from "./useCanvas";
 
-export type Layer = "ob" | "fvg" | "structure" | "liquidity" | "range" | "vwap" | "trades";
-export type Layers = Record<Layer, boolean>;
+export type Layer = "ob" | "fvg" | "structure" | "liquidity" | "range" | "vwap" | "trades" | "sr" | "patterns";
+export type Layers = Partial<Record<Layer, boolean>>;
 
 const VISIBLE: Record<LabTf | "4h", number> = { "4h": 110, "1m": 150, "5m": 120, "15m": 110, "60m": 110, "1d": 85 };
 /** Free space right of the last candle, where the labels stand. */
@@ -165,6 +165,17 @@ class Overlay implements ISeriesPrimitive<Time> {
     };
     if (layers.fvg) zones(read?.chart.fvgs, "FVG", () => "zone");
     if (layers.ob) zones(read?.chart.obs, "OB", (z) => (z.dir > 0 ? "up" : "down"));
+
+    if (layers.sr)
+      for (const l of namedLevels(data.signs?.levels ?? [])) {
+        if (!all && !/[12]$/.test(l.label)) continue;
+        const [y1, y2] = [py(l.hi), py(l.lo)];
+        if (y1 === null || y2 === null) continue;
+        const token = l.side > 0 ? "up" : "down";
+        x.fillStyle = ink(token, 0.14);
+        x.fillRect(0, y1, edge, Math.max(2, y2 - y1));
+        tags.push({ y: (y1 + y2) / 2, text: short ? l.label : `${l.label} ${l.lo === l.hi ? money(l.lo) : `${money(l.lo)}–${money(l.hi)}`}`, token, strong: true });
+      }
 
     if (layers.structure) {
       const placed: { a: number; b: number; y: number }[] = [];
@@ -413,6 +424,9 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
         if (t.status === "CLOSED" && t.t_out !== undefined && have.has(t.t_out))
           marks.push({ time: t.t_out as UTCTimestamp, position: long ? "aboveBar" : "belowBar", color: ink((t.R ?? 0) > 0 ? "up" : "down"), shape: "circle" });
       }
+    if (layers.patterns)
+      for (const p of shownPatterns(data.signs?.patterns ?? [], all))
+        if (have.has(p.time)) marks.push({ time: p.time as UTCTimestamp, position: p.side > 0 ? "belowBar" : "aboveBar", color: ink(p.side > 0 ? "up" : "down"), shape: "square", size: 0.6, text: PATTERN_FLAGS[p.name] ?? p.name });
     a.marks.setMarkers(marks.sort((p, q) => Number(p.time) - Number(q.time)));
   }, [data, layers, all, trades, hot, plot, sessions, words, ink]);
 

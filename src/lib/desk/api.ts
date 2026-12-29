@@ -104,6 +104,23 @@ export interface AiReview {
   time: number;
 }
 
+/** One share the reader owns, judged on its results, headlines and trend. */
+export interface HoldingReview {
+  sym: string;
+  verdict: "Buy more" | "Keep" | "Sell";
+  summary: string;
+  results: string;
+  news: string;
+  for_it: string[];
+  against: string[];
+  watch: string;
+  dropped: number;
+  /** Newest first, in ₹ crore; growth in percent on the same quarter a year before. */
+  quarters: { ends: string; sales?: number; profit?: number; sales_growth: number | null; profit_growth: number | null }[];
+  headlines: { day: string; title: string; source: string; link: string }[];
+  time: number;
+}
+
 export interface FxPast {
   n: number;
   win: number | null;
@@ -495,13 +512,15 @@ export async function deskGet<T>(route: string, params?: Record<string, string |
   return data;
 }
 
-export function useDesk<T>(route: string, params?: Record<string, string | undefined>, opts: { every?: number | ((d?: T) => number | false); enabled?: boolean } = {}) {
-  const { every, enabled } = opts;
+export function useDesk<T>(route: string, params?: Record<string, string | undefined>, opts: { every?: number | ((d?: T) => number | false); enabled?: boolean; keep?: boolean } = {}) {
+  const { every, enabled, keep } = opts;
   return useQuery({
     queryKey: ["desk", route, params ?? {}],
     queryFn: ({ signal }) => deskGet<T>(route, params, signal),
     refetchInterval: typeof every === "function" ? (q) => every(q.state.data) : every,
     enabled,
+    // An AI answer costs a request: it is not asked for again by itself.
+    ...(keep ? { staleTime: Infinity, gcTime: Infinity } : {}),
     retry: false,
   });
 }

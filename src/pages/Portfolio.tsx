@@ -4,8 +4,9 @@ import { FileChartColumn, Plus, Wallet } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { AddData } from "@/components/portfolio/AddData";
+import { AiTab } from "@/components/portfolio/AiTab";
 import { HoldingsTable } from "@/components/portfolio/HoldingsTable";
-import { PortfolioBar } from "@/components/portfolio/PortfolioBar";
+import { PortfolioBar, showDemo } from "@/components/portfolio/PortfolioBar";
 import { StockAlerts, type AlertDraft } from "@/components/portfolio/StockAlerts";
 import { TaxTab } from "@/components/portfolio/TaxTab";
 import { TransactionsTable } from "@/components/portfolio/TransactionsTable";
@@ -17,10 +18,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { financialYear } from "@/lib/journal/turnover";
 import { DASH, formatDateIST, formatINR, formatPct } from "@/lib/options";
+import { DEMO_ID } from "@/lib/portfolio/demo";
 import { holdingsOf, xirr } from "@/lib/portfolio/reports";
 import { cn } from "@/lib/utils";
 
-const TABS = ["holdings", "transactions", "tax", "alerts"];
+const TABS = ["holdings", "transactions", "tax", "ai", "alerts"];
 const tone = (v: number) => (v > 0 ? "bullish" : v < 0 ? "bearish" : "muted");
 
 export default function Portfolio() {
@@ -75,8 +77,21 @@ export default function Portfolio() {
         }
       />
 
+      {one?.id === DEMO_ID ? (
+        <p role="status" className="rounded-card bg-wash-info px-4 py-3 text-body-sm">
+          <b>Demo portfolio.</b> The trades are invented, at real NSE prices of those days. It is never added to your own portfolios. Delete it under Portfolio options.
+        </p>
+      ) : null}
       {open && one ? (
         <Panel title={`Add to ${one.name}`} subtitle="The same trade is added only once, so files may overlap.">
+          {txns.length ? null : (
+            <p className="mb-3 text-body-sm">
+              Only looking around?{" "}
+              <Button size="sm" variant="outline" onClick={() => showDemo(view)}>
+                Open a demo portfolio
+              </Button>
+            </p>
+          )}
           <AddData key={one.id} view={view} portfolio={one} onUse={() => setAdding(true)} />
         </Panel>
       ) : null}
@@ -108,6 +123,7 @@ export default function Portfolio() {
                 <TabsTrigger value="holdings">Holdings</TabsTrigger>
                 <TabsTrigger value="transactions">Transactions</TabsTrigger>
                 <TabsTrigger value="tax">Tax</TabsTrigger>
+                <TabsTrigger value="ai">AI review</TabsTrigger>
                 <TabsTrigger value="alerts">Alerts</TabsTrigger>
               </TabsList>
             </div>
@@ -141,6 +157,9 @@ export default function Portfolio() {
                   setTab("alerts");
                 }}
               />
+            </TabsContent>
+            <TabsContent value="ai" className="mt-0">
+              <AiTab holdings={holdings} />
             </TabsContent>
             <TabsContent value="alerts" className="mt-0">
               <StockAlerts draft={draft} setDraft={setDraft} symbols={holdings.map((h) => h.symbol)} />

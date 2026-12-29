@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { istDateString, nowIST } from "@/lib/options";
 import { useStocks } from "@/lib/portfolio/api";
 import { buildLedger, type InfoMap } from "@/lib/portfolio/ledger";
+import { DEMO_ID } from "@/lib/portfolio/demo";
 import { loadPortfolios, PORTFOLIO_KEY, savePortfolios, type Portfolio, type PortfolioState } from "@/lib/portfolio/store";
 
 const NONE: InfoMap = new Map();
@@ -21,7 +22,8 @@ export function usePortfolio() {
     return () => window.removeEventListener("storage", read);
   }, []);
 
-  const chosen = useMemo(() => (state.active === "all" ? state.portfolios : state.portfolios.filter((p) => p.id === state.active)), [state]);
+  // Invented trades never count with real ones.
+  const chosen = useMemo(() => (state.active === "all" ? state.portfolios.filter((p) => p.id !== DEMO_ID) : state.portfolios.filter((p) => p.id === state.active)), [state]);
   const symbols = useMemo(() => [...new Set(state.portfolios.flatMap((p) => p.txns.map((t) => t.symbol)))].sort(), [state]);
   const today = istDateString();
   const { hh, mm } = nowIST();

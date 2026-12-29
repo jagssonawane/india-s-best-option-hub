@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addHoldings, addTrades, fromBroker, fromDhanHistory, readBrokerCsv, withSymbols, type TradeRow } from "./import";
+import { demoPortfolio } from "./demo";
 import { closedTrades, DEFAULT_RULES, groupTrades, openRisk, stockTrades, streakOf } from "./journal";
 import { buildLedger, isEquity, longFrom, type StockInfo } from "./ledger";
 import { buildReports, holdingsOf, xirr } from "./reports";
@@ -154,5 +155,23 @@ describe("reports and journal", () => {
   it("reads back only what is valid", () => {
     expect(parsePortfolios("{}")).toBeNull();
     expect(parsePortfolios(JSON.stringify({ version: 1, active: "gone", portfolios: [{ id: "a", name: "A", txns: [txns[0], { id: 1 }] }] }))).toMatchObject({ active: "a", portfolios: [{ txns: [{ qty: 10 }] }] });
+  });
+});
+
+describe("demo portfolio", () => {
+  it("fills every report and leaves nothing unmatched", () => {
+    const demo = demoPortfolio();
+    expect(parsePortfolios(JSON.stringify({ version: 1, portfolios: [demo], active: "demo" }))?.portfolios[0]).toEqual(demo);
+    const split = (day: string, value: number) => ({ day, kind: "split", value });
+    const facts: Record<string, Partial<StockInfo>> = {
+      RELIANCE: { high2018: 230, actions: [split("2017-09-07", 2), { day: "2023-08-21", kind: "dividend", value: 4.5 }, split("2024-10-28", 2)] }, IRCTC: { actions: [split("2021-10-28", 5)] }, CDSL: { actions: [split("2024-08-23", 2)] },
+      GOLDBEES: { kind: "fund", name: "Gold BeES" }, WIPRO: { actions: [split("2024-12-03", 2)] }, TATASTEEL: { actions: [split("2022-07-28", 10)] }, HDFCBANK: { actions: [split("2019-09-19", 2), split("2025-08-26", 2)] },
+    };
+    const i = map(...[...new Set(demo.txns.map((x) => x.symbol))].map((s) => info(s, facts[s])));
+    const l = buildLedger([demo], i, TODAY);
+    expect(l.missing).toEqual([]);
+    expect(new Set(l.gains.map((g) => g.term))).toEqual(new Set(["intraday", "short", "long"]));
+    expect(l.gains.some((g) => g.net < 0 && g.term === "long") && l.gains.some((g) => !g.equity)).toBe(true);
+    for (const r of buildReports({ ledger: l, info: i, txns: demo.txns, today: TODAY, year: "all" })) expect(r.rows.length, r.id).toBeGreaterThan(0);
   });
 });

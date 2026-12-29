@@ -170,6 +170,34 @@ kept: +0.10R (0.13) there, +0.03R (0.16) in the second half. That is not told ap
 and gold made all of the gain (+0.33R, 0.21); the other four together lost a little. The remaining 25 pairs lost 0.26R (0.08), so it is announced for starred pairs only. Two levels together were not better than one, and no candle
 pattern or kind of level stood out.
 
+### Breakouts, momentum and candle patterns
+
+Tested on the stored daily candles from 2007 to 2026: each day the 500 most traded stocks, delivery costs of 0.34% paid, 2007 to 2016 and 2017 to
+2026 apart. "Market" is all of them in equal parts. Every stock in the database is still listed today, so failed companies are missing and
+every long-only result is flattered.
+
+| About to break out (`breakout()` in `lab/signs.py`) | Broke out within 5 candles | Other stocks | Gain above the market, on average |
+|---|---|---|---|
+| 50-day high | 49% | 11% | 0.4% in 20 days |
+| 52-week high | 55% | 16% | 1.2% in 8 weeks |
+| 24-month high | 59% | 29% | 1.9% in 6 months, median below 0 |
+
+**Swing rules.** The 23 rules of the strategy screener and 5 new ones (internal bar strength, Double 7, weekly breakout, monthly breakout, quiet
+pullback), a trade against the market before costs. Ahead in both halves: monthly breakout +1.06%, VCP +0.64% (17 of 19 years), weekly breakout +0.48%,
+quiet pullback +0.47%, 3 down days +0.28%. The dip buyers (RSI 2, Double 7, bar strength) lost money after costs. As ten positions with the market filter:
+VCP 15.4% a year with a worst fall of 39%, quiet pullback 13.2%, monthly breakout 12.0%, the market 9.6% with 75%. Since 2017 none of these beat
+the market's 14.7% a year (VCP made 11.2%); the momentum list below did.
+
+**Monthly momentum** (`momentum()` in `lab/swing_live.py`): the 20 biggest rises over 12 months without the newest, ranked at the last close of the month,
+changed at the next close, cash while the market is under its 200-day average. 19.3% a year, worst fall 47%, 8 of 19 years down; 13.9% against 4.0% up to 2016,
+24.4% against 14.7% after. The test used the 500 stocks' own average as the filter; the page uses NIFTY and today's Nifty 500 and F&O stocks.
+
+**Candle patterns** (`patterns()`): bought at the next open for 10 days. After bullish ones stocks did 0.3 to 0.9% worse than the market, after bearish ones 0.1 to 0.4%
+worse too. So they are shown on the chart and used in no signal.
+
+**Support and resistance** (`levels()`): prices where swings of 5 candles on each side turned at least twice in a year of daily candles, within 0.75 of a normal day's
+range, and the year's high and low. Not tested as entries.
+
 ### Options
 
 | Score | Range | Formula | File |

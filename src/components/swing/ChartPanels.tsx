@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import type { LabChart, SetupState, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { INTRADAY_EXITS } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
+import { namedLevels } from "./chartLevels";
 
 const signed = (v: number, unit = "") => `${v > 0 ? "+" : ""}${v}${unit}`;
 const tone = (v: number) => (v >= 0 ? "up" : "down");
@@ -19,13 +20,28 @@ function Zones({ list }: { list: readonly Zone[] }) {
   ));
 }
 
-export function Levels({ read }: { read: LabChart["read"] }) {
+export function Levels({ read, signs }: { read: LabChart["read"]; signs?: LabChart["signs"] }) {
   if (!read) return <div className="lv muted">Not enough candles to read the structure.</div>;
   const st = read.structure.last;
   const lq = read.liquidity;
   const n = read.structure.breaks_today;
   return (
     <div className="lv">
+      {signs ? (
+        <>
+          <h3>Support and resistance</h3>
+          {namedLevels(signs.levels).map((l) => (
+            <div key={l.label}>
+              <b className={l.side > 0 ? "up" : "down"}>{l.label}</b> {l.lo === l.hi ? l.lo : `${l.lo}–${l.hi}`}{" "}
+              <span className="muted">
+                · {l.name ? `${l.name}, ` : ""}
+                {l.touches} turn{l.touches === 1 ? "" : "s"} · {l.dist_pct === 0 ? "at price" : `${Math.abs(l.dist_pct)}% ${l.dist_pct < 0 ? "below" : "above"}`}
+              </span>
+            </div>
+          ))}
+          {signs.levels.length ? null : <div className="muted">none found in a year of daily candles</div>}
+        </>
+      ) : null}
       <h3>Structure</h3>
       {st ? (
         <>

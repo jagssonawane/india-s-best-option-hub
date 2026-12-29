@@ -98,11 +98,13 @@ export function scanNotes(r) {
 
 const fromStart = (r) => (r.last / r.prevClose - 1) * 100;
 
+/** The order of the list, and of its pictures. */
+export const byMove = (rows) => [...rows].sort((a, b) => fromStart(b) - fromStart(a));
+
 export function listText(scanner, rows, options) {
   if (!rows.length) return "No stock fits today.";
-  const sorted = [...rows].sort((a, b) => fromStart(b) - fromStart(a));
   return capped(
-    sorted.map(
+    byMove(rows).map(
       (r) =>
         `${r.symbol} ${price(r.last)} (${pct(fromStart(r))}), ${scanner === "r1r3" ? `R2 ${price(r.levels.r2)}` : `S1 ${price(r.levels.s1)}${r.status === "candidate" ? ", still up" : ""}`}${strike(options, r)}`,
     ),

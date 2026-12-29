@@ -127,6 +127,51 @@ export interface LabChart {
   meta: LabMeta;
   candles: Candle[];
   read: Read | null;
+  /** Stocks and indices: candlestick patterns, and support and resistance from daily candles, highest price first. */
+  signs?: { patterns: Pattern[]; levels: PriceLevel[] };
+}
+export interface Pattern {
+  time: number;
+  name: string;
+  side: 1 | -1;
+}
+export interface PriceLevel {
+  lo: number;
+  hi: number;
+  /** 1 is a support, -1 a resistance. */
+  side: 1 | -1;
+  touches: number;
+  /** The last turn there. */
+  day: string;
+  name: string | null;
+  dist_pct: number;
+}
+export type BreakTf = "1d" | "1w" | "1M";
+export interface NearBreak {
+  sym: string;
+  sector: string;
+  close: number;
+  turnover_cr: number;
+  /** Newest candlestick pattern of the last 3 sessions. */
+  pattern: { name: string; side: 1 | -1 } | null;
+  /** Under its resistance, above it in a candle that is not finished, or through it in one of the last 3. */
+  state: "near" | "above" | "broke";
+  top: number;
+  dist_pct: number;
+  age: number;
+  ago: number | null;
+  atr: number;
+  vol: number | null;
+}
+export interface Signs {
+  time: number;
+  day: string;
+  checked: number;
+  look: Record<BreakTf, number>;
+  tf: Record<BreakTf, NearBreak[]>;
+  momentum: { ranked: string; cash: boolean; stocks: { sym: string; rise: number; since: number | null; new: boolean }[]; sell: string[] } | null;
+  mkt_up: boolean;
+  meta: LabMeta;
 }
 export interface Quote {
   ltp: number | null;

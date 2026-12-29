@@ -22,18 +22,19 @@ export function chartOf(row, { detail, bars, day, nowSec }) {
   const at = (endMinute) => from + (endMinute - 5) * 60 + IST_SEC;
   const long = row.scanner === "r1r3";
   const closed = bars.filter((b) => b.time + 300 <= nowSec).sort((a, b) => a.time - b.time);
-  const markers = [{ time: at(row.signalAt), below: long, color: long ? COLOR.up : COLOR.down, text: long ? "Buy" : "Sell" }];
+  // A stock of the list has no signal yet.
+  const markers = row.signalAt === null ? [] : [{ time: at(row.signalAt), below: long, color: long ? COLOR.up : COLOR.down, text: long ? "Buy" : "Sell" }];
   if (row.partialAt !== null) markers.push({ time: at(row.partialAt), below: !long, color: COLOR.level, text: "R3" });
   if (row.scanner === "r1r3" && row.endedAt !== null && row.exit !== null)
     markers.push({ time: at(row.endedAt), below: !long, color: COLOR.level, text: "Exit" });
   return {
     symbol: row.symbol,
-    title: `${SCAN_NAMES[row.scanner]}, signal at ${clock(row.signalAt)}`,
+    title: `${SCAN_NAMES[row.scanner]}, ${row.signalAt === null ? "on the list, no signal yet" : `signal at ${clock(row.signalAt)}`}`,
     detail,
     candles: closed.slice(-BARS).map(({ time, open, high, low, close }) => ({ time: time + IST_SEC, open, high, low, close })),
     vwap: sessionBars(bars, day, nowSec).filter((b) => b.vwap !== null).map((b) => ({ time: at(b.end), value: b.vwap })),
     lines: [
-      { label: "Entry", price: row.entry, color: "#ffffff" },
+      ...(row.entry !== null ? [{ label: "Entry", price: row.entry, color: "#ffffff" }] : []),
       ...(row.stop !== null ? [{ label: "Stop", price: row.stop, color: COLOR.down }] : []),
       ...(long ? ["r2", "r3"] : ["s1", "s2", "s3"]).map((k) => ({ label: k.toUpperCase(), price: L[k], color: COLOR.level })),
     ],

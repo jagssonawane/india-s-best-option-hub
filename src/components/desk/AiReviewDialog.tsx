@@ -5,7 +5,7 @@ import { useDesk, type AiReview } from "@/lib/desk/api";
 
 const TONE = { "Worth a closer look": "bullish", Wait: "warning", Avoid: "bearish" } as const;
 
-const Points = ({ title, items }: { title: string; items: readonly string[] }) =>
+export const Points = ({ title, items }: { title: string; items: readonly string[] }) =>
   items.length ? (
     <div>
       <h3 className="text-headline">{title}</h3>

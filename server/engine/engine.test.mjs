@@ -1,3 +1,4 @@
+import { chartOf } from "./chartPicture.mjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -345,15 +346,22 @@ describe("scanner alerts", () => {
     const x = start();
     x.engine.setHub({ pictures: true });
     await x.engine.scanTick();
-    expect(calls.map((y) => y.method)).toEqual(["sendMessage", "sendPhoto"]); // the list stays text
+    expect(calls.map((y) => y.method)).toEqual(["sendPhoto", "sendPhoto"]); // the list and the signal
     expect(signal()[0].body.caption).toContain("AAA 124.00 at 09:45");
-    const [chart] = drawCharts.mock.calls[0][0];
+    const [listed] = drawCharts.mock.calls[0][0];
+    expect(listed).toMatchObject({ symbol: "AAA", detail: expect.stringContaining("AAA 124.00") });
+    const [chart] = drawCharts.mock.calls[1][0];
     expect(chart).toMatchObject({ symbol: "AAA", title: "R1 to R3 breakout, signal at 09:45", markers: [{ text: "Buy", time: t0 + 1500 + 19_800 }] });
     expect(chart.lines.map((l) => [l.label, l.price])).toEqual([["Entry", 124], ["Stop", 121], ["R2", 120], ["R3", 140]]);
     x.five.push(c(t0 + 1800, 141, 125, 141));
     x.clock.t += 300_000;
     await x.engine.scanTick();
     expect(calls.find((y) => y.body.caption?.includes("R3 reached: AAA"))?.method).toBe("sendPhoto");
+
+    const L = { r2: 120, r3: 140, s1: 90, s2: 85, s3: 80 };
+    const waiting = { symbol: "BBB", scanner: "fire", levels: L, signalAt: null, partialAt: null, endedAt: null, exit: null, entry: null, stop: null };
+    const plain = chartOf(waiting, { detail: "", bars: [c(t0, 100, 99, 100)], day: "2026-12-24", nowSec: t0 + 600 });
+    expect([plain.title, plain.markers, plain.lines.map((l) => l.label)]).toEqual(["Fire and Forget, on the list, no signal yet", [], ["S1", "S2", "S3"]]);
 
     refuse = true; // Telegram refuses the picture
     const no = start();

@@ -239,10 +239,12 @@ export const ROUTES: RouteDef[] = [
     navLabel: "Swing lab",
     group: "Swing trading",
     icon: "Swing",
-    keywords: ["swing", "backtest", "vcp", "delivery", "cnc", "system", "equity curve", "radar", "setup", "trigger", "signals", "leaderboard", "out of sample", "best stocks"],
+    keywords: ["swing", "backtest", "vcp", "delivery", "cnc", "system", "equity curve", "radar", "setup", "trigger", "signals", "leaderboard", "out of sample", "best stocks", "breakout", "weekly", "monthly", "momentum"],
     description: "A swing system tested on 5 years of NSE stocks, the stocks in its radar and the strategy leaderboard.",
     sections: [
       { id: "radar", label: "Stocks in radar" },
+      { id: "breakouts", label: "Breakouts" },
+      { id: "momentum", label: "Monthly momentum" },
       { id: "kinds", label: "What it works in" },
       { id: "leaderboard", label: "Leaderboard" },
     ],

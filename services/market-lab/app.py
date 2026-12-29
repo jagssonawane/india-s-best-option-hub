@@ -433,6 +433,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(SW.trades_for(sym, q.get("strat") or None, q.get("exit") or None))
                 if q.get("tf") == "1d":
                     return self.send_json({"trades": [], "note": "Index: the intraday system runs on the 5m chart."})
+            if u.path == "/api/lab/signs":
+                s = SW.STATE["signs"]
+                return self.send_json({**s, "meta": {**M.meta("Yahoo daily candles", s["time"]), "state": "eod"}} if s else {"error": "The stocks are being scanned. This takes about a minute after the engine starts."})
             if u.path == "/api/lab/swing":
                 s = SW.summary()
                 return self.send_json({**s, "meta": {**M.meta("Yahoo daily bars", (s.get("live") or {}).get("time")), "state": "eod"}})

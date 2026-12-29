@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
+
+- Telegram: the 09:30 and 10:15 lists of the NK F&O Screener now come with the chart of each stock (the first ten), like the signals. The
+  5-minute updates stay text. "Chart pictures" switches them all.
+- Swing lab: "Breakouts" lists stocks about to break a 50-day, 52-week or 24-month high, and "Monthly momentum" the 20 strongest stocks of
+  the month. Both are worked out after each close; `docs/SCORING.md` has their test.
+- Stock charts: "Support and resistance" and "Candle patterns" are switches of their own, off at first and then remembered. Ten patterns, as
+  small flags; "All levels" shows the older ones too.
+- Portfolio: a demo portfolio with 40 invented trades at real prices, kept apart from the reader's own, and an "AI review" tab: buy more, keep
+  or sell for each holding, from its results, headlines and trend. It needs an AI model (STOCKSENSE_CONFIG).
+
 ## Unreleased: support, resistance and the entry at them
 
 - Forex ICT tracker: "Support and resistance" lists the nearest levels each way (1H and 4H order blocks and fair value gaps; 1H, 4H

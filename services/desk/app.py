@@ -61,6 +61,11 @@ def ai_scan(q: str = Query(min_length=3, max_length=300), syms: str | None = Que
     return ai.scan(q.strip(), set(syms.split(",")) if syms else None)
 
 
+@app.get("/api/ai/holding")
+def ai_holding(sym: str = Query(pattern=SYM), fresh: str = ""):
+    return ai.holding(sym, fresh == "1")
+
+
 @app.get("/api/ai/review")
 def ai_review(sym: str = Query(pattern=SYM)):
     return ai.review(sym)

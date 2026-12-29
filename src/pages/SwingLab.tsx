@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { num } from "@/components/stockScan/format";
 import { Stat } from "@/components/stockScan/parts";
+import { Breakouts, Momentum } from "@/components/swing/Breakouts";
 import { ChartPopup } from "@/components/swing/ChartPopup";
 import { Kinds, MarketFilter, Radar } from "@/components/swing/lab";
 import { LabBoard } from "@/components/swing/LabBoard";
@@ -13,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { axisProps, chartColors, gridProps, tooltipLabelStyle, tooltipStyle } from "@/lib/chartTheme";
 import { formatDateIST, formatTimeIST } from "@/lib/options";
-import { useLab, type Metrics, type SwingLab as Lab } from "@/lib/swing/api";
+import { useLab, type Metrics, type Signs, type SwingLab as Lab } from "@/lib/swing/api";
 import { cashPeriods, yearStarts } from "@/lib/swing/calc";
 
 const LINES = [
@@ -169,6 +170,9 @@ export default function SwingLab() {
   useDocumentTitle("Swing lab");
   const q = useLab<Lab>("lab/swing", undefined, { every: 30_000, ready: (d) => !!d.live });
   const d = q.data;
+  const signs = useLab<Signs>("lab/signs", undefined, { every: 60_000 });
+  // The engine's first minute: a wait, not a fault.
+  const scanning = !!signs.error?.message.includes("being scanned");
   // The sub-menu links to a part of this page; it exists only once the answer is here.
   const { hash } = useLocation();
   const ready = !!d;
@@ -190,6 +194,14 @@ export default function SwingLab() {
           <Section id="radar" title="Stocks in radar" note={`${d.live ? `scanned ${formatDateIST(d.live.time * 1000)}, ${formatTimeIST(d.live.time * 1000)}, ` : ""}${d.live?.day ? "after every close, compared with live prices every minute of market hours" : "after the close"}. Click a stock for its chart`}>
             <Radar d={d} />
           </Section>
+          <Section id="breakouts" title="Breakouts" note="stocks about to break a high on daily, weekly or monthly candles, checked after every close. Click a stock for its chart">
+            {signs.data ? <Breakouts d={signs.data} /> : <LabState label="Breakouts" error={scanning ? null : signs.error} loading={scanning || signs.isPending} onRetry={() => void signs.refetch()} />}
+          </Section>
+          {signs.data?.momentum ? (
+            <Section id="momentum" title="Monthly momentum" note="the simplest rule that beat the market in both halves of the test">
+              <Momentum m={signs.data.momentum} />
+            </Section>
+          ) : null}
           <Section id="kinds" title="What kind of stocks it works in" note="average net a trade of the system's own trades">
             <Kinds profile={d.profile} />
           </Section>

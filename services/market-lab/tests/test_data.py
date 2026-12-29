@@ -13,7 +13,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import app              # noqa: E402
-from lab import swing_live  # noqa: E402
+from lab import signs, swing_live  # noqa: E402
+import numpy as np       # noqa: E402
 import sources          # noqa: E402
 from sm import feed     # noqa: E402
 from sm import market   # noqa: E402
@@ -228,6 +229,63 @@ class Radar(unittest.TestCase):
         self.assertTrue(swing_live.profile_unknown({"Sector": known, "Company size": unknown}))
         self.assertFalse(swing_live.profile_unknown({"Sector": known + unknown, "Company size": [{"k": "Mid cap"}]}))
         self.assertFalse(swing_live.profile_unknown({}))
+
+
+def candles(rows, start="2026-01-01"):
+    d = pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=pd.bdate_range(start, periods=len(rows), tz=market.IST), dtype=float)
+    return d.assign(volume=1000.0)
+
+
+class Signs(unittest.TestCase):
+    def walk(self, n=700, seed=3):
+        r = np.random.default_rng(seed)
+        c = 100 * np.exp(np.cumsum(r.normal(0.001, 0.015, n)))
+        o = np.r_[c[0], c[:-1]] * (1 + r.normal(0, 0.003, n))
+        return candles(np.c_[o, np.maximum(o, c) * 1.005, np.minimum(o, c) * 0.995, c], "2024-01-01")
+
+    def test_nothing_changes_when_later_candles_arrive(self):
+        d = self.walk()
+        full, cut = signs.breakout(d, 50), signs.breakout(d.iloc[:500], 50)
+        for k in ("near", "broke"):
+            self.assertTrue((full[k][:500] == cut[k]).all())
+            self.assertTrue(full[k].any())
+        self.assertEqual([p for p in signs.patterns(d) if p[0] < 500], signs.patterns(d.iloc[:500]))
+
+    def test_a_breakout_needs_a_high_that_stood_and_a_close_above_it(self):
+        rows = [[90 + i * 0.2] * 4 for i in range(50)] + [[100, 104, 99, 100]] + [[100 + i * 0.35, 101 + i * 0.35, 99.5 + i * 0.35, 100.5 + i * 0.35] for i in range(9)]
+        b = signs.breakout(candles(rows + [[103, 106, 103, 105]]), 50)
+        self.assertEqual((b["top"][-1], b["age"][-1], bool(b["broke"][-1]), bool(b["near"][-2]), bool(b["broke"][51])), (104, 10, True, True, False))
+
+    def test_weeks_and_months_know_whether_they_are_finished(self):
+        d = candles([[1, 2, 0.5, 1]] * 8, "2026-12-21")                   # Monday 21 to Wednesday 30 December
+        k, done = signs.frame(d, "1w")
+        self.assertEqual((len(k), k.volume.iloc[0], done), (2, 5000.0, False))
+        self.assertTrue(signs.frame(d.iloc[:5], "1w")[1])
+        self.assertFalse(signs.frame(d, "1M")[1])
+        self.assertTrue(signs.frame(candles([[1, 2, 0.5, 1]] * 9, "2026-12-21"), "1M")[1])
+
+    def test_patterns_after_a_fall_and_upside_down_after_a_rise(self):
+        fall = [[130 - i, 130.5 - i, 128.5 - i, 129 - i] for i in range(25)]
+        d = candles(fall + [[104.5, 107.5, 104, 107]])
+        self.assertEqual(signs.patterns(d)[-1], (25, "Bullish engulfing", 1))
+        up = 300 - d[["open", "low", "high", "close"]].set_axis(["open", "high", "low", "close"], axis=1)
+        self.assertEqual(signs.patterns(up.assign(volume=1.0))[-1], (25, "Bearish engulfing", -1))
+        self.assertEqual(signs.patterns(candles(fall + [[104, 104.3, 100, 104.2]]))[-1][1], "Hammer")
+
+    def test_levels_lie_on_their_side_of_the_price(self):
+        got = signs.levels(self.walk())
+        self.assertTrue(got)
+        for g in got:
+            self.assertTrue(g["dist_pct"] <= 0 if g["side"] > 0 else g["dist_pct"] >= 0)
+        self.assertTrue(all(g["touches"] > 1 or g["name"] for g in got))
+
+    def test_momentum_ranks_at_the_last_finished_month_and_goes_to_cash(self):
+        days = [x.date() for x in pd.bdate_range("2025-06-02", "2026-12-15")]
+        closes = {f"S{i}": pd.Series(np.linspace(100, 100 + 10 * i, len(days)), index=days) for i in range(25)}
+        m = swing_live.momentum(closes, {d: True for d in days})
+        self.assertEqual((m["ranked"], len(m["stocks"]), m["stocks"][0]["sym"], m["stocks"][0]["new"], m["cash"]), ("2026-11-30", 20, "S24", False, False))
+        off = swing_live.momentum(closes, {d: d.month != 11 for d in days})
+        self.assertEqual((off["cash"], off["stocks"], len(off["sell"])), (True, [], 20))
 
 
 if __name__ == "__main__":

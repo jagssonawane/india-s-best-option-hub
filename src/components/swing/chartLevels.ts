@@ -1,5 +1,5 @@
 /** Which smart-money levels the chart draws, and where their labels go so that none covers another. */
-import type { Candle, Dir, LabChart, Zone } from "@/lib/swing/api";
+import type { Candle, Dir, LabChart, Pattern, PriceLevel, Zone } from "@/lib/swing/api";
 
 export interface BreakLine {
   type: string;
@@ -21,6 +21,20 @@ export function nearZones(zones: readonly Zone[]): Zone[] {
   const side = (keep: (z: Zone) => boolean) => zones.filter(keep).sort((a, b) => Math.abs(a.dist_pct) - Math.abs(b.dist_pct)).slice(0, 2);
   return [...side((z) => z.dist_pct > 0), ...side((z) => z.dist_pct <= 0)];
 }
+
+/** R1 is the nearest resistance, S1 the nearest support. */
+export function namedLevels(levels: readonly PriceLevel[]): (PriceLevel & { label: string })[] {
+  const near = [...levels].sort((a, b) => Math.abs(a.dist_pct) - Math.abs(b.dist_pct));
+  return levels.map((l) => ({ ...l, label: `${l.side > 0 ? "S" : "R"}${near.filter((x) => x.side === l.side).indexOf(l) + 1}` }));
+}
+
+/** Two letters for the flag on the chart. */
+export const PATTERN_FLAGS: Record<string, string> = {
+  "Bullish engulfing": "BE", "Bearish engulfing": "BE", Hammer: "H", "Shooting star": "SS", "Morning star": "MS", "Evening star": "ES",
+  "Piercing line": "PL", "Dark cloud cover": "DC", "Three white soldiers": "3W", "Three black crows": "3C",
+};
+export const RECENT_PATTERNS = 6;
+export const shownPatterns = (list: readonly Pattern[], all: boolean) => (all ? list : list.slice(-RECENT_PATTERNS));
 
 /** Each break of structure as a line from the swing it broke to the candle that broke it. */
 export function breakLines(candles: readonly Candle[], events: NonNullable<LabChart["read"]>["chart"]["events"], limit: number): BreakLine[] {

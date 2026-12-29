@@ -7,6 +7,7 @@ import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
 import { Levels, Trades } from "./ChartPanels";
 import { ResearchNote } from "./ResearchNote";
+import { PATTERN_FLAGS, shownPatterns } from "./chartLevels";
 import { SmartChart, type Layer, type Layers } from "./SmartChart";
 import { LabState } from "./parts";
 import { pc } from "./stage";
@@ -25,8 +26,22 @@ const LAYERS: [Layer, string][] = [
   ["structure", "Structure"],
   ["liquidity", "Liquidity"],
   ["vwap", "VWAP"],
+  ["sr", "Support and resistance"],
+  ["patterns", "Candle patterns"],
   ["trades", "Trades"],
 ];
+
+/** Off until the reader turns them on, so that the chart stays readable. The choice is remembered. */
+const OPTIONAL: Layer[] = ["sr", "patterns"];
+const OFF_KEY = "mc_chart_layers_off_v1";
+function readOff(): Layer[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(OFF_KEY) ?? "null") as unknown;
+    return Array.isArray(saved) ? LAYERS.map(([k]) => k).filter((k) => saved.includes(k)) : OPTIONAL;
+  } catch {
+    return OPTIONAL;
+  }
+}
 
 /** What the reader chose; a missing choice means the default. */
 export interface View {
@@ -66,7 +81,16 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const index = isIndex(symbol);
   const tf: LabTf = TFS.find(([k]) => k === view.tf)?.[0] ?? (index ? "5m" : "1d");
   const trades = !!view.trades;
-  const [off, setOff] = useState<Layer[]>([]);
+  const [off, setOff] = useState(readOff);
+  const toggle = (k: Layer) => {
+    const next = off.includes(k) ? off.filter((x) => x !== k) : [...off, k];
+    setOff(next);
+    try {
+      localStorage.setItem(OFF_KEY, JSON.stringify(next));
+    } catch {
+      /* blocked storage */
+    }
+  };
   const [studies, toggleStudy] = useStudies();
   const [all, setAll] = useState(false);
   const layers = useMemo(() => Object.fromEntries(LAYERS.map(([k]) => [k, k === "trades" ? trades : !off.includes(k)])) as Layers, [off, trades]);
@@ -131,7 +155,7 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               type="button"
               className={cn("btn", layers[k] && "on")}
               aria-pressed={layers[k]}
-              onClick={() => (k === "trades" ? onView({ trades: !trades }) : setOff((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k])))}
+              onClick={() => (k === "trades" ? onView({ trades: !trades }) : toggle(k))}
             >
               {label}
             </button>
@@ -200,6 +224,19 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               ))}
             </div>
           ) : null}
+          {d && layers.patterns ? (
+            <div className="evs" role="group" aria-label="Candle patterns">
+              <span className="muted" style={{ border: "none", paddingLeft: 0 }}>
+                Patterns
+              </span>
+              {[...shownPatterns(d.signs?.patterns ?? [], false)].reverse().map((p) => (
+                <span key={p.time} className={p.side > 0 ? "up" : "down"}>
+                  {PATTERN_FLAGS[p.name]} {p.name}, {new Date(p.time * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", ...(tf === "1d" ? {} : { hour: "2-digit", minute: "2-digit", hour12: false }) })}
+                </span>
+              ))}
+              {d.signs?.patterns.length ? null : <span>none in these candles</span>}
+            </div>
+          ) : null}
           {index ? null : (
             <div className="rpt">
               {note.data ? (
@@ -239,13 +276,18 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               <div className="muted">{answer.error ? answer.error.message : "Loading trades…"}</div>
             )}
           </div>
-          {d ? <Levels read={d.read} /> : <div className="lv muted">{chart.error ? "" : "Loading…"}</div>}
+          {d ? <Levels read={d.read} signs={layers.sr ? d.signs : undefined} /> : <div className="lv muted">{chart.error ? "" : "Loading…"}</div>}
         </div>
       </div>
       <div className="note">
         OB: order block, where big buyers or sellers last stepped in · FVG: fair value gap, prices skipped in a fast move · paler: price has been back once · BOS: break of structure, the
         trend goes on · CHoCH: change of character, it may turn · PDH, PDL: previous day&apos;s high and low.
       </div>
+      {layers.patterns ? (
+        <div className="note">
+          A pattern needs a rise or a fall before it, and is not a reason to buy by itself: on daily candles since 2007, stocks did 0.3 to 0.9% worse than the market on average in the 10 days after a bullish one.
+        </div>
+      ) : null}
       <div className="note">Scroll or pinch to zoom · drag to move · switch each layer above · the last candle updates every 3 seconds in trading hours, until you close the chart.</div>
     </div>
   );

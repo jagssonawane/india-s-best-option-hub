@@ -319,6 +319,14 @@ def quote(sym):
     return {"ltp": m.get("regularMarketPrice"), "time": m.get("regularMarketTime"), "prev": previous(y, m.get("regularMarketTime"), m.get("chartPreviousClose"))}
 
 
+def signs(df, daily):
+    """Candlestick patterns of the finished candles, and support and resistance from the daily ones."""
+    from lab import signs as G
+    done = df.iloc[:-1] if M.is_open() else df
+    return {"patterns": [{"time": int(done.index[i].timestamp()), "name": name, "side": side} for i, name, side in G.patterns(done)],
+            "levels": G.levels(daily) if daily is not None else []}
+
+
 def chart(sym, tf="5m"):
     rng = {"1m": "5d", "5m": "1mo", "15m": "60d", "60m": "2y", "1d": "5y"}[tf]
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
@@ -330,7 +338,7 @@ def chart(sym, tf="5m"):
         except Exception:
             pass
     rd = smc.read(df, 2 if tf in ("1m", "5m") else 3, daily) if len(df) >= 30 else None
-    return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": previous(y, m.get("regularMarketTime"), M.previous_close(daily if daily is not None else df)),
+    return {"sym": sym, "tf": tf, "signs": signs(df, df if tf == "1d" else daily), "ltp": m.get("regularMarketPrice"), "prev": previous(y, m.get("regularMarketTime"), M.previous_close(daily if daily is not None else df)),
             "meta": M.meta("Yahoo", m.get("regularMarketTime"), m.get("regularMarketTime")), "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume}
                         for t, r in df.iterrows()], "read": rd}
 
