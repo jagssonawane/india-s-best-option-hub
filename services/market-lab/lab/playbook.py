@@ -1,4 +1,4 @@
-"""The eight setups of the "ICT and SMC strategy playbook" for forex, on closed 5-minute candles. The 15-minute, 1-hour,
+"""The eight setups of the "ICT and SMC strategy playbook" for forex and two setups of our own, on closed 5-minute candles. The 15-minute, 1-hour,
 4-hour and daily candles are built from them. One rule set serves the backtest and the live scan. Rules are written for
 buying; for selling the chart is turned upside down. Where the playbook leaves a number open, it is a constant below."""
 import numpy as np
@@ -13,6 +13,13 @@ MIDDLE = 0.05           # this close to the middle of the 1-hour swing range is 
 EQUAL_ATR = 0.1         # two 15-minute lows this close together are equal lows
 FRESH = 5 * 1440        # minutes a 15-minute zone stays of use
 MAX_COST = 0.5          # spread as a share of the risk
+SCALP = (50, 100)       # pips: the first exit and the furthest last exit of the intraday setup
+SCALP_HOLD = 240        # minutes, its longest trade
+SCALP_R = 1.5           # its last exit must be this many times the risk away
+SCALP_COST = 0.2        # its spread as a share of the risk
+FIB = (0.618, 0.79)     # the pullback of the 1-hour swing in which a key level gives an entry
+KEY_COST = 0.1          # spread as a share of the risk of that entry: with more, tests lost clearly
+KEY_LIFE = {"h1": 5 * 1440, "h4": 20 * 1440, "d1": 365 * 1440}     # minutes a level of that candle length stays of use
 WINDOWS = {"London": (120, 300), "New York AM": (420, 600), "Silver Bullet AM": (600, 660), "Silver Bullet PM": (840, 900)}     # New York minutes
 BULLETS = {"Silver Bullet London": (180, 240), "Silver Bullet AM": (600, 660), "Silver Bullet PM": (840, 900)}
 
@@ -78,7 +85,7 @@ def _swing_highs(h):
 def build(d, side=1, full=True, levels=True):
     """`d`: closed 5-minute candles (open, high, low, close, spread in price), indexed by time with the broker's time zone.
     `full` asks for the whole checklist; without it only the 1-hour trend must agree, and the half of its swing is not looked at.
-    `levels`: also find the sweeps of resting lows, which only the eight setups need."""
+    `levels`: also find the sweeps of resting lows, which only the playbook's setups need."""
     o, h, l, c = (d[k].values.astype(float) for k in ("open", "high", "low", "close"))
     if side < 0:
         o, h, l, c = -o, -l, -h, -c
@@ -103,6 +110,7 @@ def build(d, side=1, full=True, levels=True):
             x["up"] &= (d1 == 1) & (h4 == 1) & at("h4", "bos").astype(bool)
         # Candle range theory: in a range, or with the daily trend unless the 1-hour chart has just turned against the 4-hour one.
         x["crt"] = x["range"] | (((d1 == 1) & (h1 == h4)) if full else h1 == 1)
+    x["pip"], x["scalp"] = d.attrs.get("pip"), (h1 == 1) & (h4 == 1) if full else h1 == 1
     x["forming"] = []
     if levels:
         _levels(x)
@@ -195,19 +203,19 @@ def _shifted(x, i, wick, minutes, what, note=True):
     return None
 
 
-def _order(x, i, entry, wick, tp1, tp2, why, session, limit=True, dead=None, lost=None, wait=WAIT, close_at=None, even=False, half=False):
+def _order(x, i, entry, wick, tp1, tp2, why, session, limit=True, dead=None, lost=None, wait=WAIT, close_at=None, even=False, half=False, gap=None, min_r=MIN_R, level=None):
     """One trade idea at the close of candle i, or None when the lists forbid it. `dead`: a close under it cancels the waiting
-    order; `lost`: a trade under it does. tp1 None is 1R."""
+    order; `lost`: a trade under it does. tp1 None is 1R. `gap`: the fair value gap it enters on, `level`: or the support, for the picture."""
     stop = wick - x["sp"][i] - STOP_ATR * x["atr"][i]
     r = entry - stop
     tp1 = entry + r if tp1 is None else tp1
     lo, hi = x["lo1"][i], x["hi1"][i]
-    if not (r > 0 and entry < tp1 and np.isfinite(tp2) and tp2 - entry >= MIN_R * r and x["sp"][i] <= MAX_COST * r):
+    if not (r > 0 and entry < tp1 and np.isfinite(tp2) and tp2 - entry >= min_r * r and x["sp"][i] <= MAX_COST * r):
         return None
     if x["full"] and not half and not (hi > lo and (entry - lo) / (hi - lo) < 0.5 - MIDDLE):         # buy in the lower half of the 1-hour swing
         return None
     return {"at": int(i), "entry": float(entry), "stop": float(stop), "tp1": float(tp1), "tp2": float(max(tp1, tp2)), "limit": limit, "dead": dead, "lost": lost,
-            "ends": int(x["t"][i]) + 300 + wait * 60, "close_at": close_at, "even": even, "why": why, "session": (int(x["date"][i]), session)}
+            "ends": int(x["t"][i]) + 300 + wait * 60, "close_at": close_at, "even": even, "why": why, "session": (int(x["date"][i]), session), "gap": gap, "level": level}
 
 
 def ict_2022(x):
@@ -219,7 +227,7 @@ def ict_2022(x):
         got = _shifted(x, i, x["l"][i], WAIT, f"{name} swept, waiting for the push and the structure shift")
         if got:
             k, a, b, wick = got
-            out.append(_order(x, k, (a + b) / 2, wick, None, x["hi1"][k], f"{name} swept, structure shift, gap", w, dead=wick))
+            out.append(_order(x, k, (a + b) / 2, wick, None, x["hi1"][k], f"{name} swept, structure shift, gap", w, dead=wick, gap=(a, b)))
     return out
 
 
@@ -234,7 +242,7 @@ def silver_bullet(x):
         if got:
             k, a, b, wick = got
             left = BULLETS[w][1] - x["ny"][k] - 5
-            out.append(left > 0 and _order(x, k, (a + b) / 2, wick, None, x["hi1"][k], f"{name} swept and a gap left inside {w}", w, dead=wick, wait=left, close_at=int(x["t"][k]) + 300 + (left + 60) * 60))
+            out.append(left > 0 and _order(x, k, (a + b) / 2, wick, None, x["hi1"][k], f"{name} swept and a gap left inside {w}", w, dead=wick, gap=(a, b), wait=left, close_at=int(x["t"][k]) + 300 + (left + 60) * 60))
     return out
 
 
@@ -324,7 +332,7 @@ def judas(x):
                 if got:
                     k, a, b, w = got
                     mid = (low + high) / 2
-                    out.append((a + b) / 2 < mid and _order(x, k, (a + b) / 2, w, mid, high, "False break under the Asian range, structure shift, gap", "London", dead=w))
+                    out.append((a + b) / 2 < mid and _order(x, k, (a + b) / 2, w, mid, high, "False break under the Asian range, structure shift, gap", "London", dead=w, gap=(a, b)))
                 break
             closes += (x["wall"][q] + 5) % 15 == 0
             if closes >= 2:                      # 15-minute candles keep closing under it: a real break
@@ -361,7 +369,7 @@ def crt(x):
         q2 = max(q, i)
         if q2 > q and l[q + 1:q2 + 1].min() <= entry:
             continue
-        out.append(_order(x, q2, entry, wick, (L1 + H1) / 2, H1, "4H candle swept the low of the one before it and closed back inside", "4H candle", lost=wick, half=True))
+        out.append(_order(x, q2, entry, wick, (L1 + H1) / 2, H1, "4H candle swept the low of the one before it and closed back inside", "4H candle", lost=wick, half=True, gap=(g0, g1)))
     return out
 
 
@@ -387,7 +395,7 @@ def unicorn(x):
                     break
                 if l[q] <= zone[1] and c[q] > zone[1]:
                     w = _window(x, q, WINDOWS)
-                    out.append(w and x["up"][q] and _order(x, q, c[q], min(lo, zone[2]), None, x["hi1"][q], f"{name} swept, breaker and gap overlap", w, limit=False))
+                    out.append(w and x["up"][q] and _order(x, q, c[q], min(lo, zone[2]), None, x["hi1"][q], f"{name} swept, breaker and gap overlap", w, limit=False, gap=zone[:2]))
                     break
             if x["up_gap"][q] and q - 2 >= i and min(l[q], hi) > max(h[q - 2], lo):
                 zone = (max(h[q - 2], lo), min(l[q], hi), h[q - 2])
@@ -416,13 +424,132 @@ def inversion(x):
             if c[q] > g1:
                 w = _window(x, q, WINDOWS)
                 near = [h[b] for b in x["sh"][(x["sh"] < q) & (x["sh"] >= q - 48)] if h[b] > max(g1, h[q])]
-                out.append(w and x["up"][q] and _order(x, q, g1, wick, min(near) if near else None, x["hi1"][q], f"{name} swept, close through the gap of the fall", w, dead=g0, even=True))
+                out.append(w and x["up"][q] and _order(x, q, g1, wick, min(near) if near else None, x["hi1"][q], f"{name} swept, close through the gap of the fall", w, dead=g0, even=True, gap=(g0, g1)))
                 break
         else:
             _wait(x, i, WAIT, f"{name} swept, waiting for a close through the gap above", wick)
     return out
 
 
+def fvg_intraday(x):
+    """Ours, not the playbook's. Only for pairs that move enough: over the trade's four hours the 5-minute range must leave room for 50 pips."""
+    pip, l, c, o, out = x["pip"], x["l"], x["c"], x["o"], []
+    if not pip:
+        return out
+    near, far = SCALP[0] * pip, SCALP[1] * pip
+    room = x["atr"] * np.sqrt(SCALP_HOLD / 5) >= near
+    for i in np.nonzero(x["up_gap"] & x["scalp"])[0]:
+        a, b, wick = x["h"][i - 2], l[i], l[i - 2:i + 1].min()
+        for q in range(i + 1, _until(x, i, WAIT) + 1):
+            wick = min(wick, l[q])
+            if c[q] < a:
+                break
+            if l[q] <= b and c[q] > b and c[q] > o[q]:
+                w, goal = _window(x, q, WINDOWS), min(c[q] + far, x["hi1"][q])
+                got = w and room[q] and x["scalp"][q] and goal - c[q] >= near and _order(
+                    x, q, c[q], wick, c[q] + near, goal, "Gap of a strong 5M push touched and held, 1H and 4H trend agree" if x["full"] else "Gap of a strong 5M push touched and held, 1H trend agrees",
+                    w, limit=False, close_at=int(x["t"][q]) + 300 + SCALP_HOLD * 60, even=True, half=True, gap=(a, b), min_r=SCALP_R)
+                if got and x["sp"][q] <= SCALP_COST * (got["entry"] - got["stop"]):
+                    out.append(got)
+                break
+        else:
+            if room[i]:
+                _wait(x, i, WAIT, "Gap of a strong 5M push, waiting for price to touch it and turn", wick)
+    return out
+
+
+def zones(x, k):
+    """Order blocks and fair value gaps for buying: (kind, bottom, top, their first candle, the candle whose close completes them)."""
+    h, l, c, o = k["h"], k["l"], k["c"], k["o"]
+    atr = pd.Series(h - l).ewm(alpha=1 / 14, adjust=False).mean().values
+    out = []
+    for j, _, low in k["s"]["breaks"]:
+        ob = next((b for b in range(low, max(low - 4, -1), -1) if c[b] < o[b]), None)
+        if ob is not None:
+            out.append(("ob", l[ob:low + 1].min(), h[ob], ob, j))
+    for j in range(2, k["closed"]):
+        if l[j] - h[j - 2] >= GAP_ATR * atr[j] and c[j - 1] - o[j - 1] >= BODY_ATR * atr[j - 2]:
+            out.append(("fvg", h[j - 2], l[j], j - 1, j))
+    return [z for z in out if z[4] < k["closed"]]
+
+
+def levels(x, frames=(("h1", "1H"), ("h4", "4H"))):
+    """Supports as they were known at each time: (first candle, last candle, bottom, top, name). One ends when a candle of its own length
+    closes under it. Resistance is the same upside down."""
+    if frames in x:
+        return x[frames]
+    out = []
+    for tf, name in frames:
+        k = x[tf]
+        n = k["closed"] = int(k["done"][-1])
+
+        def add(kind, lo, hi, j):
+            i, dead = k["last"][j], np.nonzero(k["c"][j + 1:n] < lo)[0]
+            end = k["last"][j + 1 + dead[0]] if len(dead) else x["n"]
+            out.append((int(i), int(min(end, _until(x, i, KEY_LIFE[tf]))), float(lo), float(hi), f"{name} {kind}"))
+        for kind, lo, hi, _, j in zones(x, k):
+            add({"ob": "order block", "fvg": "fair value gap"}[kind], lo, hi, j)
+        for j in _swing_highs(-k["l"][:n]):
+            if j + 1 < n:
+                add("low", k["l"][j], k["l"][j], j + 1)
+        for j, top, _ in k["s"]["breaks"]:
+            if j < n:
+                add("broken high", k["h"][top], k["h"][top], j)
+    d = x["d1"]
+    out += [(int(d["last"][j]), int(d["last"][j + 1]), float(d["l"][j]), float(d["l"][j]), "previous day's low") for j in range(len(d["l"]) - 1)]
+    x[frames] = out
+    return out
+
+
+def turns(k):
+    """Candles that show buyers taking over: (name or None, lowest price of the pattern) of each candle."""
+    o, h, l, c = (k[a] for a in "ohlc")
+    atr = _shift(pd.Series(h - l).ewm(alpha=1 / 14, adjust=False).mean().values)
+    body, o1, c1, o2, c2 = abs(c - o), _shift(o), _shift(c), _shift(o, 2), _shift(c, 2)
+    b1, b2, low1 = _shift(body), _shift(body, 2), np.fmin(l, _shift(l))
+    engulfing = (c1 < o1) & (c > o) & (c >= o1) & (body > b1) & (body >= 0.5 * atr)
+    star = ~engulfing & (c2 < o2) & (b2 >= 0.5 * atr) & (b1 <= 0.4 * b2) & (c > o) & (c >= (o2 + c2) / 2)
+    hammer = ~engulfing & ~star & (np.minimum(o, c) - l >= 2 * body) & (h - np.maximum(o, c) <= 0.25 * (h - l)) & (h - l >= 0.8 * atr)
+    names = np.where(engulfing, "Bullish engulfing", np.where(star, "Morning star", np.where(hammer, "Hammer", None)))
+    return names, np.where(star, np.fmin(low1, _shift(l, 2)), np.where(engulfing, low1, l))
+
+
+def key_level(x):
+    """Ours, not the playbook's: a support inside the deep pullback of the 1-hour swing, and a 15-minute candle that turns on it."""
+    k, c, out = x["m15"], x["c"], []
+    n = int(k["done"][-1])
+    if not n or not levels(x):
+        return out
+    start, end, lo, hi = (np.array([v[a] for v in levels(x)]) for a in range(4))
+    trend = np.where(x["h1"]["done"] > 0, x["h1"]["s"]["trend"][np.maximum(x["h1"]["done"] - 1, 0)], 0)
+    atr = pd.Series(k["h"] - k["l"]).ewm(alpha=1 / 14, adjust=False).mean().values
+
+    def at(q, j, low):
+        """The supports that `low` tests at candle q, when it lies in the pullback band."""
+        size = x["hi1"][q] - x["lo1"][q]
+        if trend[q] != 1 or not size > 0 or not FIB[0] <= (x["hi1"][q] - low) / size <= FIB[1] + MIDDLE:
+            return []
+        near = 0.25 * atr[max(0, j - 1)]
+        return np.nonzero((start < q - 2) & (end >= q) & (low <= hi + near) & (low >= lo - 2 * near) & (c[q] > lo))[0]
+    names, lows = turns(k)
+    for j in np.nonzero(names[:n] != None)[0]:   # noqa: E711, element by element
+        q = int(k["last"][j])
+        w = _window(x, q, WINDOWS)
+        hit = at(q, j + 1, lows[j]) if w else []
+        if not len(hit):
+            continue
+        kinds = list(dict.fromkeys(levels(x)[i][4] for i in hit))
+        deep = (x["hi1"][q] - lows[j]) / (x["hi1"][q] - x["lo1"][q]) * 100
+        got = _order(x, q, c[q], lows[j], None, x["hi1"][q], f"{names[j]} at {', '.join(kinds[:3])}, {deep:.0f}% Fib pullback of the 1H swing", w, limit=False, half=True, level=(lo[hit].min(), hi[hit].max()))
+        if got and x["sp"][q] <= KEY_COST * (got["entry"] - got["stop"]):
+            out.append(got)
+    q = x["n"] - 1
+    if names[n - 1] is None and len(at(q, n, x["l"][q])):
+        _wait(x, q, 60, "At a key level in the Fib pullback, waiting for a 15M candle that turns", x["l"][q])
+    return out
+
+
+INTRADAY, KEY = "FVG Intraday", "Key Level Reversal"
 SETUPS = {
     "ICT 2022 Model": (ict_2022, "In an uptrend, a resting low (previous day, Asian, London or equal lows) is swept, a strong 5-minute push leaves a fair value gap and closes above the last lower high. Buy at the middle of the gap, stop under the sweep. Half out at 1R, the rest at the 1-hour high."),
     "Silver Bullet": (silver_bullet, "The same sweep, gap and entry, all inside one hour: 03:00, 10:00 or 14:00 New York time. Closed 60 minutes after the hour ends."),
@@ -432,6 +559,8 @@ SETUPS = {
     "CRT Turtle Soup": (crt, "A 4-hour candle takes the low of the one before it, in a range or at an old low, and closes back inside. Buy in the 5-minute gap that follows, stop under the swept low. Half out at the middle of the first candle, the rest at its high."),
     "Unicorn": (unicorn, "After a sweep, price closes above the last rising 15-minute candle before the fall (now a breaker) and leaves a gap that overlaps it. Buy when price dips into the overlap and closes above it, stop under both. Half out at 1R, the rest at the 1-hour high."),
     "Inversion FVG": (inversion, "After a sweep, a 5-minute candle closes above the one gap the fall had left. Buy when price comes back to it, stop under the sweep. Half out at the nearest 5-minute high, then the stop moves to the entry; the rest at the 1-hour high."),
+    INTRADAY: (fvg_intraday, "For 50 to 100 pips within 4 hours. With the 1-hour and 4-hour trend, a strong 5-minute push leaves a fair value gap; price touches it and a rising candle closes above it. Buy at that close, stop under the push. Half out at 50 pips, then the stop moves to the entry; the rest at the 1-hour high, at most 100 pips. Only in the London and New York windows, and only while the pair moves enough for 50 pips. For gold a pip is $0.10 here, so $5 to $10."),
+    KEY: (key_level, "In a 1-hour uptrend, price pulls back 61.8 to 79% of the 1-hour swing (Fibonacci) to a support: a 1-hour or 4-hour order block, fair value gap, swing low or broken high, or the previous day's low. A 15-minute hammer, bullish engulfing or morning star there is the entry. Stop under the pattern, half out at 1R, the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
 }
 
 

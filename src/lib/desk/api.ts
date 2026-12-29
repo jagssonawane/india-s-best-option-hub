@@ -434,6 +434,25 @@ export interface HtfBoard {
   signals: HtfSignal[];
   record: { name: string; summary: FxPast; first: number; second: number; err: number | null }[];
 }
+export interface KeyZone {
+  lo: number;
+  hi: number;
+  /** 1 is a support, -1 a resistance. */
+  side: 1 | -1;
+  pips: number;
+  from: string[];
+  /** Fibonacci lines of the 1-hour swing on it, in percent. */
+  fib: number[];
+  /** In the trend's direction and inside the 61.8 to 79% pullback. */
+  entry: boolean;
+}
+export interface KeyLevels {
+  trend: 1 | 0 | -1;
+  band: [number, number] | null;
+  zones: KeyZone[];
+  /** The running trade of the setup "Key Level Reversal". */
+  trade: (Pick<HtfSignal, "side" | "status" | "t_in" | "p_in" | "stop" | "tp1" | "target" | "at"> & { why: string }) | null;
+}
 export interface HtfPlot {
   sym: string;
   tf: HtfTf;
@@ -441,6 +460,8 @@ export interface HtfPlot {
   /** Direction of the 1-hour and 4-hour chart now. */
   h1: 1 | 0 | -1;
   h4: 1 | 0 | -1;
+  /** Supports and resistances of the 1-hour and 4-hour chart, highest price first. */
+  key?: KeyLevels;
   read: Pick<Read, "price" | "liquidity" | "chart"> & { bias: 1 | 0 | -1; range: { lo: number; hi: number; time?: number } | null };
   trades: HtfSignal[];
 }

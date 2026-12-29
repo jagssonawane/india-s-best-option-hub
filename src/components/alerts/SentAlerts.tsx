@@ -90,7 +90,7 @@ export function SentAlerts({ types = FX_ALERTS, updates, limit = 30, title = "Al
         // A focusable scroller, so the keyboard can reach older ones.
         <ul tabIndex={0} aria-label={title} className={`${className} divide-y divide-separator overflow-y-auto focus-visible:shadow-focus focus-visible:outline-none`}>
           {q.data.map((e) => (
-            <Message key={e.seq} e={e} onPair={(sym) => setOpen({ sym, tf: e.type === "scan_playbook" ? "15m" : "60m" })} />
+            <Message key={e.seq} e={e} onPair={(sym) => setOpen({ sym, tf: e.type === "scan_playbook" || e.type === "scan_fvg" ? "15m" : "60m" })} />
           ))}
         </ul>
       ) : (

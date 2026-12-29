@@ -153,6 +153,23 @@ page shows the past result of equally strong signals beside the word. A signal f
 never give a Weak one. Earlier tests: a count of eight agreeing reasons did not help on 3,097 past trades; only a spread up to 10% of the
 risk helped in both halves of the time, on 1H -0.05R against -0.31R, which is still a loss.
 
+**FVG Intraday** (Forex playbook), `fvg_intraday()` in `services/market-lab/lab/playbook.py`. Our own setup for 50 to 100 pips within 4 hours,
+gold counted at $0.10 a pip. How much room there is, London and New York hours, August 2025 to December 2026: within 30 minutes gold went
+50 pips one way in 52% of cases, silver in 11%, EURUSD, GBPUSD and USDJPY in under 1%. Within 4 hours: 80%, 40%, 3%, 7% and 7%. So the rule asks for
+enough movement and gives EURUSD almost no trades. 32 variants were fixed beforehand (5 or 15-minute gap, entry at its middle or after a
+turn, 30 or 240 minutes, target of 1 or 1.5 times the risk, fixed or up to the 1-hour high), measured on XAUUSD, XAGUSD, EURUSD, GBPUSD and USDJPY, spread
+paid. The best of the first half (at least 100 trades) earned +0.07R (0.10) there and -0.01R (0.11) in the second half: no proven profit. The best
+30-minute variant went from +0.06R to -0.08R. On the other 25 pairs the chosen rule lost 0.13R (0.06) over 395 trades, which is why it is announced for starred pairs only.
+
+**Key Level Reversal** (Forex playbook, "Support and resistance" on the ICT tracker), `key_level()` in `services/market-lab/lab/playbook.py`. Our own
+setup: a support or resistance inside the 61.8 to 79% pullback of the 1-hour swing, and a 15-minute reversal candle on it. Measured on 30 pairs,
+August 2025 to December 2026, spread paid. First round, 16 variants fixed beforehand (5 or 15-minute candle, one or two levels, 1H or 1H and
+4H trend, pullback from 50% or 61.8%): all lost over all pairs, about -0.3R, mostly to the spread. Second and last round, 16 variants with the
+spread capped at 10% of the risk (15-minute or 1-hour candle): the best of the first half on the five starred pairs with at least 100 trades was
+kept: +0.10R (0.13) there, +0.03R (0.16) in the second half. That is not told apart from luck. Of 391 trades 81% ended at the stop, some after half was out,
+and gold made all of the gain (+0.33R, 0.21); the other four together lost a little. The remaining 25 pairs lost 0.26R (0.08), so it is announced for starred pairs only. Two levels together were not better than one, and no candle
+pattern or kind of level stood out.
+
 ### Options
 
 | Score | Range | Formula | File |

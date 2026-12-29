@@ -359,6 +359,7 @@ def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
     for seed in range(6):
         d = walk(seed)
         down = (2.2 - d[["open", "low", "high", "close"]]).set_axis(["open", "high", "low", "close"], axis=1).assign(spread=0.0)
+        d.attrs["pip"] = down.attrs["pip"] = 0.00002                                 # small enough for the intraday setup to find room
         whole, part, mirrored = P.build(d, 1, False), P.build(d.iloc[:15001], 1, False), P.build(down, -1, False)
         for name in P.SETUPS:
             for a, b in zip(signals(part, name, 15000), signals(whole, name, 15000)):
@@ -369,6 +370,44 @@ def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
             assert np.allclose([o[1:] for o in mine[0]], [np.array(o[1:]) + 2.2 for o in other[0]], atol=1e-8), name
     print(count)
     assert sum(count.values()) > 60 and sum(v > 0 for v in count.values()) >= 6, count
+
+
+def test_the_intraday_gap_setup_keeps_to_its_pips_and_its_time():
+    found = 0
+    for seed in range(4):
+        d = walk(seed)
+        assert P.fvg_intraday(P.build(d)) == []                                      # without a pip size there is nothing to aim for
+        d.attrs["pip"] = pip = 0.00002
+        x = P.build(d, 1, False)
+        for o in P.fvg_intraday(x):
+            found += 1
+            assert o["tp1"] - o["entry"] == pytest.approx(50 * pip) and 50 * pip <= o["tp2"] - o["entry"] + 1e-9 <= 100 * pip + 2e-9
+            assert o["tp2"] - o["entry"] >= 1.5 * (o["entry"] - o["stop"]) and o["gap"][0] < o["gap"][1] < o["entry"]
+            assert o["close_at"] == x["t"][o["at"]] + 300 + 240 * 60
+    assert found > 50
+    d.attrs["pip"] = 0.01                                                            # a pair that never moves 50 pips
+    assert P.fvg_intraday(P.build(d, 1, False)) == []
+
+
+def test_turning_candles_have_their_names_and_the_low_of_the_whole_pattern():
+    o = [10.0, 10, 10, 9, 8, 9.1, 9, 10, 8.4, 8.5]
+    c = [10.1, 10, 9, 8, 9.2, 9.0, 9.05, 8.5, 8.5, 9.9]
+    h = [10.3, 10.2, 10.1, 9.1, 9.3, 9.2, 9.1, 10.1, 8.6, 10]
+    l = [9.8, 9.8, 8.9, 7.9, 7.8, 8.9, 7.9, 8.4, 8.2, 8.45]
+    names, low = P.turns({a: np.array(v, float) for a, v in zip("ohlc", (o, h, l, c))})
+    assert [(j, n) for j, n in enumerate(names) if n] == [(4, "Bullish engulfing"), (6, "Hammer"), (9, "Morning star")]
+    assert [low[4], low[6], low[9]] == [7.8, 7.9, 8.2]
+    assert play.words("Hammer at 1H low, 1H broken high", -1) == "Shooting star at 1H high, 1H broken low"
+
+
+def test_supports_and_resistances_mirror_each_other(monkeypatch):
+    monkeypatch.setattr(fx, "meta", lambda: None)
+    d = walk(1)
+    a, b = (htf.key_levels("EURUSD", {s: P.build(v, s, levels=False) for s in (1, -1)}) for v in (d, (2.2 - d[["open", "low", "high", "close"]]).set_axis(["open", "high", "low", "close"], axis=1).assign(spread=0.0)))
+    assert a["trend"] == -b["trend"] and a["zones"] and all(z["side"] * (d["close"].iloc[-1] - (z["lo"] + z["hi"]) / 2) >= -1e-5 for z in a["zones"])
+    assert {n for z in a["zones"] for n in z["from"]} and all(z["entry"] is False or z["side"] == a["trend"] for z in a["zones"])
+    nearest = lambda k, s: min((z["pips"] for z in k["zones"] if z["side"] == s), default=None)
+    assert nearest(a, 1) == pytest.approx(nearest(b, -1), abs=0.2) and nearest(a, -1) == pytest.approx(nearest(b, 1), abs=0.2)
 
 
 def test_larger_timeframe_levels_and_signals_never_look_ahead_and_selling_mirrors_buying(monkeypatch):
@@ -407,8 +446,8 @@ def test_an_order_block_is_the_last_falling_candle_and_a_close_through_it_ends_i
     o = [10, 11, 10.5, 9, 10, 12, 13]
     c = [11, 10.5, 9, 10, 12, 13, 14]
     k = {"o": np.array(o, float), "c": np.array(c, float), "h": np.maximum(o, c) + 0.1, "l": np.minimum(o, c) - 0.1, "s": {"breaks": [(5, 0, 3)]}, "closed": 7}
-    assert ("ob", 8.9, 10.6, 2, 5) in [(a, round(b, 6), round(d, 6), e, f) for a, b, d, e, f in htf._zones({}, k)]
-    assert not [z for z in htf._zones({}, {**k, "closed": 5}) if z[0] == "ob"]      # not before the candle that broke the structure has closed
+    assert ("ob", 8.9, 10.6, 2, 5) in [(a, round(b, 6), round(d, 6), e, f) for a, b, d, e, f in P.zones({}, k)]
+    assert not [z for z in P.zones({}, {**k, "closed": 5}) if z[0] == "ob"]      # not before the candle that broke the structure has closed
 
 
 def idea(bars, side=1, spread=0.0, **k):
@@ -464,7 +503,7 @@ def test_playbook_history_is_copied_once_and_then_only_grows(monkeypatch, tmp_pa
 
 def test_playbook_setups_are_in_the_strategy_book_with_their_logic():
     rows = [r for r in rules.listing()["strategies"] if r.get("playbook")]
-    assert len(rows) == 8 and all(len(r["logic"]) > 60 and r["code"] for r in rows)
+    assert len(rows) == 10 and all(len(r["logic"]) > 60 and r["code"] for r in rows)
 
 
 def test_a_closed_metatrader_is_asked_once_per_candle(monkeypatch):

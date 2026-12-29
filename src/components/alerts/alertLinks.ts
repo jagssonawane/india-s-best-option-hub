@@ -1,6 +1,6 @@
 import type { EngineLogEntry } from "@/lib/alerts/serverEngine";
 
-export const FX_ALERTS = ["scan_ict_fx", "scan_playbook"];
+export const FX_ALERTS = ["scan_ict_fx", "scan_playbook", "scan_fvg"];
 export const SWING_ALERTS = ["scan_ict_swing", "stock_above", "stock_below", "stock_move", "stock_date"];
 const scan = (...names: string[]) => names.flatMap((n) => [`scan_r1r3_${n}`, `scan_fire_${n}`]);
 export const NK_ALERTS = [...scan("signals", "outcomes", "list", "warnings", "summary"), "scan_options"];

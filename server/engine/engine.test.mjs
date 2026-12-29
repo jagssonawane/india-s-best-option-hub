@@ -136,6 +136,42 @@ describe("forex playbook", () => {
   });
 });
 
+describe("fair value gap entries", () => {
+  it("tells about a starred pair once it can be entered, with a chart, and never twice", async () => {
+    const x = setup();
+    const at = OPEN / 1000 - 300;
+    const idea = (sym, o) => ({ sym, strat: "Unicorn", side: 1, status: "PENDING", at, order: "market", entry: 1.1, stop: 1.099, tp1: 1.101, tp2: 1.103, rr: 3, pips: 10, pip_usd: 10, strength: { word: "Medium", h1: 1, h4: -1 }, ends: null, filled: null, gap: [1.098, 1.0995], fav: true, why: "gap", digits: 5, past: null, news: null, ...o });
+    let ready = [
+      idea("EURUSD"),
+      idea("USDCAD", { fav: false }), // not starred: only the general message
+      idea("USDCHF", { fav: false, strat: "FVG Intraday" }), // our own setups: starred pairs only
+      idea("USDJPY", { fav: false, strat: "Key Level Reversal", gap: null, level: [1.098, 1.099] }),
+      idea("XAUUSD", { strat: "Key Level Reversal", gap: null, level: [1.098, 1.098] }),
+      idea("GBPUSD", { order: "limit", ends: OPEN / 1000 + 3600 }),
+    ];
+    const drawCharts = vi.fn(async (charts) => charts.map(() => new Uint8Array([1])));
+    const bars = [{ time: at - 300, open: 1.1, high: 1.1, low: 1.1, close: 1.1 }, { time: at, open: 1.1, high: 1.1, low: 1.1, close: 1.1 }];
+    const engine = createEngine({ store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, marketFromChain, quoteFromChain: contractQuote, fetchImpl: x.fetchImpl, now: () => x.clock.t, getPlaybook: async () => ({ busy: false, problem: null, checked: 30, ready }), getForexCandles: async () => bars, drawCharts });
+    engine.setTelegram({ token: TOKEN, chatId: "42" });
+    engine.setHub({ pictures: true });
+    const types = (r) => r.fired.map((e) => `${e.type} ${e.symbol}`);
+    const first = await engine.playbookTick();
+    expect(types(first)).toEqual(["scan_fvg EURUSD", "scan_playbook USDCAD", "scan_fvg XAUUSD", "scan_playbook GBPUSD"]);
+    expect(first.fired[0].message).toMatch(/^Good to enter now\nBuy now, near 1\.10000/);
+    expect(drawCharts).toHaveBeenCalledTimes(2);
+    expect(drawCharts.mock.calls[1][0][0].lines.map((l) => l.label)).toEqual(["Entry", "Stop", "Half out", "Rest out", "Level bottom"]);
+    expect(drawCharts.mock.calls[0][0][0]).toMatchObject({ symbol: "EURUSD", digits: 5, markers: [{ text: "Buy" }] });
+    // The next candle fills all of them: only the order that waited is news.
+    x.clock.t += 5 * 60_000;
+    ready = ready.map((s) => ({ ...s, status: "OPEN", ends: null, filled: OPEN / 1000 }));
+    const second = await engine.playbookTick();
+    expect(types(second)).toEqual(["scan_fvg GBPUSD"]);
+    expect(second.fired[0].message).toMatch(/^Entry reached at \d\d:\d\d: the trade is active\nBuy limit 1\.10000/);
+    x.clock.t += 5 * 60_000;
+    expect((await engine.playbookTick()).fired).toEqual([]);
+  });
+});
+
 describe("background engine", () => {
   it("fires a crossing to Telegram and the webhook while the browser is closed, and logs it", async () => {
     const { engine, clock, spot, sent } = setup();

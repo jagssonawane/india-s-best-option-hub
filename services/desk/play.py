@@ -45,6 +45,7 @@ def candles(sym, spread=None, recent=False):
     d.index = pd.to_datetime(d.pop("time"), unit="s").dt.tz_localize(fx.SERVER_TZ, ambiguous="NaT", nonexistent="NaT")
     d = d[d.index.notna() & ~d.index.duplicated(keep="last")]
     d["spread"] = d["spread"] * fx.point_of(sym) if spread is None else spread * fx.pip(sym)
+    d.attrs["pip"] = 0.1 if sym == "XAUUSD" else fx.pip(sym)     # for the intraday setup: 50 pips of $0.01 are only two of gold's spreads
     return d
 
 
@@ -98,7 +99,7 @@ def strength(t, past):
     return {"word": word(t), "h1": t["h1"], "h4": t["h4"], "n": past["summary"]["n"], "avgR": past["summary"]["avgR"]}
 
 
-FLIP = {"low": "high", "lows": "highs", "above": "below", "fall": "rise"}
+FLIP = {"low": "high", "lows": "highs", "high": "low", "above": "below", "fall": "rise", "Bullish": "Bearish", "Hammer": "Shooting star", "Morning": "Evening"}
 
 
 def words(text, side):
@@ -124,7 +125,8 @@ def scan_pair(sym):
                 p = lambda v: round(side * v, dg)
                 ready.append({"sym": sym, "strat": name, "side": side, "status": f["status"], **direction(x, o["at"]), "at": int(x["t"][o["at"]]) + 300, "order": "limit" if o["limit"] else "market", "entry": p(e), "stop": p(o["stop"]),
                               "tp1": p(o["tp1"]), "tp2": p(o["tp2"]), "rr": round((o["tp2"] - e) / (e - o["stop"]), 1), "pips": round((e - o["stop"]) / fx.pip(sym), 1),
-                              "ends": o["ends"] if o["limit"] and f["status"] == "PENDING" else None, "why": words(o["why"], side), "half": bool(f.get("half")), "R": round(f["R"], 2) if "R" in f else None, "digits": dg})
+                              "ends": o["ends"] if o["limit"] and f["status"] == "PENDING" else None, "why": words(o["why"], side), "half": bool(f.get("half")), "R": round(f["R"], 2) if "R" in f else None, "digits": dg,
+                              "filled": int(x["t"][f["in"]]) if "in" in f else None, "gap": o["gap"] and sorted(p(v) for v in o["gap"]), "level": o["level"] and sorted(p(v) for v in o["level"])})
             if x["forming"] and not any(f["status"] != "CLOSED" for _, f in got):
                 w = max(x["forming"], key=lambda w: w["i"])
                 forming.append({"sym": sym, "strat": name, "side": side, "at": int(x["t"][w["i"]]) + 300, "ends": w["ends"], "what": words(w["what"], side), "digits": dg})
@@ -185,7 +187,7 @@ def setups():
 
     def sized(s):
         r = past[s["strat"]]
-        return {**s, "past": {**r["summary"], "err": r["err"]}, "strength": strength(s, r), "pip_usd": fx.pip_usd(s["sym"])}
+        return {**s, "past": {**r["summary"], "err": r["err"]}, "strength": strength(s, r), "pip_usd": fx.pip_usd(s["sym"]), "fav": s["sym"] in first}
     return {"busy": busy, "done": STATE["done"], "of": len(SYMS), "problem": STATE["problem"], "checked": len(rows), "last": max((r["last"] for r in rows), default=None),
             "ready": sorted((sized(s) for r in rows for s in r["ready"] if waits(s)), key=lambda s: (s["sym"] not in first, -s["at"])),
             "forming": sorted((s for r in rows for s in r["forming"] if waits(s)), key=lambda s: -s["at"]),
@@ -206,7 +208,7 @@ def _all(args):
 
 
 def table(full=True):
-    """All eight setups over every pair, side by side. Counted again once a day."""
+    """All setups over every pair, side by side. Counted again once a day."""
     syms = need()
     key = (full, len(syms), time.strftime("%Y-%m-%d"))
     with _table_lock:

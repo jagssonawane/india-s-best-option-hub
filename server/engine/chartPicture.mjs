@@ -41,6 +41,30 @@ export function chartOf(row, { detail, bars, day, nowSec }) {
   };
 }
 
+/** What to draw for one idea of the forex playbook, on 5-minute candles in unix seconds. */
+export function ideaChart(s, bars) {
+  const long = s.side > 0;
+  const at = s.filled ?? s.at - 300;
+  const candles = bars.slice(-BARS).map(({ time, open, high, low, close }) => ({ time: time + IST_SEC, open, high, low, close }));
+  return {
+    symbol: s.sym,
+    title: `${s.strat}, ${long ? "buy" : "sell"}, 5-minute candles`,
+    detail: `Entry ${s.entry.toFixed(s.digits)}, stop ${s.stop.toFixed(s.digits)}, exits ${s.tp1.toFixed(s.digits)} and ${s.tp2.toFixed(s.digits)}`,
+    digits: s.digits,
+    candles,
+    vwap: [],
+    lines: [
+      { label: "Entry", price: s.entry, color: "#ffffff" },
+      { label: "Stop", price: s.stop, color: COLOR.down },
+      { label: "Half out", price: s.tp1, color: COLOR.up },
+      { label: "Rest out", price: s.tp2, color: COLOR.up },
+      ...[...new Set(s.gap ?? s.level ?? [])].map((price, i) => ({ label: `${s.gap ? "FVG" : "Level"} ${i ? "top" : "bottom"}`, price, color: COLOR.level })),
+    ],
+    // The library refuses a marker outside the candles.
+    markers: candles.some((c) => c.time === at + IST_SEC) ? [{ time: at + IST_SEC, below: long, color: long ? COLOR.up : COLOR.down, text: long ? "Buy" : "Sell" }] : [],
+  };
+}
+
 const PAGE = `<!doctype html><meta charset="utf-8"><style>
 body{margin:0;background:#0b0e14;color:#e8ecf4;font:15px -apple-system,"Segoe UI",Roboto,sans-serif}
 header{padding:16px 20px 10px}h1{margin:0;font-size:24px}p{margin:4px 0 0;color:#aab3c5}#detail{color:#e8ecf4}
@@ -64,6 +88,7 @@ function draw({ c, COLOR }) {
   const prices = c.lines.map((l) => l.price);
   const candles = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: COLOR.up, wickUpColor: COLOR.up, downColor: COLOR.down, wickDownColor: COLOR.down, borderVisible: false,
+    ...(c.digits === undefined ? {} : { priceFormat: { type: "price", precision: c.digits, minMove: 10 ** -c.digits } }),
     lastValueVisible: false, priceLineVisible: false,
     // The levels stay in view even when the price is far from them.
     autoscaleInfoProvider: (original) => {
@@ -73,7 +98,7 @@ function draw({ c, COLOR }) {
   });
   candles.setData(c.candles);
   for (const l of c.lines) candles.createPriceLine({ price: l.price, color: l.color, title: l.label, lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
-  chart.addSeries(LightweightCharts.LineSeries, { color: COLOR.vwap, lineWidth: 2, title: "VWAP", priceLineVisible: false }).setData(c.vwap);
+  if (c.vwap.length) chart.addSeries(LightweightCharts.LineSeries, { color: COLOR.vwap, lineWidth: 2, title: "VWAP", priceLineVisible: false }).setData(c.vwap);
   LightweightCharts.createSeriesMarkers(
     candles,
     c.markers.map((m) => ({ time: m.time, position: m.below ? "belowBar" : "aboveBar", shape: m.below ? "arrowUp" : "arrowDown", color: m.color, text: m.text })),

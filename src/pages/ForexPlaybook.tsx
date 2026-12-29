@@ -1,4 +1,4 @@
-/** The ICT and SMC playbook on forex: what to trade now, which patterns are still forming, and how the eight setups did so far. */
+/** The ICT and SMC playbook on forex: what to trade now, which patterns are still forming, and how the setups did so far. */
 import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
@@ -56,7 +56,7 @@ export default function ForexPlaybook() {
       <PageHeader
         variant="compact"
         title="Forex playbook"
-        description="Eight ICT and SMC setups on 30 pairs, checked after each closed 5-minute candle, with the trade each one suggests."
+        description="Eight ICT and SMC setups and two of our own (intraday gap, key level reversal) on 30 pairs, checked after each closed 5-minute candle, with the trade each one suggests."
         source={<Badge variant="info">MetaTrader 5 candles</Badge>}
       />
       <LabState label="Forex playbook" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />
@@ -160,7 +160,7 @@ export default function ForexPlaybook() {
             </Panel>
           ) : null}
           <Panel
-            title="How the eight setups did"
+            title="How the setups did"
             note={t.data ? `${t.data.pairs} pairs since ${formatDateIST(new Date(t.data.from * 1000))}, recorded spread paid` : undefined}
             actions={
               <Segmented<Checks>
@@ -177,7 +177,7 @@ export default function ForexPlaybook() {
           >
             <LabState label="Results" error={t.data ? null : t.error} loading={t.isPending && !!d.checked} onRetry={() => void t.refetch()} />
             {t.data ? (
-              <ScrollRegion label="Results of the eight setups">
+              <ScrollRegion label="Results of the setups">
                 <Table>
                   <TableHeader>
                     <TableRow>

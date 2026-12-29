@@ -70,7 +70,10 @@ const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string 
   },
   {
     title: "Forex playbook",
-    rows: [{ type: "playbook", label: "Trade suggestions", hint: "Eight ICT and SMC setups on 30 pairs, after each 5-minute candle, while MetaTrader 5 is open" }],
+    rows: [
+      { type: "playbook", label: "Trade suggestions", hint: "Eight ICT and SMC setups on 30 pairs, after each 5-minute candle, while MetaTrader 5 is open" },
+      { type: "fvg", label: "Enter now: gaps and key levels", hint: "Starred pairs only, when a fair value gap or key level setup can be entered or its order is filled, with a chart if Chart pictures is on" },
+    ],
   },
   {
     title: "Evening",

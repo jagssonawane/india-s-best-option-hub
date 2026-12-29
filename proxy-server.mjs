@@ -4461,6 +4461,12 @@ async function playbookForEngine() {
   return body.data;
 }
 
+async function forexCandles(sym) {
+  const { body } = await handleDesk("fx/chart", new URLSearchParams({ sym, tf: "5m" }));
+  if (!body.data) throw new Error(body.meta.reason);
+  return body.data.candles;
+}
+
 /** Smart-money buy setups for the engine. Forex candles older than an hour are copied again first, if MetaTrader is open. */
 async function ictSetups(market) {
   const ask = async (route, query = "") => {
@@ -4738,6 +4744,7 @@ export function getEngine() {
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
     getIct: ictSetups,
     getPlaybook: playbookForEngine,
+    getForexCandles: forexCandles,
     trackSignals,
     getCandles: async (symbol, interval, fromIso) => {
       const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");

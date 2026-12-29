@@ -192,7 +192,7 @@ export function rotationText(r) {
 const LOTS = 0.01;
 
 /** One trade idea of the forex playbook: the order, both exits, the 1H and 4H direction, its dollars, and how the setup did so far. */
-export function playbookText(s) {
+export function playbookText(s, entered = false) {
   const p = (x) => x.toFixed(s.digits);
   const time = (ms) => new Date(ms).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
   const side = s.side > 0 ? "Buy" : "Sell";
@@ -200,6 +200,7 @@ export function playbookText(s) {
   const way = (v) => (v > 0 ? "up" : v < 0 ? "down" : "no trend");
   const usd = s.pip_usd ? ` risk $${(s.pips * s.pip_usd * LOTS).toFixed(2)}` : "";
   return [
+    ...(entered ? [s.status === "OPEN" ? `Entry reached at ${time(s.filled * 1000)}: the trade is active` : "Good to enter now"] : []),
     `${side} ${s.order === "limit" ? `limit ${p(s.entry)}${s.ends ? `, cancel at ${time(s.ends * 1000)}` : ", filled already"}` : `now, near ${p(s.entry)}`}`,
     `Stop ${p(s.stop)} (${s.pips} pips)`,
     `Half out at ${p(s.tp1)}, the rest at ${p(s.tp2)} (${s.rr}R)`,

@@ -13,7 +13,7 @@ const RETRY_MS = 2 * 60_000;
 /** Without candles for this long, an alert's end will not be found any more. */
 const GIVE_UP_MS = 10 * DAY_MS;
 const FINAL = new Set(["target", "stop", "closed", "missed", "cancelled"]);
-const TYPES = ["scan_ict_fx", "scan_ict_swing", "scan_playbook", "scan_signals", "scan_r1r3_signals", "scan_fire_signals"];
+const TYPES = ["scan_ict_fx", "scan_ict_swing", "scan_playbook", "scan_fvg", "scan_signals", "scan_r1r3_signals", "scan_fire_signals"];
 
 const N = "(\\d[\\d,]*(?:\\.\\d+)?)";
 const BREAKOUT = new RegExp(`^(\\S+) ${N} at \\d\\d:\\d\\d, stop ${N}, R3 ${N}`);
@@ -28,7 +28,7 @@ export function tradesOf(e) {
     kind, symbol, strat, side, ts: e.ts, entry: num(entry), stop: stop && num(stop), target: num(target), digits: entry.split(".")[1]?.length ?? 0, ...more,
   });
   const rows = [];
-  if (e.type === "scan_playbook") {
+  if (e.type === "scan_playbook" || e.type === "scan_fvg") {
     const id = IDEA.exec(e.id);
     const [entry, stop, target] = [`^(?:Buy|Sell) (?:limit|now, near) ${N}`, `^Stop ${N}`, `the rest at ${N}`].map((re) => new RegExp(re, "m").exec(e.message)?.[1]);
     if (id && entry && stop && target) rows.push(row("playbook", id[1], id[2], Number(id[3]), entry, stop, target, { at: Number(id[4]) }));
@@ -78,7 +78,9 @@ export function createPerformance({ store, log, recorder, trackSignals, scanners
   async function collect() {
     for (let more = true; more; ) {
       const page = await log.read({ since: cursor, limit: 500, types: TYPES });
-      rows.push(...page.entries.flatMap(tradesOf));
+      // An idea can be told twice: as a waiting order, and when its entry is reached.
+      const told = (r) => r.at !== undefined && rows.some((o) => o.at === r.at && o.symbol === r.symbol && o.strat === r.strat && o.side === r.side);
+      for (const r of page.entries.flatMap(tradesOf)) if (!told(r)) rows.push(r);
       cursor = page.entries.at(-1)?.seq ?? cursor;
       more = page.next !== null;
     }

@@ -32,7 +32,7 @@ import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
 import { createPerformance } from "./performance.mjs";
 import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
-import { chartOf, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
+import { chartOf, ideaChart, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
 import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
 export const DEFAULT_INTERVAL_MS = 30_000;
@@ -56,6 +56,8 @@ const ICT_MAX_AGE_SEC = { fx: 3 * 3600, swing: 4 * 86_400 };
 const ICT_NAMES = { fx: "Forex", swing: "Swing stocks" };
 /** An idea seen later than this has probably left without us. */
 const PLAYBOOK_MAX_AGE_SEC = 15 * 60;
+/** Our own setups of lab/playbook.py: announced for starred pairs only. */
+const OWN_SETUPS = new Set(["FVG Intraday", "Key Level Reversal"]);
 const PLAYBOOK_PROBLEMS = {
   "mt5-closed": "MetaTrader 5 is closed, so there are no new forex candles",
   "mt5-not-set-up": "the MetaTrader reader is not installed",
@@ -110,6 +112,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(signals: Array<object>) => Promise<Record<string, object>>} [o.trackSignals] what became of sent forex and swing alerts
  * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
  * @param {ReturnType<import("./candleSync.mjs").createCandleSync>|null} [o.candles] candles kept in the database; `getCandles` fills in for it
+ * @param {(sym: string) => Promise<Array<object>>} [o.getForexCandles] newest 5-minute candles of a pair, for its picture
  * @param {(charts: Array<object>) => Promise<Uint8Array[]>} [o.drawCharts] one picture per chart of chartPicture.mjs
  * @param {(symbol: string, interval: "D"|"5", fromIso: string) => Promise<Array<{time,open,high,low,close,volume}>>} [o.getCandles]
  */
@@ -128,6 +131,7 @@ export function createEngine({
   getOptionDay = async () => null,
   getIct = null,
   getPlaybook = null,
+  getForexCandles = null,
   trackSignals = null,
   readHoldings = async () => { throw new Error("The database is not set up."); },
   recorder = null,
@@ -670,20 +674,10 @@ export function createEngine({
   }
 
   /** Pictures of the first ten charts; none when the switch is off or they cannot be drawn, so the text always goes out. */
-  async function picturesOf(charts, { day, nowSec, intraday }) {
-    if (!state.hub.pictures || !charts.length) return [];
+  async function photosOf(prepare) {
+    if (!state.hub.pictures) return [];
     try {
-      const shown = charts.slice(0, ALBUM_MAX);
-      const symbols = shown.map((x) => x.row.symbol);
-      // A few earlier days for context, from the database only.
-      const stored = await candles?.read(symbols, "5", istDateOf(now() - 5 * 86_400_000), day).catch(() => null);
-      const photos = await drawCharts(
-        shown.map(({ row, detail }) => {
-          const today = intraday.get(row.symbol);
-          const older = (stored?.get(row.symbol) ?? []).filter((b) => b.time < today[0].time);
-          return chartOf(row, { detail, bars: [...older, ...today], day, nowSec });
-        }),
-      );
+      const photos = await drawCharts(await prepare());
       runtime.pictureError = null;
       return photos;
     } catch (e) {
@@ -691,6 +685,21 @@ export function createEngine({
       logger(`[engine] chart pictures: ${runtime.pictureError}`);
       return [];
     }
+  }
+
+  async function picturesOf(charts, { day, nowSec, intraday }) {
+    if (!charts.length) return [];
+    return photosOf(async () => {
+      const shown = charts.slice(0, ALBUM_MAX);
+      const symbols = shown.map((x) => x.row.symbol);
+      // A few earlier days for context, from the database only.
+      const stored = await candles?.read(symbols, "5", istDateOf(now() - 5 * 86_400_000), day).catch(() => null);
+      return shown.map(({ row, detail }) => {
+        const today = intraday.get(row.symbol);
+        const older = (stored?.get(row.symbol) ?? []).filter((b) => b.time < today[0].time);
+        return chartOf(row, { detail, bars: [...older, ...today], day, nowSec });
+      });
+    });
   }
 
   // ── Options of the scanned stocks ──
@@ -804,11 +813,15 @@ export function createEngine({
     }
   }
 
-  /** After each closed 5-minute candle of the forex week: one message per new trade idea of the playbook. */
+  /**
+   * After each closed 5-minute candle of the forex week: one message per new trade idea of the playbook. A setup that enters on a
+   * fair value gap or a key level sends its own message with a chart, for starred pairs only, once it can be entered: at once for an order at
+   * market, at the fill for one that waited.
+   */
   async function playbookTick() {
     const t = now();
     const slot = Math.floor((t - 5000) / 300_000);
-    if (!getPlaybook || runtime.playbook.busy || disabled || !state.enabled || !wanted("playbook") || runtime.playbook.slot === slot || forexSession(t) !== "open") return { ran: false, reason: "waiting" };
+    if (!getPlaybook || runtime.playbook.busy || disabled || !state.enabled || !(wanted("playbook") || wanted("fvg")) || runtime.playbook.slot === slot || forexSession(t) !== "open") return { ran: false, reason: "waiting" };
     runtime.playbook.busy = true;
     const fired = [];
     try {
@@ -816,12 +829,29 @@ export function createEngine({
       // While candles arrive, the favourites are ready first: they are announced now and the rest is asked for on the next round.
       if (!got.busy) Object.assign(runtime.playbook, { slot, at: t, checked: got.checked, error: got.problem ? (PLAYBOOK_PROBLEMS[got.problem] ?? got.problem) : null });
       const key = (s) => `${s.sym}:${s.strat}:${s.side}:${s.at}`;
-      const fresh = got.ready.filter((s) => t / 1000 - s.at < PLAYBOOK_MAX_AGE_SEC && !state.playbook.includes(key(s)));
+      const recent = (sec) => sec !== null && t / 1000 - sec < PLAYBOOK_MAX_AGE_SEC;
+      const known = new Set(state.playbook);
+      const fresh = [];
+      for (const s of got.ready) {
+        const entered = wanted("fvg") && s.fav && !!(s.gap || s.level) && recent(s.status === "OPEN" ? s.filled : s.order === "market" ? s.at : null);
+        const keys = [key(s), ...(entered ? [`fvg:${key(s)}`] : [])];
+        if (known.has(keys.at(-1)) || !(entered || recent(s.at))) continue;
+        // An order at market was told about when it was found; the next candle only fills it.
+        if (entered && s.order === "market" && known.has(key(s))) continue;
+        if (!entered && !s.fav && OWN_SETUPS.has(s.strat)) continue;
+        for (const k of keys) known.add(k);
+        fresh.push({ s, entered });
+      }
       if (fresh.length) {
-        state.playbook = [...state.playbook, ...fresh.map(key)].slice(-500);
+        state.playbook = [...known].slice(-500);
         persist();
       }
-      for (const s of fresh) fired.push(...(await announce(key(s), ["playbook", `${s.sym} ${s.side > 0 ? "buy" : "sell"}, ${s.strat}`, playbookText(s), s.sym, s.side > 0 ? "bullish" : "bearish"])));
+      for (const { s, entered } of fresh) {
+        const side = s.side > 0 ? "buy" : "sell";
+        const title = `${s.sym} ${side}, ${s.strat}`;
+        const pictures = () => photosOf(async () => [ideaChart(s, await getForexCandles(s.sym))]);
+        fired.push(...(await announce(key(s), [entered ? "fvg" : "playbook", title, playbookText(s, entered), s.sym, s.side > 0 ? "bullish" : "bearish"], entered && getForexCandles ? pictures : undefined)));
+      }
       return got.busy ? { ran: false, reason: "copying", fired } : { ran: true, fired };
     } catch (e) {
       Object.assign(runtime.playbook, { slot, at: t, error: String(e?.message || e).slice(0, 160) });

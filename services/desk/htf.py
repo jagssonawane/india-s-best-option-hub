@@ -19,21 +19,6 @@ SHOWN = 40              # signals of the page's list
 _scan, _lock = {}, threading.Lock()
 
 
-def _zones(x, k):
-    """Order blocks and fair value gaps for buying: (kind, bottom, top, their first candle, the candle whose close completes them)."""
-    h, l, c, o = k["h"], k["l"], k["c"], k["o"]
-    atr = pd.Series(h - l).ewm(alpha=1 / 14, adjust=False).mean().values
-    out = []
-    for j, _, low in k["s"]["breaks"]:
-        ob = next((b for b in range(low, max(low - 4, -1), -1) if c[b] < o[b]), None)
-        if ob is not None:
-            out.append(("ob", l[ob:low + 1].min(), h[ob], ob, j))
-    for j in range(2, k["closed"]):
-        if l[j] - h[j - 2] >= P.GAP_ATR * atr[j] and c[j - 1] - o[j - 1] >= P.BODY_ATR * atr[j - 2]:
-            out.append(("fvg", h[j - 2], l[j], j - 1, j))
-    return [z for z in out if z[4] < k["closed"]]
-
-
 def _holds(q, i):
     """The smaller candle that 5-minute candle i belongs to."""
     b = q["done"][i]
@@ -83,7 +68,7 @@ def _side(x, tf):
             old = ideas.get(i, (set(), np.inf))
             ideas[i] = (old[0] | {kind}, min(old[1], bottom, low))
 
-    for kind, lo, hi, first, j in _zones(x, k):
+    for kind, lo, hi, first, j in P.zones(x, k):
         i = k["last"][j]
         end = P._until(x, i, LIFE * size)
         hit = np.nonzero(l[i + 1:end + 1] <= hi)[0]
@@ -187,10 +172,46 @@ def _signal(sym, x, side, tf, t):
     return out
 
 
+def key_levels(sym, xs):
+    """Supports and resistances that hold now (the daily ones are only shown, the entry rule does not use them), those close together as one, with the Fibonacci lines of the 1-hour swing on them, and
+    the running trade of the setup that enters there."""
+    x, dg = xs[1], fx.digits(sym)
+    price, k = x["c"][-1], x["h4"]
+    near = 0.5 * float((k["h"] - k["l"])[-20:].mean())
+    way = play.direction(x, x["n"] - 1)["h1"]
+    lo1, hi1 = float(x["lo1"][-1]), float(x["hi1"][-1])
+    swing = hi1 - lo1 if way and hi1 > lo1 else 0
+    fib = lambda f: hi1 - f * swing if way > 0 else lo1 + f * swing
+    found = sorted((*sorted((s * lo, s * hi)), play.words(name, s), s) for s in xs for _, end, lo, hi, name in {*P.levels(xs[s]), *P.levels(xs[s], (("d1", "Daily"),))} if end == x["n"] - 1 and (lo == hi or not name.startswith("Daily")))        # daily zones are too wide to act on
+    zones = []
+    for lo, hi, name, _ in found:
+        z = next((z for z in reversed(zones) if max(z["hi"], hi) - z["lo"] <= near), None)      # a wide zone stays its own
+        if z:
+            z["hi"] = max(z["hi"], hi)
+            z["from"] += [name] * (name not in z["from"])
+        else:
+            zones.append({"lo": lo, "hi": hi, "from": [name]})
+    band = sorted(fib(f) for f in P.FIB) if swing else None
+    for z in zones:
+        away = z["lo"] - price if z["lo"] > price else price - z["hi"] if z["hi"] < price else 0
+        z.update(side=1 if z["lo"] + z["hi"] < 2 * price else -1, pips=round(float(away / fx.pip(sym)), 1), fib=[f for f in (38.2, 50, 61.8, 70.5, 78.6) if swing and z["lo"] - near / 4 <= fib(f / 100) <= z["hi"] + near / 4])
+        z["entry"] = bool(band and z["side"] == way and z["lo"] <= band[1] and z["hi"] >= band[0])
+        z["lo"], z["hi"] = round(z["lo"], dg), round(z["hi"], dg)
+    pick = lambda s: sorted((z for z in zones if z["side"] == s), key=lambda z: z["pips"])[:5]
+    trade = None
+    for s, y in xs.items():
+        for o, f in P.run(y, P.KEY):
+            if f["status"] != "CLOSED":
+                e, p = f.get("fill", o["entry"]), lambda v: round(float(s * v), dg)
+                trade = {"side": s, "status": f["status"], "at": int(y["t"][o["at"]]) + 300, "t_in": int(y["t"][o["at"]]), "p_in": p(e), "stop": p(o["stop"]), "tp1": p(o["tp1"]), "target": p(o["tp2"]), "why": play.words(o["why"], s)}
+    return {"trend": way, "band": band and [round(v, dg) for v in band], "zones": pick(-1)[::-1] + pick(1), "trade": trade}
+
+
 def of_pair(sym, d=None):
     """All three timeframes of one pair. Every scan reads all stored candles, so a level or signal never depends on when it was asked for."""
     d = play.candles(sym) if d is None else d
     xs, out = {s: P.build(d, s, levels=False) for s in (1, -1)}, {"sym": sym, "last": int(d.index[-1].timestamp())}
+    out["key"] = key_levels(sym, xs)
     for tf in TFS:
         up, down = _side(xs[1], tf), _side(xs[-1], tf)
         read = _read(sym, xs[1], tf, up, down)
@@ -241,4 +262,4 @@ def plot(sym, tf):
     _, rows = _rows()
     if sym not in rows:
         raise RuntimeError("The ICT tracker covers the 30 major, cross and metal pairs only" if sym not in play.SYMS else "No 5-minute candles of this pair yet")
-    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "h1": rows[sym]["60m"]["read"]["bias"], "h4": rows[sym]["4h"]["read"]["bias"], "read": rows[sym][tf]["read"], "trades": [*map(_sized(rows, tf), rows[sym][tf]["trades"])]}
+    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "h1": rows[sym]["60m"]["read"]["bias"], "h4": rows[sym]["4h"]["read"]["bias"], "key": rows[sym]["key"], "read": rows[sym][tf]["read"], "trades": [*map(_sized(rows, tf), rows[sym][tf]["trades"])]}

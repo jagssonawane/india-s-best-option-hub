@@ -33,7 +33,7 @@ it("shows the newest message first and opens the chart of a pair", async () => {
   expect(screen.getByText("chart USDJPY 60m")).toBeInTheDocument();
   expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("Older");
   expect(calls[0]).toContain("newest=1");
-  expect(calls[0]).toContain("types=scan_ict_fx%2Cscan_playbook");
+  expect(calls[0]).toContain("types=scan_ict_fx%2Cscan_playbook%2Cscan_fvg");
 });
 
 it("puts the chart of a stock in the address, where the page's popup reads it", async () => {

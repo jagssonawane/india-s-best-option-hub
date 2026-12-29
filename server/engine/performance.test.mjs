@@ -48,25 +48,27 @@ it("follows each alert until it ends, keeps it after the log is gone, and surviv
   await log.append({ ts: T, type: "scan_ict_fx", message: "EURUSD: Order block\nBuy 1.10000, stop 1.09000, target 1.12000\nUSDJPY: Order block\nBuy 150.000, stop 149.000, target 152.000" });
   await log.append({ ts: T, type: "scan_r1r3_signals", message: signal({ scanner: "r1r3", symbol: "TCS", entry: 100, stop: 98 }) });
   await log.append({ ts: T, type: "scan_r1r3_update", message: "TCS 101.00 at 09:45, stop 98.00, R3 103.00" });
+  // One idea, told as a waiting order and again when it was filled, is one trade.
+  for (const type of ["playbook", "fvg"]) await log.append({ ts: T, id: `hub:${type}:x:GBPUSD:Unicorn:1:1798552800`, type: `scan_${type}`, message: "Buy limit 1.27000\nStop 1.26000 (100 pips)\nHalf out at 1.28000, the rest at 1.29000 (2R)" });
   const asked = [];
   let desk = async (signals) => (asked.push(signals.map((s) => s.sym)), Object.fromEntries(signals.map((s) => [s.id, s.sym === "EURUSD" ? { status: "target", r: 1.9, exit: 1.12, endedAt: 5 } : { status: "active", r: 0.2, exit: null, endedAt: null }])));
   const recorder = { read: async (q) => ({ error: null, days: [], rows: q.level === "r2" ? [{ row: { day: "2026-12-29", symbol: "TCS", status: "signal", entry: 100, resultPct: 1, exit: null, endedAt: null } }] : [] }) };
   const make = () => createPerformance({ store, log, recorder, trackSignals: (s) => desk(s), scanners: () => ({ level: "r2", require: false }), now: () => clock.t });
   const first = make();
   await first.tick();
-  expect(first.read(30).rows.map((r) => [r.symbol, r.status, r.r])).toEqual([["TCS", "active", 0.5], ["USDJPY", "active", 0.2], ["EURUSD", "target", 1.9]]);
+  expect(first.read(30).rows.map((r) => [r.symbol, r.status, r.r])).toEqual([["GBPUSD", "active", 0.2], ["TCS", "active", 0.5], ["USDJPY", "active", 0.2], ["EURUSD", "target", 1.9]]);
   expect(await first.tick()).toBe(false); // not every 30 seconds
 
   clock.t += 60 * 86_400_000; // two months later, after a restart
   await log.prune();
   const later = make();
   await later.tick();
-  expect(asked).toEqual([["EURUSD", "USDJPY"], ["USDJPY"]]); // an ended trade is not asked for again
-  expect(later.read(90).rows).toHaveLength(3);
+  expect(asked).toEqual([["EURUSD", "USDJPY", "GBPUSD"], ["USDJPY", "GBPUSD"]]); // an ended trade is not asked for again
+  expect(later.read(90).rows).toHaveLength(4);
   expect(later.read(30).rows).toHaveLength(0);
 
   desk = async () => { throw new Error("desk-off"); };
   clock.t += 3_600_000;
   await later.tick();
-  expect(later.read(90)).toMatchObject({ error: "desk-off", rows: [{ symbol: "TCS" }, { symbol: "USDJPY", status: "active" }, { symbol: "EURUSD", status: "target" }] });
+  expect(later.read(90)).toMatchObject({ error: "desk-off", rows: [{ symbol: "GBPUSD" }, { symbol: "TCS" }, { symbol: "USDJPY", status: "active" }, { symbol: "EURUSD", status: "target" }] });
 });

@@ -232,9 +232,9 @@ export const TOURS: Record<string, PageTour> = {
     who: "Forex traders who use ICT and smart-money patterns",
     with: ["/forex-backtest", "/forex-calendar", "/alerts"],
     steps: [
-      { title: "Forex playbook", at: HEADER, purpose: "Eight named setups, checked on 30 pairs after each closed 5-minute candle.", helps: "It does the watching. You decide whether to take the trade." },
+      { title: "Forex playbook", at: HEADER, purpose: "Ten named setups, checked on 30 pairs after each closed 5-minute candle.", helps: "It does the watching. You decide whether to take the trade." },
       { title: "Trade suggestions", purpose: "Setups that are complete: the order, the stop, where to close half and the rest, and the lots for a $100 risk.", helps: "A limit order has an end time. After that the idea is dead, so cancel it." },
-      { title: "How the eight setups did", purpose: "Each setup's past trades on the same pairs, with the spread paid.", helps: "Read the verdict before you trade one. Fewer than 20 trades prove nothing." },
+      { title: "How the setups did", purpose: "Each setup's past trades on the same pairs, with the spread paid.", helps: "Read the verdict before you trade one. Fewer than 20 trades prove nothing." },
     ],
   },
   "/forex-ict": {

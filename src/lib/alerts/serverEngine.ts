@@ -21,7 +21,7 @@ import type { AlertRule, ChannelSettings } from "./types";
 export type EngineAvailability = "unknown" | "ready" | "no-proxy" | "not-ported" | "off" | "forbidden" | "error";
 
 export type ScanMessage = "list" | "signals" | "outcomes" | "update" | "warnings" | "summary";
-export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening" | "ict_fx" | "ict_swing" | "playbook" | "portfolio";
+export type NotifyType = "alerts" | "paper" | `${"r1r3" | "fire"}_${ScanMessage}` | "health" | "options" | "evening" | "ict_fx" | "ict_swing" | "playbook" | "fvg" | "portfolio";
 
 /** An alert on a stock of the portfolio (server/engine/stockAlerts.mjs). `value` is a price, a percentage or, for a date, yyyy-mm-dd. */
 export interface StockAlert {

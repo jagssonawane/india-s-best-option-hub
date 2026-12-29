@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: support, resistance and the entry at them
+
+- Forex ICT tracker: "Support and resistance" lists the nearest levels each way (1H and 4H order blocks and fair value gaps; 1H, 4H
+  and daily swings and broken swings; previous day), which Fibonacci lines of the 1-hour swing lie on them, and where to wait for an entry. The nearest two each way
+  are drawn on the chart.
+- New setup "Key Level Reversal" on the Forex playbook, backtester and Telegram ("Enter now", starred pairs, with a chart): a level in the 61.8
+  to 79% pullback and a 15-minute hammer, engulfing candle or morning star (upside down for selling). About break-even in the test, see
+  `docs/SCORING.md`.
+
+## Unreleased: fair value gap entries on Telegram
+
+- Telegram: "Enter now: gaps and key levels". For starred pairs only, when one of the playbook's gap setups can be entered at market or its
+  waiting order is filled, with the 5-minute chart, the gap, entry, stop and exits. Switch under Alerts, Notifications, Forex playbook; the
+  picture follows the "Chart pictures" switch.
+- Forex playbook, backtester and strategy book: new setup "FVG Intraday" for 50 to 100 pips within 4 hours. It broke even in the test, see
+  `docs/SCORING.md`.
+
 ## Unreleased: forex in dollars and pips
 
 - Forex ICT tracker: "Strategy performance" of the chosen pair under the chart. Picking a strategy draws its trades in place of the ICT signals.

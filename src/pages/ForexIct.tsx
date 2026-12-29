@@ -7,6 +7,7 @@ import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components
 import { PROBLEMS, liveNote, reading, stateOf, verdict } from "@/components/desk/record";
 import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { LotsText, StrengthNote, StrengthText, TradeMoney, directions, riskText } from "@/components/desk/SizeCells";
+import { KeyLevelsTable, named } from "@/components/desk/KeyLevelsTable";
 import { PairPerformance } from "@/components/desk/PairPerformance";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { CHART_TFS, OLD, useFxChart, when } from "@/components/desk/useFxChart";
@@ -81,6 +82,7 @@ export default function ForexIct() {
   const [off, setOff] = useState<Layer[]>([]);
   const [sessionsOn, toggleSessions] = useSessions();
   const [fit, setFit] = useState(true);
+  const [keyOn, setKeyOn] = useState(true);
   const [full, setFull] = useState(false);
   const [hot, setHot] = useState<Trade | null>(null);
   const [goTo, setGoTo] = useState<Trade | null>(null);
@@ -104,10 +106,18 @@ export default function ForexIct() {
   const read = plotted?.read;
 
   // The candles are those of the chosen length; the levels are the larger timeframe's own and never change with them.
-  const data = useMemo(() => (d ? ({ ...d, read: read ?? null } as unknown as LabChart) : null), [d, read]);
+  const key = keyOn ? plotted?.key : undefined;
+  const liquidityOn = !off.includes("liquidity");
+  const lines = useMemo(() => {
+    if (!read || !key) return read;
+    // The nearest two each way: more would hide the candles.
+    const near = named(key).filter((z) => /[12]$/.test(z.name)).map((z) => ({ label: z.name, price: z.side > 0 ? z.hi : z.lo }));
+    return { ...read, liquidity: { ...read.liquidity, levels: [...(liquidityOn ? (read.liquidity?.levels ?? []) : []), ...near] } };
+  }, [read, key, liquidityOn]);
+  const data = useMemo(() => (d ? ({ ...d, read: lines ?? null } as unknown as LabChart) : null), [d, lines]);
   const digits = d?.digits ?? 5;
   const plot = useMemo(() => (read ? { label: LABEL[htf], bias: read.bias, range: read.range, fit, digits } : undefined), [read, htf, fit, digits]);
-  const layers = useMemo(() => ({ vwap: false, ...Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) }) as Layers, [off]);
+  const layers = useMemo(() => ({ vwap: false, ...Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])), ...(key ? { liquidity: true } : {}) }) as Layers, [off, key]);
   const drawn = strat && tf !== "1d" ? strat : "";
   const other = useDesk<FxTrades>("fx/trades", { sym, tf, strat: drawn }, { enabled: !!sym && !!drawn, every: 30_000 }).data;
   const trades = useMemo(() => (drawn ? (other ? { sym: other.sym, trades: other.trades } : null) : plotted ? { sym: plotted.sym, trades: plotted.trades } : null), [drawn, other, plotted]);
@@ -155,12 +165,15 @@ export default function ForexIct() {
         <Segmented<FxChartTf | "1d"> ariaLabel="Candles on the chart" value={tf} onChange={setTf} options={CHART_TFS} size="md" />
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Levels on the chart">
           {LAYERS.map(([k, label]) => (
-            <Chip key={k} selected={layers[k]} onClick={() => setOff((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k]))}>
+            <Chip key={k} selected={!off.includes(k)} onClick={() => setOff((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k]))}>
               {label}
             </Chip>
           ))}
           <Chip selected={sessionsOn && hasSessions(tf)} disabled={!hasSessions(tf)} title={hasSessions(tf) ? sessionHours(Date.now() / 1000) : "Shown on candles up to 1 hour"} onClick={toggleSessions}>
             Sessions
+          </Chip>
+          <Chip selected={keyOn} title="The two nearest supports and resistances, listed under the chart" onClick={() => setKeyOn(!keyOn)}>
+            Support and resistance
           </Chip>
           <Chip selected={fit} title="Keep the nearest level above and below the price on the screen" onClick={() => setFit(!fit)}>
             Fit levels
@@ -232,6 +245,7 @@ export default function ForexIct() {
       ) : (
         <p className="mt-2 text-body-sm text-muted-foreground">No signal on {sym} now.</p>
       )}
+      {sym && d && plotted?.key ? <KeyLevelsTable sym={sym} k={plotted.key} v={d} digits={d.digits} /> : null}
       {sym && tf !== "1d" ? <PairPerformance sym={sym} tf={tf} strat={strat} onPick={(s) => setStrat(s === strat ? "" : s)} /> : <p className="mt-2 text-body-sm text-muted-foreground">Strategy performance is worked out for candles from 1 minute to 4 hours.</p>}
     </Panel>
   );

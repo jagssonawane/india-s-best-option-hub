@@ -5,6 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { installResizeObserver } from "@/components/positions/testUtils";
 import { FxMarketPanels } from "@/components/desk/FxMarket";
 import { FavStar, matches } from "@/components/desk/FxPick";
+import { KeyLevelsTable, named } from "@/components/desk/KeyLevelsTable";
+import type { KeyLevels } from "@/lib/desk/api";
 import { PairPerformance } from "@/components/desk/PairPerformance";
 import { TradeMoney } from "@/components/desk/SizeCells";
 import { tradeWords } from "@/lib/desk/lots";
@@ -260,4 +262,16 @@ it("shows the pairs' volume, spread and structure, and filters by currency", asy
   fireEvent.change(screen.getByLabelText("Filter by pair or currency"), { target: { value: "cad" } });
   expect(within(table).queryByText("EURUSD")).toBeNull();
   expect(within(table).getByText("AUDCAD")).toBeInTheDocument();
+});
+
+it("lists supports and resistances, marks the entry zone and shows the running entry", () => {
+  const zone = { lo: 1.09, hi: 1.091, side: 1, pips: 12, from: ["4H order block", "1H low"], fib: [61.8, 70.5], entry: true } as const;
+  const k = { trend: 1, band: [1.0895, 1.0912], zones: [{ ...zone, lo: 1.099, hi: 1.099, side: -1, from: ["1H high"], fib: [], entry: false }, { ...zone, lo: 1.095, hi: 1.096, side: -1, entry: false }, zone], trade: null } as unknown as KeyLevels;
+  const show = (levels: KeyLevels) => <KeyLevelsTable sym="EURUSD" k={levels} v={{ pip: 0.0001, pip_usd: 10 }} digits={5} />;
+  const { rerender } = render(show(k));
+  expect(named(k).map((z) => z.name)).toEqual(["R2", "R1", "S1"]);
+  expect(screen.getByRole("status")).toHaveTextContent("wait for price between 1.08950 and 1.09120 (Fib 61.8 to 79%), where S1 is. Then a 15-minute hammer");
+  expect(screen.getByRole("row", { name: /S1 Support Entry zone 1\.09000–1\.09100/ })).toHaveTextContent("4H order block, 1H low61.8%, 70.5%");
+  rerender(show({ ...k, trade: { side: 1, status: "SIGNAL", at: 1798100000, t_in: 1798100000, p_in: 1.0915, stop: 1.0895, tp1: 1.0935, target: 1.0965, why: "Hammer at 4H order block" } }));
+  expect(screen.getByRole("status")).toHaveTextContent(/Enter now: buy 1\.09150.*Hammer at 4H order block.*\+50\.0 pips/);
 });
