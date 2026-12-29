@@ -298,6 +298,11 @@ BRIDGE = os.environ.get("MT5_BRIDGE_URL", "").rstrip("/")            # in Docker
 NO_BRIDGE = "mt5-bridge-off"
 
 
+def wine():
+    """MetaTrader's Wine, looked up at every use because an update replaces it: "wine64" up to Wine 10, "wine" since 11."""
+    return next((p for p in (WINE, WINE.removesuffix("64")) if Path(p).exists()), None)
+
+
 def _bridge(path, post=False, **q):
     """The bridge's answer, or None when it does not answer."""
     try:
@@ -322,7 +327,7 @@ def bridge():
     if BRIDGE:
         return _bridge_state("bridge")
     m = meta()
-    return {"open": terminal_open(), "installed": PY.exists() and Path(WINE).exists(), "synced": m and m["synced"], "server": m and m["server"], "pairs": len(m["pairs"]) if m else 0, "of": len(PAIRS), **SYNC}
+    return {"open": terminal_open(), "installed": PY.exists() and bool(wine()), "synced": m and m["synced"], "server": m and m["server"], "pairs": len(m["pairs"]) if m else 0, "of": len(PAIRS), **SYNC}
 
 
 LIVE = {"proc": None, "timer": None, "retry": 0}
@@ -351,7 +356,7 @@ def ask(sym, tf, *more):
     if BRIDGE:
         a = _bridge("ask", sym=sym, tf=tf, **({"what": more[0]} if more else {}))
         return (a["got"], a["problem"]) if a else (None, NO_BRIDGE)
-    if not PY.exists() or not Path(WINE).exists():
+    if not PY.exists() or not wine():
         return None, "mt5-not-set-up"
     if not terminal_open():
         return None, "mt5-closed"
@@ -365,7 +370,7 @@ def ask(sym, tf, *more):
             LIVE["timer"].cancel()
         try:
             if not LIVE["proc"] or LIVE["proc"].poll() is not None:
-                LIVE["proc"] = subprocess.Popen([WINE, str(PY), str(HERE / "mt5_sync.py"), "live", str(ROOT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+                LIVE["proc"] = subprocess.Popen([wine(), str(PY), str(HERE / "mt5_sync.py"), "live", str(ROOT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
                                                 env={**os.environ, "WINEPREFIX": PREFIX, "WINEDEBUG": "-all"})
             p = LIVE["proc"]
             p.stdin.write((json.dumps([sym, name, tf, *more]) + "\n").encode())
@@ -400,7 +405,7 @@ def live(sym, tf):
 
 def _sync():
     try:
-        p = subprocess.Popen([WINE, str(PY), str(HERE / "mt5_sync.py"), str(HERE / "pairs.json"), str(ROOT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        p = subprocess.Popen([wine(), str(PY), str(HERE / "mt5_sync.py"), str(HERE / "pairs.json"), str(ROOT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              env={**os.environ, "WINEPREFIX": PREFIX, "WINEDEBUG": "-all"})
         last, stalled = "", threading.Event()
         stop = lambda: (stalled.set(), p.kill())
@@ -431,7 +436,7 @@ def sync():
         return _bridge_state("sync", post=True)
     with _lock:
         if not SYNC["running"]:
-            if not PY.exists() or not Path(WINE).exists():
+            if not PY.exists() or not wine():
                 SYNC["problem"] = "mt5-not-set-up"
             elif not terminal_open():
                 SYNC["problem"] = "mt5-closed"

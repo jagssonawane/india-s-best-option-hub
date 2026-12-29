@@ -519,6 +519,15 @@ def test_strength_follows_past_results_and_only_ever_lowers_the_risk():
     assert [(play.strength(past(*p))["word"], play.strength(past(*p))["risk"]) for p in ((0.5, 0.2), (0.3, 0.2), (-0.1, 0.2), (0, 0.1), (None, None))] == [("Strong", 100), ("Medium", 50), ("Weak", 25), ("Weak", 25), ("Weak", 25)]
 
 
+def test_the_reader_finds_wine_under_its_old_and_new_name(monkeypatch, tmp_path):
+    monkeypatch.setattr(fx, "WINE", str(tmp_path / "wine64"))
+    assert fx.wine() is None
+    (tmp_path / "wine").touch()
+    assert fx.wine() == str(tmp_path / "wine")
+    (tmp_path / "wine64").touch()
+    assert fx.wine() == str(tmp_path / "wine64")
+
+
 def test_a_sale_is_described_upside_down():
     assert play.words("previous day's low swept, close through the gap of the fall", -1) == "previous day's high swept, close through the gap of the rise"
     assert play.words("equal lows swept", 1) == "equal lows swept"
