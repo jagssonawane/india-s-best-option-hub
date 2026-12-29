@@ -4,9 +4,10 @@
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { motionReduced } from "@/components/option-chain/tickFlash";
+import { Pause, Play } from "lucide-react";
 import type { ShortRead, SmIndex, SmLive, SmStock } from "@/lib/swing/api";
-import { updatePreferences, usePreferences } from "@/lib/preferences";
+import { usePreferences } from "@/lib/preferences";
+import { useRememberedToggle } from "@/lib/ui/useRememberedToggle";
 import { cn } from "@/lib/utils";
 import { BEADS_H, NSE_VIEW, beadX, drawBeads, drawLights, drawStage, edgeSectors, geometry, matches, pc, stockAt, type Focus, type Scene, type StageView } from "./stage";
 import { useCanvas, useInk, useWidth, type Ink } from "./useCanvas";
@@ -205,9 +206,11 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
   const scene = useRef<Scene | null>(null);
   const by = useMemo(() => new Map(d.stocks.map((s) => [s.sym, s])), [d]);
   const geo = useMemo(() => (W ? geometry(W, d.stocks.map((s) => s.from_open), view, d.stocks.some((s) => s.flow)) : null), [W, d, view]);
-  // Read again when the user changes the setting; the page then draws or stops the lights at once.
-  usePreferences();
-  const still = motionReduced();
+  // The moving lights are this picture's data, so the device's reduce-motion setting alone does not hide them. The app's own setting
+  // does, and the button beside the picture has the last word.
+  const [moving, , toggleMoving] = useRememberedToggle("smart-lights", usePreferences().appearance.motion !== "reduced");
+  const glides = useRef(moving);
+  glides.current = moving;
   const picked = focus?.type === "stock" ? by.get(focus.key) : undefined;
 
   const paint = useRef(() => {
@@ -237,7 +240,7 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
       return el && t ? t.top - el.getBoundingClientRect().top + t.height / 2 : null;
     };
     const from = new Map((old?.d.stocks ?? []).map((s) => [s.sym, [s.from_open, s.disp] as [number, number]]));
-    const glide = old && old.d !== d && !motionReduced() ? 0 : 1;
+    const glide = old && old.d !== d && glides.current ? 0 : 1;
     const sc: Scene = { d, geo, focus: old?.focus ?? null, ink, tileY, glide, from, lines: new Map(), rows: [], threads: [], beads: [] };
     scene.current = sc;
     paint.current();
@@ -258,7 +261,7 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
   }, [focus]);
 
   useEffect(() => {
-    if (paused || still) return;
+    if (paused || !moving) return;
     let last = 0;
     let id = requestAnimationFrame(function step(now) {
       id = requestAnimationFrame(step);
@@ -277,7 +280,7 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
       drawLights(x, sc, now / 1000);
     });
     return () => cancelAnimationFrame(id);
-  }, [paused, still]);
+  }, [paused, moving]);
 
   const under = (target: EventTarget): Focus | undefined => {
     const el = target instanceof Element ? target : null;
@@ -315,14 +318,12 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
       <div className="cards">
         {view.cards.map((k) => (d.indices[k] ? <IndexCard key={k} k={k} i={d.indices[k]} ink={ink} open={open} /> : null))}
       </div>
-      {still ? (
-        <div className="note" role="status">
-          The moving lights are off because this device or Personalise asks for less motion.{" "}
-          <button type="button" className="motion" onClick={() => updatePreferences((p) => ({ ...p, appearance: { ...p.appearance, motion: "full" } }))}>
-            Turn motion on in this app
-          </button>
-        </div>
-      ) : null}
+      <div className="note motion">
+        <button type="button" onClick={toggleMoving}>
+          {moving ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+          {moving ? "Pause the lights" : "Play the lights"}
+        </button>
+      </div>
       <div
         ref={box}
         className={cn("stage", geo?.narrow && "narrow", focus?.type === "stock" && "pick")}

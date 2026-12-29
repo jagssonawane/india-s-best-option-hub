@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: moving lights and MetaTrader's new Wine
+
+- Smart money (stocks and forex): the lights now move even when the device asks for less motion, with a Pause/Play button that is
+  remembered. Until that button is used, "Reduced" under Personalise keeps them still.
+- The MetaTrader daemon finds Wine under its old and new name, so it keeps working after MetaTrader moved to Wine 11.
+
 ## Unreleased: forex favourites and signal strength
 
 - Favourite pairs are saved by the desk service (`services/desk/data/fx/favourites.json`), so they outlast browser data and are the same

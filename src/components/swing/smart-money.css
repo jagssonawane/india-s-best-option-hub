@@ -231,4 +231,4 @@ html.dark[data-palette="cvd"]{--ml-up:#6bb6ff;--ml-upmid:#2c5b85;--ml-upbg:#1326
 .ml.window.full .box{width:100%;height:100dvh;max-height:none;border-radius:0}
 .ml.window.full .mcw{height:max(320px,calc(100dvh - 165px))}
 @container (max-width:900px){.ml.window.full .mcw{height:max(320px,calc(100dvh - 280px))}}
-.ml .note .motion{color:var(--ml-ink);font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.ml .note.motion{display:flex;justify-content:flex-end}.ml .note.motion button{display:inline-flex;align-items:center;gap:4px;min-height:24px;color:var(--ml-ink);font-weight:600;cursor:pointer}.ml .note.motion svg{width:12px;height:12px}
