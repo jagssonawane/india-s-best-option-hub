@@ -384,12 +384,19 @@ export async function syncAlertRules(rules: AlertRule[], settings: Pick<ChannelS
 
 /** Read the trigger log (newest last). With `since`, only newer entries are appended. */
 export async function fetchEngineLog(since = 0, limit = 200): Promise<EngineLogEntry[]> {
-  const r = await call<{ entries: EngineLogEntry[]; next: number | null }>(`log?since=${encodeURIComponent(String(since))}&limit=${limit}`);
+  const r = await call<{ entries: EngineLogEntry[]; next: number | null }>(`log?since=${encodeURIComponent(String(since))}&limit=${limit}${since > 0 ? "" : "&newest=1"}`);
   if (!r.ok || !r.data) return [];
   const entries = r.data.entries;
   const merged = since > 0 ? [...state.log, ...entries] : entries;
   setState({ log: merged.slice(-200) });
   return entries;
+}
+
+/** The last messages the engine wrote, newest first; only of these types when given. Throws a readable reason. */
+export async function fetchSentAlerts({ types, limit, updates = false }: { types?: readonly string[]; limit: number; updates?: boolean }): Promise<EngineLogEntry[]> {
+  const r = await call<{ entries: EngineLogEntry[] }>(`log?${new URLSearchParams({ newest: "1", limit: String(limit), updates: updates ? "1" : "0", ...(types ? { types: types.join() } : {}) })}`);
+  if (!r.ok || !r.data) throw new Error(r.reason ?? "The proxy did not send the alerts.");
+  return r.data.entries.reverse();
 }
 
 /** Tell the background engine which live source to ask first; it also works with no page open. */

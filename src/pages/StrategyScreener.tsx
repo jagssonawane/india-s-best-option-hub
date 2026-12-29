@@ -4,6 +4,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
 import { AiScan } from "@/components/desk/AiScan";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
+import { SWING_ALERTS } from "@/components/alerts/alertLinks";
 import { IctSetups } from "@/components/desk/IctSetups";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { SetupMap, type MapPoint } from "@/components/desk/SetupMap";
@@ -308,6 +310,7 @@ export default function StrategyScreener() {
           <Disclaimer />
         </>
       ) : null}
+      <SentAlerts types={SWING_ALERTS} />
       <AiReviewDialog symbol={review} onClose={() => setReview(null)} />
       <ChartPopup />
     </div>

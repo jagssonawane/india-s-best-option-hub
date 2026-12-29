@@ -5,6 +5,8 @@ import { ScrollRegion } from "@/components/ScrollRegion";
 import { PANEL, num, pct, sortRows, toneOf, type Sort } from "@/components/stockScan/format";
 import { SortHead } from "@/components/stockScan/parts";
 import { ChartLink, ChartPopup } from "@/components/swing/ChartPopup";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
+import { SWING_ALERTS } from "@/components/alerts/alertLinks";
 import { SmartStage } from "@/components/swing/SmartStage";
 import { LabState, LabTag, TextLink } from "@/components/swing/parts";
 import { useOpenChart } from "@/components/swing/useOpenChart";
@@ -144,6 +146,7 @@ export default function SmartMoney() {
           </section>
         </>
       ) : null}
+      <SentAlerts types={SWING_ALERTS} />
       <ChartPopup board={d} />
     </div>
   );

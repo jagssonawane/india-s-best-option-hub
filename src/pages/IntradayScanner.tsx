@@ -16,6 +16,8 @@ import { Disclaimer, LoadError, LoadProgress, MissingNote, Stat } from "@/compon
 import { Segmented } from "@/components/strategy/Segmented";
 import { ChartPopup } from "@/components/swing/ChartPopup";
 import { LabState } from "@/components/swing/parts";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
+import { NK_ALERTS } from "@/components/alerts/alertLinks";
 import { SmartStage } from "@/components/swing/SmartStage";
 import { useOpenChart } from "@/components/swing/useOpenChart";
 import { useSmartMoney } from "@/components/swing/useSmartMoney";
@@ -807,6 +809,7 @@ export default function IntradayScanner() {
         </>
       ) : null}
 
+      <SentAlerts types={NK_ALERTS} />
       {saved ? null : (
         <Disclosure section="intraday-list" summary="Scan my own list" bodyClassName={cn(PANEL, "space-y-1.5 p-4")}>
           <Label htmlFor={`${uid}-list`}>NSE symbols, separated by spaces, commas or new lines</Label>

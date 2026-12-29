@@ -64,7 +64,7 @@ const GROUPS: Array<{ title: string; rows: Row[]; scan?: ScanId; start?: string 
   {
     title: "ICT/SMC buy setups",
     rows: [
-      { type: "ict_fx", label: "Forex pairs", hint: "On each closed 1-hour candle, while MetaTrader 5 is open" },
+      { type: "ict_fx", label: "Forex pairs", hint: "Your favourite pairs only, or all when none has a star. On each closed 1-hour candle, while MetaTrader 5 is open" },
       { type: "ict_swing", label: "Swing stocks", hint: "After the daily close, about 500 stocks in an uptrend" },
     ],
   },

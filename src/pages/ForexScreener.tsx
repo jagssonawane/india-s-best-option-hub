@@ -5,6 +5,7 @@ import { FX_TFS, FxChartDialog, type FxOpen } from "@/components/desk/FxChartDia
 import { FxMarketPanels } from "@/components/desk/FxMarket";
 import { FxSync } from "@/components/desk/FxParts";
 import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { IctSetups } from "@/components/desk/IctSetups";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { num, sortRows, toneOf, type Sort } from "@/components/stockScan/format";
@@ -173,6 +174,7 @@ export default function ForexScreener() {
           </p>
         </Panel>
       ) : null}
+      <SentAlerts />
       <Disclaimer />
       <FxChartDialog open={open} strategies={d?.strategies ?? []} onClose={() => setOpen(null)} />
     </div>

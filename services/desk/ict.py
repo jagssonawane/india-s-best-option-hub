@@ -80,5 +80,8 @@ def setups(market):
         if _cache.get(market, (None,))[0] != key:
             with ProcessPoolExecutor(4) as ex:
                 _cache[market] = (key, sorted((s for s in ex.map(fn, jobs, chunksize=4) if s), key=lambda s: -len(s["concepts"])))
+    found, only = _cache[market][1], (fx.favourites() or []) if market == "fx" else []
+    if only:                                    # the user's pairs, once there are any
+        found, jobs = [s for s in found if s["sym"] in only], [s for s in jobs if s in only]
     # The candles' own age travels along: the engine does not alert on old ones.
-    return {"market": market, "checked": len(jobs), "setups": _cache[market][1], "synced": key if market == "fx" else screen.STATE["key"], "busy": fx.SYNC["running"] if market == "fx" else bool(screen.STATE["refreshing"])}
+    return {"market": market, "checked": len(jobs), "favourites": bool(only), "setups": found, "synced": key if market == "fx" else screen.STATE["key"], "busy": fx.SYNC["running"] if market == "fx" else bool(screen.STATE["refreshing"])}

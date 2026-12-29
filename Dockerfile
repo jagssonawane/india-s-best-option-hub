@@ -27,7 +27,7 @@ ENV VITE_PROXY_URL=${VITE_PROXY_URL} \
     VITE_DATA_MODE=${VITE_DATA_MODE}
 RUN npm run build
 
-# Runtime dependencies only (the proxy needs `ws`).
+# Runtime dependencies only (the proxy needs `ws`, the chart pictures `playwright` and `lightweight-charts`).
 RUN npm prune --omit=dev --no-audit --no-fund
 
 # ── Runtime ────────────────────────────────────────────────────────────────
@@ -40,6 +40,9 @@ ENV NODE_ENV=production \
 # The host browser reaches the container from the Docker bridge gateway, not loopback.
 # Only these socket addresses may use the .env Dhan keys and the shared live feed.
 ENV PROXY_TRUSTED_NETS=172.16.0.0/12
+# Draws the chart pictures for Telegram, from candles only: its pages have no network. Its own files go to /tmp, the only free place.
+RUN apk add --no-cache chromium-headless-shell ttf-dejavu
+ENV CHROMIUM_PATH=/usr/bin/chromium-headless-shell XDG_CONFIG_HOME=/tmp XDG_CACHE_HOME=/tmp
 WORKDIR /app
 
 COPY --from=build --chown=node:node /app/node_modules ./node_modules

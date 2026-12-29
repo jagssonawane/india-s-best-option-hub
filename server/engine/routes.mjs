@@ -4,6 +4,7 @@
  *
  *   GET  status                 engine state, masked channel status
  *   GET  log?since=&limit=      trigger log page (seq cursor, oldest first)
+ *            &newest=1&types=a,b&updates=0   the last ones, of these message types, without the regular scanner updates
  *   GET  records?scanner=&level=&require=&from=&to=   daily record of the NK F&O Screener
  *   GET  candles?symbols=A,B&interval=D|5|15&from=&to=   stored candles by columns
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
@@ -63,7 +64,9 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
         const limit = Number(params.get("limit") ?? 100);
         if (!Number.isFinite(since) || since < 0) throw new EngineInputError("since must be a non-negative number");
         if (!Number.isFinite(limit) || limit < 1) throw new EngineInputError("limit must be a positive number");
-        return ok(await engine.readLog({ since, limit }), now);
+        const types = params.get("types");
+        if (types && !/^[a-z0-9_,]{1,400}$/.test(types)) throw new EngineInputError("types must be message types");
+        return ok(await engine.readLog({ since, limit, newest: params.get("newest") === "1", types: types ? types.split(",") : null, updates: params.get("updates") !== "0" }), now);
       }
       case "records":
         return ok(await engine.readRecords(parseRecordQuery(params)), now);

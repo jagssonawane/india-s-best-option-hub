@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { NotificationHub } from "@/components/alerts/NotificationHub";
 import { BellRing, Download, FlaskConical, Lightbulb, Plus, Search, Upload } from "lucide-react";
@@ -20,6 +20,7 @@ import { RULE_LIST, RuleRow } from "@/components/alerts/RuleRow";
 import { TriggerLog } from "@/components/alerts/TriggerLog";
 import { STAT_GROUP, Stat } from "@/components/positions/ui";
 import { downloadText } from "@/components/alerts/alertConstants";
+import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { useAlertEngine } from "@/hooks/useAlertEngine";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { formatTimeIST, istDateString } from "@/lib/options";
@@ -37,6 +38,9 @@ import {
   type AlertRule,
   type RuleCategory,
 } from "@/lib/alerts";
+
+// Brings the chart library: loaded with its tab.
+const SentAlertsTab = lazyWithRetry(() => import("@/components/alerts/SentAlertsTab"));
 
 type CategoryFilter = "all" | RuleCategory;
 type LogFilter = "all" | "real" | "test";
@@ -59,7 +63,7 @@ export default function Alerts() {
   const { rules, log, runtime, settings } = engine;
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(() => (params.get("tab") === "notifications" ? "notifications" : rules.length === 0 ? "ideas" : "rules"));
+  const [tab, setTab] = useState(() => (["notifications", "sent"].includes(params.get("tab") ?? "") || params.has("chart") ? (params.get("tab") === "notifications" ? "notifications" : "sent") : rules.length === 0 ? "ideas" : "rules"));
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -269,6 +273,7 @@ export default function Alerts() {
           <TabsList className="flex w-full overflow-x-auto max-sm:justify-start sm:inline-flex sm:w-auto">
             <TabsTrigger value="rules">Rules ({rules.length})</TabsTrigger>
             <TabsTrigger value="log">Log ({log.length})</TabsTrigger>
+            <TabsTrigger value="sent">Sent</TabsTrigger>
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="channels">Channels</TabsTrigger>
             <TabsTrigger value="ideas" className="gap-1">
@@ -426,6 +431,12 @@ export default function Alerts() {
             The last 200 alerts are kept on this device. Each entry stores the market snapshot the rule saw when it
             fired. Times are IST.
           </p>
+        </TabsContent>
+
+        <TabsContent value="sent" className="mt-4">
+          <Suspense fallback={<p role="status" className="text-body-sm text-muted-foreground">Loading…</p>}>
+            <SentAlertsTab />
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="notifications" className="mt-4">

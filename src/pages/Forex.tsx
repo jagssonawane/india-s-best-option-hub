@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
 import { FxSync } from "@/components/desk/FxParts";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
 import { num, pct, sortRows, toneOf, type Sort } from "@/components/stockScan/format";
 import { Disclaimer, SortHead } from "@/components/stockScan/parts";
@@ -150,6 +151,7 @@ export default function Forex() {
           ))}
         </Panel>
       ) : null}
+      <SentAlerts />
       <Disclaimer />
       <FxChartDialog open={open} strategies={d?.strategies ?? []} onClose={() => setOpen(null)} />
     </div>

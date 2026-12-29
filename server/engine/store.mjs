@@ -100,14 +100,16 @@ export function createTriggerLog(logDir, { retentionDays = 30, now = () => Date.
 
   /**
    * Entries with seq > since, oldest first, at most `limit`. `next` is the cursor for the next page
-   * (null when there is nothing more).
+   * (null when there is nothing more). With `newest`, the last `limit` entries instead of the first. `types` keeps only those
+   * message types; `updates: false` leaves out the scanners' regular updates, which come every few minutes.
    */
-  async function read({ since = 0, limit = 100 } = {}) {
+  async function read({ since = 0, limit = 100, newest = false, types = null, updates = true } = {}) {
     const lim = Math.min(500, Math.max(1, Math.floor(limit) || 100));
     const from = Math.max(since, now() - retentionDays * 86_400_000);
     let files = [];
     try { files = (await fsp.readdir(logDir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.ndjson$/.test(f)).sort(); } catch { files = []; }
     const firstDay = istDateOf(from);
+    const fits = (e) => (!types || types.includes(e.type)) && (updates || !/_update$/.test(e.type ?? ""));
     const out = [];
     let more = false;
     for (const f of files) {
@@ -118,14 +120,18 @@ export function createTriggerLog(logDir, { retentionDays = 30, now = () => Date.
         if (!raw) continue;
         let e;
         try { e = JSON.parse(raw); } catch { continue; }
-        if (!(typeof e?.seq === "number") || e.seq <= since) continue;
-        if (out.length >= lim) { more = true; break; }
+        if (!(typeof e?.seq === "number") || e.seq <= since || !fits(e)) continue;
+        if (out.length >= lim) {
+          more = true;
+          if (!newest) break;
+          out.shift();
+        }
         out.push(e);
       }
-      if (more) break;
+      if (more && !newest) break;
     }
     out.sort((a, b) => a.seq - b.seq);
-    return { entries: out, next: more ? out[out.length - 1].seq : null };
+    return { entries: out, next: more && !newest ? out[out.length - 1].seq : null };
   }
 
   return { append, read, prune };

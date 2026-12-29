@@ -545,3 +545,14 @@ def test_forex_stage_counts_the_same_hours_and_turns_the_second_currency_round()
     assert b["bull"] == ["GBPUSD", "EURUSD"] and b["bear"] == ["USDJPY"] and b["late"] == ["USDCHF"]
     usd = next(s for s in b["sectors"] if s["name"] == "USD")
     assert usd["up"] == 0 and usd["down"] == 3 and next(r for r in b["stocks"] if r["sym"] == "EURUSD")["more"]["rsi"] == 55
+
+
+def test_buy_setups_of_pairs_are_those_of_the_favourites_once_there_are_any(monkeypatch):
+    found = [{"sym": s, "concepts": ["Order block"]} for s in ("EURUSD", "USDHUF")]
+    monkeypatch.setattr(ict, "_cache", {"fx": ("k", found)})
+    monkeypatch.setattr(fx, "meta", lambda: {"synced": "k"})
+    look = lambda favs: (monkeypatch.setattr(fx, "favourites", lambda: favs), ict.setups("fx"))[1]
+    assert [s["sym"] for s in look(["EURUSD", "XAUUSD"])["setups"]] == ["EURUSD"] and look(["EURUSD"])["favourites"]
+    assert look(["XAUUSD"])["setups"] == []
+    for none in (None, []):
+        assert len(look(none)["setups"]) == 2 and not look(none)["favourites"]

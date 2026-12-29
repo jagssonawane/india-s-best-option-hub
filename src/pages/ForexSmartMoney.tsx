@@ -43,6 +43,7 @@ export default function ForexSmartMoney() {
       beads: 1,
       least: 0.1,
       amount: ticks,
+      trading: (now) => forexSession(now.getTime()) === "open",
     }),
     [begin, minute],
   );

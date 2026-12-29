@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
 import { PROBLEMS, liveNote, reading, stateOf, verdict } from "@/components/desk/record";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { LotsText, StrengthNote, StrengthText } from "@/components/desk/SizeCells";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { CHART_TFS, OLD, useFxChart, when } from "@/components/desk/useFxChart";
@@ -404,6 +405,7 @@ export default function ForexIct() {
           )}
         </>
       ) : null}
+      <SentAlerts />
       <Disclaimer />
     </div>
   );

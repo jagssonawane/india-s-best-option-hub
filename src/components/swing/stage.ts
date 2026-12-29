@@ -1,4 +1,5 @@
 /** Geometry and drawing of the Smart money stage: lines, ranking, threads to the tiles, beads and moving lights. */
+import { getMarketSession } from "@/lib/options";
 import type { SmLive, SmStock } from "@/lib/swing/api";
 import { INDICES, clock, dayRange, sessionMinute, stretch, valueAt } from "@/lib/swing/calc";
 import { sumFlow } from "@/lib/swing/flow";
@@ -29,9 +30,11 @@ export interface StageView {
   /** The lines' axis reaches at least this far, percent. */
   least: number;
   amount: (v: number) => string;
+  /** Whether this market trades now. */
+  trading: (now: Date) => boolean;
 }
 export const crore = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: v < 10 ? 1 : 0 })} Cr`;
-export const NSE_VIEW: StageView = { cards: INDICES, lines: ["SENSEX", "NIFTY", "BANKNIFTY"], noun: "F&O stocks", minute: () => sessionMinute(), clock, every: 60, first: 45, beads: 4, least: 0.4, amount: crore };
+export const NSE_VIEW: StageView = { cards: INDICES, lines: ["SENSEX", "NIFTY", "BANKNIFTY"], noun: "F&O stocks", minute: () => sessionMinute(), clock, every: 60, first: 45, beads: 4, least: 0.4, amount: crore, trading: (now) => getMarketSession(now) === "open" };
 /** Height of the volume strip under the lines. */
 const STRIP = 62;
 

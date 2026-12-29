@@ -58,6 +58,19 @@ describe("trigger log", () => {
     expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
   });
 
+  it("gives the newest entries of the wanted types, without the regular updates", async () => {
+    let t = Date.parse("2026-12-15T05:00:00Z");
+    const log = createTriggerLog(tmp(), { now: () => t });
+    for (const [i, type] of ["scan_ict_fx", "scan_fire_update", "scan_ict_fx", "scan_ict_swing", "scan_ict_fx"].entries()) {
+      if (i === 3) t += 86_400_000;
+      await log.append({ id: `e${i}`, type });
+    }
+    const ids = async (q) => (await log.read(q)).entries.map((e) => e.id);
+    expect(await ids({ newest: true, limit: 2 })).toEqual(["e3", "e4"]);
+    expect(await ids({ newest: true, limit: 2, types: ["scan_ict_fx"] })).toEqual(["e2", "e4"]);
+    expect(await ids({ newest: true, updates: false })).toEqual(["e0", "e2", "e3", "e4"]);
+  });
+
   it("skips corrupt lines and prunes files older than the retention", async () => {
     const dir = tmp();
     const t = Date.parse("2026-12-17T05:00:00Z");

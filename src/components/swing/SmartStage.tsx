@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { Pause, Play } from "lucide-react";
 import type { ShortRead, SmIndex, SmLive, SmStock } from "@/lib/swing/api";
 import { usePreferences } from "@/lib/preferences";
+import { useNow } from "@/hooks/useNow";
 import { useRememberedToggle } from "@/lib/ui/useRememberedToggle";
 import { cn } from "@/lib/utils";
 import { BEADS_H, NSE_VIEW, beadX, drawBeads, drawLights, drawStage, edgeSectors, geometry, matches, pc, stockAt, type Focus, type Scene, type StageView } from "./stage";
@@ -207,8 +208,12 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
   const by = useMemo(() => new Map(d.stocks.map((s) => [s.sym, s])), [d]);
   const geo = useMemo(() => (W ? geometry(W, d.stocks.map((s) => s.from_open), view, d.stocks.some((s) => s.flow)) : null), [W, d, view]);
   // The moving lights are this picture's data, so the device's reduce-motion setting alone does not hide them. The app's own setting
-  // does, and the button beside the picture has the last word.
-  const [moving, , toggleMoving] = useRememberedToggle("smart-lights", usePreferences().appearance.motion !== "reduced");
+  // does. While the market is closed they rest; Play then runs them for this visit only. The button has the last word.
+  const trading = view.trading(useNow(60_000));
+  const [replay, setReplay] = useState(false);
+  useEffect(() => setReplay(false), [trading]);
+  const [live, , toggleLive] = useRememberedToggle("smart-lights", usePreferences().appearance.motion !== "reduced");
+  const moving = trading ? live : replay;
   const glides = useRef(moving);
   glides.current = moving;
   const picked = focus?.type === "stock" ? by.get(focus.key) : undefined;
@@ -319,7 +324,8 @@ export function SmartStage({ d, open, paused, view = NSE_VIEW }: { d: SmLive; op
         {view.cards.map((k) => (d.indices[k] ? <IndexCard key={k} k={k} i={d.indices[k]} ink={ink} open={open} /> : null))}
       </div>
       <div className="note motion">
-        <button type="button" onClick={toggleMoving}>
+        {trading ? null : <span>{moving ? "Market closed: showing the last session" : "Market closed: the lights rest"}</span>}
+        <button type="button" onClick={trading ? toggleLive : () => setReplay(!replay)}>
           {moving ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
           {moving ? "Pause the lights" : "Play the lights"}
         </button>

@@ -319,9 +319,10 @@ export interface StrategyBook {
 }
 export interface IctAnswer {
   checked: number;
+  /** Forex: only the starred pairs were looked at. */
+  favourites?: boolean;
   setups: { sym: string; tf: string; at: number; concepts: string[]; entry: number; stop: number; target: number; digits: number }[];
 }
-/** A trade idea of the playbook on the last closed 5-minute candle. */
 /** What trades like a signal earned so far, and the dollars a new one may therefore risk. */
 export interface FxStrength {
   word: "Strong" | "Medium" | "Weak";
@@ -330,6 +331,7 @@ export interface FxStrength {
   /** Null when there are too few. */
   avgR: number | null;
 }
+/** A trade idea of the playbook on the last closed 5-minute candle. */
 export interface PlayIdea {
   sym: string;
   strat: string;

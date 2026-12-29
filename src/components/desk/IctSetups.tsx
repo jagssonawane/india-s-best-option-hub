@@ -14,7 +14,7 @@ export function IctSetups({ market, onOpen }: { market: RuleMarket; onOpen: (sym
   const what = market === "fx" ? "pairs" : "stocks";
   const line = (r: IctAnswer["setups"][number]) => `${r.concepts.join(" + ")}\nBuy ${r.entry.toFixed(r.digits)}, stop ${r.stop.toFixed(r.digits)}, target ${r.target.toFixed(r.digits)}`;
   return (
-    <Panel title="ICT/SMC buy setups" note={market === "fx" ? "Last closed 1-hour candle, daily trend up" : "Last daily close, uptrend"}>
+    <Panel title="ICT/SMC buy setups" note={market === "fx" ? `${q.data?.favourites ? "Your favourites only. " : ""}Last closed 1-hour candle, daily trend up` : "Last daily close, uptrend"}>
       {q.isPending ? (
         <p role="status" className="text-body-sm text-muted-foreground">
           Checking every one of the {what}. This takes about half a minute after new candles.
@@ -58,11 +58,11 @@ export function IctSetups({ market, onOpen }: { market: RuleMarket; onOpen: (sym
         </ScrollRegion>
       ) : (
         <p className="text-body-sm text-muted-foreground">
-          None of the {q.data?.checked} {what} has one on the last candle.
+          None of {q.data?.favourites ? "your" : "the"} {q.data?.checked} {q.data?.favourites ? "favourite " : ""}{what} has one on the last candle.
         </p>
       )}
       <p className="mt-2 text-body-sm text-muted-foreground">
-        Liquidity sweep, order block, fair value gap, break of structure and its 50% pullback. New ones go to Telegram while the proxy runs; <TextLink to="/alerts?tab=notifications">choose the bot in Alerts</TextLink>.
+        Liquidity sweep, order block, fair value gap, break of structure and its 50% pullback.{market === "fx" ? (q.data && !q.data.favourites ? " No pair is a favourite yet, so all are checked: star yours and only they are listed and sent." : " Only pairs with a star are listed and sent.") : ""} New ones go to Telegram while the proxy runs; <TextLink to="/alerts?tab=notifications">choose the bot in Alerts</TextLink>.
       </p>
     </Panel>
   );

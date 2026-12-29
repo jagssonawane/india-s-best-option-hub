@@ -128,7 +128,7 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | Portfolio `/portfolio` | Several share portfolios: holdings, tax term, capital gains tax, harvesting, alerts | `lib/portfolio`, `components/portfolio`, `server/engine/holdings.mjs`, `stockAlerts.mjs` | Imported files, broker holdings and trades, company tables; kept in the browser (`mc_portfolios_v1`) |
 | Portfolio reports `/portfolio-reports` | Eight standard tables with CSV | `lib/portfolio/reports.ts` | Portfolio |
 | Stock journal `/stock-journal` | Notes, rules and mistakes of share trades and their results | `lib/portfolio/journal.ts` | Portfolio; notes in the browser (`mc_stock_journal_v1`) |
-| Alerts `/alerts` | Price, IV, PCR and OI alerts; notification hub for every Telegram and webhook message | `lib/alerts`, `server/engine` | Chain, Ban list, `/api/x/oi-spurts`, engine |
+| Alerts `/alerts` | Price, IV, PCR and OI alerts; notification hub for every Telegram and webhook message; Sent: the messages of the last 30 days, each pair or stock opening its chart (also on the forex, swing and NK pages) | `lib/alerts`, `server/engine` | Chain, Ban list, `/api/x/oi-spurts`, engine |
 
 ### Learn and settings
 

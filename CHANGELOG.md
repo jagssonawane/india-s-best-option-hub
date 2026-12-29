@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased: alerts on the pages, favourites only, pictures from Docker
+
+- "Alerts sent" on the forex pages, Smart money, the strategy screener and the NK F&O Screener, and all of them under Alerts, Sent: what
+  went to Telegram, with every pair or stock opening its chart.
+- Forex ICT/SMC buy setups are listed and sent for the starred pairs only, once there are any.
+- Chart pictures on Telegram also work in Docker: the image has a browser to draw them. They still need the switch under
+  Alerts, Notifications, Both scanners.
+- The background log on the Alerts page showed its oldest 50 entries, not the newest.
+- The smart money lights rest while their market is closed. Play then shows the last session for this visit.
+
 ## Unreleased: moving lights and MetaTrader's new Wine
 
 - Smart money (stocks and forex): the lights now move even when the device asks for less motion, with a Pause/Play button that is

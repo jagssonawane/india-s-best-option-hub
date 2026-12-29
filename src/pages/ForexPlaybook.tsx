@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
 import { PROBLEMS, verdict } from "@/components/desk/record";
+import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { FavStar } from "@/components/desk/FxPick";
 import { LotsText, StrengthNote, StrengthText } from "@/components/desk/SizeCells";
 import { PublishButton } from "@/components/desk/PublishButton";
@@ -219,6 +220,7 @@ export default function ForexPlaybook() {
         </>
       ) : null}
       <FxChartDialog open={open} strategies={names} onClose={() => setOpen(null)} />
+      <SentAlerts />
       <Disclaimer />
     </div>
   );

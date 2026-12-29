@@ -1,7 +1,7 @@
 /**
  * Chart pictures of the scanner's stocks, for Telegram. A hidden browser draws them with the app's own
- * chart library from candles it is handed; the page has no network. Playwright is a development
- * dependency: without it `drawCharts` throws and the caller sends plain text.
+ * chart library from candles it is handed; the page has no network. Without a browser `drawCharts`
+ * throws and the caller sends plain text. CHROMIUM_PATH names the browser of the Docker image.
  */
 import { readFile } from "node:fs/promises";
 import { clock, sessionBars } from "./shared/intradayScan.mjs";
@@ -9,7 +9,7 @@ import { SCAN_NAMES, price } from "./scanReport.mjs";
 
 const LIBRARY = new URL("../../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js", import.meta.url);
 const NO_BROWSER = "No browser to draw with. Install Google Chrome, or run: npx playwright install chromium";
-const LIMIT_MS = 25_000;
+const LIMIT_MS = 60_000; // ten charts took 18 s in Docker on a busy computer
 const IST_SEC = 19_800; // the library writes times as UTC
 const BARS = 80;
 /** The dark theme of src/index.css. */
@@ -83,10 +83,10 @@ function draw({ c, COLOR }) {
   return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 }
 
-/** One JPEG per chart, in order. Throws when any of them cannot be drawn within 25 seconds. */
+/** One JPEG per chart, in order. Throws when any of them cannot be drawn within a minute. */
 export async function drawCharts(charts) {
   // The proxy shuts itself down; Playwright must not end the process on Ctrl+C.
-  const options = { timeout: 15_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
+  const options = { timeout: 15_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) };
   const { chromium } = await import("playwright").catch(() => { throw new Error(NO_BROWSER); });
   // Playwright's Chromium, or the installed Google Chrome with an empty profile of its own.
   const browser = await chromium
