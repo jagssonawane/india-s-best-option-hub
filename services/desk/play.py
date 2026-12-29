@@ -14,8 +14,6 @@ from lab import playbook as P
 DIR = "play"
 SYMS = [p["sym"] for p in fx.PAIRS if p["group"] != "Exotic"]         # the spread of exotic pairs is wider than most of these stops
 RECENT = 20_000         # 5-minute candles the live scan reads: three months, enough for the daily structure
-RISK = 100              # dollars, the most a suggestion risks
-SHARE = {"Strong": 1, "Medium": 0.5, "Weak": 0.25}        # part of RISK by strength
 NAMES = list(P.SETUPS)
 STATE = {"running": False, "problem": None, "done": 0, "at": None, "copied": set()}
 _lock, _scan_lock, _live = threading.Lock(), threading.Lock(), {}         # _live: pair -> (time of its file, its scan)
@@ -79,18 +77,25 @@ def trades(sym, name, full=True, only=0, spread=None):
     return sorted(out, key=lambda t: t["t_in"])
 
 
-def strength(past):
-    """How trades like this one ended, after costs, decides what a new one may risk. It never risks more than RISK. (A count of
-    agreeing reasons was tried first: on 3,097 past trades, more of them did not mean better results.)"""
-    avg, err = past["summary"]["avgR"], past["err"]
-    word = "Weak" if avg is None or err is None or avg <= 0 else "Strong" if avg - 2 * err > 0 else "Medium"
-    return {"word": word, "risk": RISK * SHARE[word], "n": past["summary"]["n"], "avgR": avg}
+WORDS = ("Weak", "Medium", "Strong")
 
 
-def lots_for(sym, risk_price, risk):
-    """Lots at which `risk_price` between entry and stop loses `risk` dollars, rounded down to 0.01."""
-    each = risk_price * fx.contract(sym) * fx.usd_rate(sym)(time.time())
-    return float(np.floor(risk / each * 100) / 100) if each > 0 else 0.0
+def direction(x, i):
+    """The 1-hour and 4-hour trend when candle i closed, from closed candles: 1 up, -1 down, 0 none yet."""
+    def of(k):
+        n = int(x[k]["done"][i])
+        return x["side"] * int(x[k]["s"]["trend"][n - 1]) if n else 0
+    return {"h1": of("h1"), "h4": of("h4")}
+
+
+def word(t):
+    """Strong when the 1-hour and the 4-hour trend both point the trade's way, Medium when one does, Weak when none does."""
+    return WORDS[(t["h1"] == t["side"]) + (t["h4"] == t["side"])]
+
+
+def strength(t, past):
+    """The word with the directions behind it, and what signals like this one earned before."""
+    return {"word": word(t), "h1": t["h1"], "h4": t["h4"], "n": past["summary"]["n"], "avgR": past["summary"]["avgR"]}
 
 
 FLIP = {"low": "high", "lows": "highs", "above": "below", "fall": "rise"}
@@ -117,7 +122,7 @@ def scan_pair(sym):
                     continue
                 e = f.get("fill", o["entry"])
                 p = lambda v: round(side * v, dg)
-                ready.append({"sym": sym, "strat": name, "side": side, "status": f["status"], "at": int(x["t"][o["at"]]) + 300, "order": "limit" if o["limit"] else "market", "entry": p(e), "stop": p(o["stop"]),
+                ready.append({"sym": sym, "strat": name, "side": side, "status": f["status"], **direction(x, o["at"]), "at": int(x["t"][o["at"]]) + 300, "order": "limit" if o["limit"] else "market", "entry": p(e), "stop": p(o["stop"]),
                               "tp1": p(o["tp1"]), "tp2": p(o["tp2"]), "rr": round((o["tp2"] - e) / (e - o["stop"]), 1), "pips": round((e - o["stop"]) / fx.pip(sym), 1),
                               "ends": o["ends"] if o["limit"] and f["status"] == "PENDING" else None, "why": words(o["why"], side), "half": bool(f.get("half")), "R": round(f["R"], 2) if "R" in f else None, "digits": dg})
             if x["forming"] and not any(f["status"] != "CLOSED" for _, f in got):
@@ -180,9 +185,8 @@ def setups():
 
     def sized(s):
         r = past[s["strat"]]
-        k = strength(r)
-        return {**s, "past": {**r["summary"], "err": r["err"]}, "strength": k, "lots": lots_for(s["sym"], abs(s["entry"] - s["stop"]), k["risk"])}
-    return {"busy": busy, "done": STATE["done"], "of": len(SYMS), "problem": STATE["problem"], "checked": len(rows), "last": max((r["last"] for r in rows), default=None), "risk": RISK,
+        return {**s, "past": {**r["summary"], "err": r["err"]}, "strength": strength(s, r), "pip_usd": fx.pip_usd(s["sym"])}
+    return {"busy": busy, "done": STATE["done"], "of": len(SYMS), "problem": STATE["problem"], "checked": len(rows), "last": max((r["last"] for r in rows), default=None),
             "ready": sorted((sized(s) for r in rows for s in r["ready"] if waits(s)), key=lambda s: (s["sym"] not in first, -s["at"])),
             "forming": sorted((s for r in rows for s in r["forming"] if waits(s)), key=lambda s: -s["at"]),
             "states": {r["sym"]: r["state"] for r in rows}}

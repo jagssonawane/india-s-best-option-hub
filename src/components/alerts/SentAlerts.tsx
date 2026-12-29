@@ -79,7 +79,7 @@ export function SentAlerts({ types = FX_ALERTS, updates, limit = 30, title = "Al
   });
   const [open, setOpen] = useState<FxOpen | null>(null);
   return (
-    <Panel title={title} note="Newest first, kept for 30 days. Pick a name to open its chart" actions={actions}>
+    <Panel title={title} note={<>Newest first, kept for 30 days. Pick a name to open its chart, or see <TextLink to="/alerts?tab=performance">how they ended</TextLink></>} actions={actions}>
       {q.isPending ? (
         <p role="status" className="text-body-sm text-muted-foreground">
           Loading…

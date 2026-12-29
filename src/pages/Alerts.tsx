@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { NotificationHub } from "@/components/alerts/NotificationHub";
 import { BellRing, Download, FlaskConical, Lightbulb, Plus, Search, Upload } from "lucide-react";
@@ -40,6 +40,8 @@ import {
 } from "@/lib/alerts";
 
 // Brings the chart library: loaded with its tab.
+const LINKED_TABS = ["notifications", "sent", "performance"];
+const AlertPerformance = lazyWithRetry(() => import("@/components/alerts/AlertPerformance"));
 const SentAlertsTab = lazyWithRetry(() => import("@/components/alerts/SentAlertsTab"));
 
 type CategoryFilter = "all" | RuleCategory;
@@ -63,7 +65,11 @@ export default function Alerts() {
   const { rules, log, runtime, settings } = engine;
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(() => (["notifications", "sent"].includes(params.get("tab") ?? "") || params.has("chart") ? (params.get("tab") === "notifications" ? "notifications" : "sent") : rules.length === 0 ? "ideas" : "rules"));
+  const asked = LINKED_TABS.find((t) => t === params.get("tab"));
+  const [tab, setTab] = useState(() => asked ?? (params.has("chart") ? "sent" : rules.length === 0 ? "ideas" : "rules"));
+  useEffect(() => {
+    if (asked) setTab(asked);
+  }, [asked]);
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -274,6 +280,7 @@ export default function Alerts() {
             <TabsTrigger value="rules">Rules ({rules.length})</TabsTrigger>
             <TabsTrigger value="log">Log ({log.length})</TabsTrigger>
             <TabsTrigger value="sent">Sent</TabsTrigger>
+            <TabsTrigger value="performance">Performance</TabsTrigger>
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="channels">Channels</TabsTrigger>
             <TabsTrigger value="ideas" className="gap-1">
@@ -436,6 +443,12 @@ export default function Alerts() {
         <TabsContent value="sent" className="mt-4">
           <Suspense fallback={<p role="status" className="text-body-sm text-muted-foreground">Loading…</p>}>
             <SentAlertsTab />
+          </Suspense>
+        </TabsContent>
+
+        <TabsContent value="performance" className="mt-4">
+          <Suspense fallback={<p role="status" className="text-body-sm text-muted-foreground">Loading…</p>}>
+            <AlertPerformance />
           </Suspense>
         </TabsContent>
 

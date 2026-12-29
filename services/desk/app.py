@@ -1,10 +1,12 @@
 """The desk service: stock screen, AI scan and review, forex. Only Option Hub's proxy talks to it (/api/desk/*)."""
 import os
 import threading
+from typing import Literal
 
 import uvicorn
 from fastapi import Body, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 import ai
 import backtest
@@ -18,6 +20,7 @@ import rules
 import screen
 import sectors
 import stage
+import track
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 SYM = r"^[A-Z0-9&-]{1,20}$"
@@ -110,7 +113,7 @@ def fx_pair(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query("60m", patte
 
 @app.get("/api/backtest")
 def run_backtest(market: str = Query(pattern="^(fx|swing)$"), strat: str = Query(max_length=60), tf: str = Query("60m", pattern="^(15m|60m|4h)$"), sym: str | None = Query(None, pattern=SYM),
-                 rr: float = Query(2, ge=0.5, le=10), hold: int = Query(48, ge=5, le=250), side: str = Query("both", pattern="^(both|buy|sell)$"), lots: float = Query(0.1, ge=0.01, le=100),
+                 rr: float = Query(2, ge=0.5, le=10), hold: int = Query(48, ge=5, le=250), side: str = Query("both", pattern="^(both|buy|sell)$"), lots: float = Query(0.01, ge=0.01, le=100),
                  spread: float | None = Query(None, ge=0, le=500), sl: float | None = Query(None, ge=1, le=20000), tp: float | None = Query(None, ge=1, le=20000), checks: str = Query("full", pattern="^(full|trend)$")):
     """side, lots, and spread, sl and tp in pips are for forex; checks is for the playbook's setups."""
     return backtest.run(market, strat, tf, sym, rr, hold, {"both": 0, "buy": 1, "sell": -1}[side], lots, spread, sl, tp, checks == "full")
@@ -124,6 +127,24 @@ def get_playbook():
 @app.get("/api/playbook/table")
 def playbook_table(checks: str = Query("full", pattern="^(full|trend)$")):
     return play.table(checks == "full")
+
+
+class Signal(BaseModel):
+    id: str = Field(max_length=60)
+    kind: Literal["ict_fx", "ict_swing", "playbook"]
+    sym: str = Field(pattern=SYM)
+    side: Literal[1, -1]
+    ts: float
+    entry: float
+    stop: float
+    target: float
+    strat: str | None = Field(None, max_length=60)
+    at: int | None = None
+
+
+@app.post("/api/track")
+def track_signals(signals: list[Signal] = Body(embed=True, max_length=2000)):
+    return track.results([s.model_dump() for s in signals])
 
 
 @app.get("/api/strategies")

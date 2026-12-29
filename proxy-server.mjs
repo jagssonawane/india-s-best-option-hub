@@ -4479,6 +4479,13 @@ async function ictSetups(market) {
   return ask("ict", `market=${market}`);
 }
 
+/** What became of sent forex and swing alerts, for the engine's performance record. */
+async function trackSignals(signals) {
+  const { body } = await handleDesk("track", new URLSearchParams(), { body: { signals } });
+  if (!body.data) throw new Error(body.meta.reason);
+  return body.data.results;
+}
+
 /** Today's F&O stocks from Zerodha's public instrument list, under the names this app stores candles by. */
 async function fnoStocks() {
   const old = Object.fromEntries(Object.entries(RENAMED).map(([was, is]) => [is, was]));
@@ -4731,6 +4738,7 @@ export function getEngine() {
     spotTick: (symbol) => (INDEX_SECURITY_IDS[symbol] ? freshTick(`IDX_I:${INDEX_SECURITY_IDS[symbol]}`)?.ltp ?? null : null),
     getIct: ictSetups,
     getPlaybook: playbookForEngine,
+    trackSignals,
     getCandles: async (symbol, interval, fromIso) => {
       const { data: d } = await yahooChart(symbol, interval, fromIso, null, "background");
       return candlesOf(d.timestamp, d);

@@ -144,13 +144,14 @@ because forex has no central exchange.
 few to mean anything. The rules were set before this was measured and not adjusted to it. "Won" leaves out trades that took half at 1R
 and were then stopped, which end near 0R.
 
-**Strength of a forex signal** (ICT tracker, playbook), `strength()` in `services/desk/play.py`. Average result, after the spread, of the
-past signals like it. Strong: more than two standard errors above zero, risks $100. Medium: above zero, $50. Weak: zero, below or fewer
-trades than needed to judge, $25. Playbook signals are compared with the same setup, tracker signals with those of the same timeframe
-whose spread was also up to (or above) 10% of the risk. A count of agreeing reasons is not used, because it did not work: eight checks
-chosen beforehand (4-hour trend, daily trend, depth in the swing, session, low spread, strong push, target of 3R, several levels at once) on 3,097 past trades
-gave no better results when more of them were met. On 1H levels: 2 met -0.14R, 3 -0.27R, 4 -0.21R, 5 -0.31R, 6 -0.03R (error 0.16).
-Only the spread helped in both halves of the time: on 1H -0.05R against -0.31R, which is still a loss.
+**Strength of a forex signal** (ICT tracker, playbook), `strength()` in `services/desk/play.py`. The direction of the 1-hour and 4-hour
+charts (last closed candle, last break of structure) when the signal came. Strong: both point its way. Medium: one does. Weak: neither.
+The word does not change the lots: every page uses the lots chosen there, 0.01 to begin with. This is a rule by choice, not a tested
+edge. Measured on 29 December 2026 on the tracker's past signals, average per trade with its standard error: 1H levels Strong 896
+trades -0.25R (0.04), Medium 441 trades -0.21R (0.06); 4H levels Strong 180 trades -0.19R (0.10), Medium 264 trades -0.15R (0.10). So the
+page shows the past result of equally strong signals beside the word. A signal follows the trend of its own levels, so 1H and 4H levels
+never give a Weak one. Earlier tests: a count of eight agreeing reasons did not help on 3,097 past trades; only a spread up to 10% of the
+risk helped in both halves of the time, on 1H -0.05R against -0.31R, which is still a loss.
 
 ### Options
 

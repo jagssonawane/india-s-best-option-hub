@@ -130,6 +130,9 @@ export interface FxRow {
   quote: string;
   group: string;
   digits: number;
+  pip: number;
+  /** Dollars of a pip on one lot. */
+  pip_usd: number | null;
   price: number;
   d1: number | null;
   w1: number | null;
@@ -159,6 +162,8 @@ export interface FxScreen {
 export interface FxChart extends Omit<LabChart, "tf"> {
   tf: FxChartTf | "1d";
   digits: number;
+  pip: number;
+  pip_usd: number | null;
 }
 /** The newest price and the last two candles, from MetaTrader's memory. */
 export interface FxLive {
@@ -175,6 +180,8 @@ export interface FxTrades {
   strat: string;
   trades: Trade[];
   summary: FxPast;
+  /** Closed trades on one lot. Null when none has closed. */
+  cash: { net: number; pips: number; pf: number | null; dd: number } | null;
   from: number;
 }
 export interface FxBridge {
@@ -250,7 +257,8 @@ export interface FxPair {
   sym: string;
   digits: number;
   from: number;
-  strategies: { strat: string; summary: FxPast; curve: number[] }[];
+  /** Dollars, in the curve too, are for one lot. */
+  strategies: { strat: string; summary: FxPast; usd: number; pips: number; curve: number[] }[];
   signals: RuleTrade[];
   rules: { target_r: number; hold: number };
 }
@@ -326,7 +334,10 @@ export interface IctAnswer {
 /** What trades like a signal earned so far, and the dollars a new one may therefore risk. */
 export interface FxStrength {
   word: "Strong" | "Medium" | "Weak";
-  risk: number;
+  /** Direction of the 1-hour and 4-hour chart when the signal came. */
+  h1: 1 | 0 | -1;
+  h4: 1 | 0 | -1;
+  /** Past signals like it. */
   n: number;
   /** Null when there are too few. */
   avgR: number | null;
@@ -346,8 +357,8 @@ export interface PlayIdea {
   rr: number;
   pips: number;
   strength: FxStrength;
-  /** For the dollars its strength allows between entry and stop. */
-  lots: number;
+  /** Dollars of a pip on one lot. */
+  pip_usd: number | null;
   /** When a waiting limit order is cancelled. */
   ends: number | null;
   why: string;
@@ -365,7 +376,6 @@ export interface Playbook {
   problem: string | null;
   checked: number;
   last: number | null;
-  risk: number;
   ready: PlayIdea[];
   forming: { sym: string; strat: string; side: 1 | -1; at: number; ends: number; what: string }[];
   states: Record<string, "Uptrend" | "Downtrend" | "Range" | "No trade">;
@@ -392,7 +402,7 @@ export interface HtfSignal extends Trade {
   pips: number;
   /** Both only while it can be traded or runs. */
   strength?: FxStrength;
-  lots?: number;
+  pip_usd?: number | null;
   half: boolean;
   R?: number;
   how?: "stop" | "target" | "time";
@@ -418,7 +428,6 @@ export interface HtfBoard {
   done: number;
   of: number;
   problem: string | null;
-  risk: number;
   last: number | null;
   from: number | null;
   rows: HtfRow[];
@@ -429,6 +438,9 @@ export interface HtfPlot {
   sym: string;
   tf: HtfTf;
   last: number;
+  /** Direction of the 1-hour and 4-hour chart now. */
+  h1: 1 | 0 | -1;
+  h4: 1 | 0 | -1;
   read: Pick<Read, "price" | "liquidity" | "chart"> & { bias: 1 | 0 | -1; range: { lo: number; hi: number; time?: number } | null };
   trades: HtfSignal[];
 }

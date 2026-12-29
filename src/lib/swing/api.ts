@@ -145,6 +145,10 @@ export interface Trade {
   p_out?: number;
   R?: number;
   pct?: number;
+  /** Forex only: dollars won or lost on one lot. */
+  usd?: number;
+  /** Forex only: pips won or lost. */
+  pips?: number;
   days?: number;
   reason?: string;
   status: "SIGNAL" | "OPEN" | "CLOSED";

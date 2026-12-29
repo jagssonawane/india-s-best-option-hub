@@ -57,6 +57,7 @@ export const DESK_ROUTES = {
   "fx/bridge": {},
   "fx/sync": {},
   "fx/favourites": {},
+  "track": {},
 };
 
 export const handleDesk = (route, params, opts = {}) =>

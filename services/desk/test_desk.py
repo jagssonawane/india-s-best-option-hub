@@ -18,6 +18,7 @@ import rules
 import screen
 import sectors
 import stage
+import track
 from lab import playbook as P
 
 
@@ -372,7 +373,7 @@ def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
 
 def test_larger_timeframe_levels_and_signals_never_look_ahead_and_selling_mirrors_buying(monkeypatch):
     monkeypatch.setattr(fx, "meta", lambda: None)
-    pick = lambda r, tf, end: [(t["at"], t["side"], t["p_in"], t["stop"], t["target"], t["concepts"]) for t in r[tf]["trades"] if t["t_in"] <= end]
+    pick = lambda r, tf, end: [(t["at"], t["side"], t["p_in"], t["stop"], t["target"], t["concepts"], t["h1"], t["h4"]) for t in r[tf]["trades"] if t["t_in"] <= end]
     seen = 0
     for seed in range(3):
         d = walk(seed)
@@ -514,9 +515,20 @@ def test_favourites_are_saved_and_scanned_while_the_other_pairs_are_still_copied
     assert look({}) == (True, {"XAUUSD", "GBPUSD"})                              # the first look: favourites at once, more to come
 
 
-def test_strength_follows_past_results_and_only_ever_lowers_the_risk():
-    past = lambda avg, err: {"summary": {"avgR": avg, "n": 40}, "err": err}
-    assert [(play.strength(past(*p))["word"], play.strength(past(*p))["risk"]) for p in ((0.5, 0.2), (0.3, 0.2), (-0.1, 0.2), (0, 0.1), (None, None))] == [("Strong", 100), ("Medium", 50), ("Weak", 25), ("Weak", 25), ("Weak", 25)]
+def test_strength_is_the_one_hour_and_four_hour_direction_against_the_side():
+    words = lambda side: [play.word({"side": side, "h1": h1, "h4": h4}) for h1, h4 in ((1, 1), (1, -1), (0, 1), (0, 0), (-1, -1))]
+    assert words(1) == ["Strong", "Medium", "Medium", "Weak", "Weak"] and words(-1) == ["Weak", "Medium", "Weak", "Weak", "Strong"]
+    assert play.strength({"side": -1, "h1": -1, "h4": 0}, {"summary": {"n": 40, "avgR": -0.2}}) == {"word": "Medium", "h1": -1, "h4": 0, "n": 40, "avgR": -0.2}
+    d = walk(0)
+    up, down = P.build(d, 1, levels=False), P.build(d, -1, levels=False)
+    seen = [play.direction(up, i) for i in range(0, len(d), 500)]
+    assert seen == [play.direction(down, i) for i in range(0, len(d), 500)] and {s["h1"] for s in seen} >= {1, -1}       # the same from either side
+
+
+def test_a_pip_is_worth_the_pairs_own_dollars(monkeypatch):
+    monkeypatch.setattr(fx, "meta", lambda: None)
+    monkeypatch.setattr(fx, "load", lambda sym, tf: pd.DataFrame({"close": [150.0]}, index=pd.DatetimeIndex(["2026-01-01"], tz=fx.SERVER_TZ)) if sym == "USDJPY" else None)
+    assert [fx.pip_usd(s) for s in ("EURUSD", "XAUUSD", "USDJPY", "USDCHF")] == [10, 1, 6.6667, None]
 
 
 def test_the_reader_finds_wine_under_its_old_and_new_name(monkeypatch, tmp_path):
@@ -556,3 +568,38 @@ def test_buy_setups_of_pairs_are_those_of_the_favourites_once_there_are_any(monk
     assert look(["XAUUSD"])["setups"] == []
     for none in (None, []):
         assert len(look(none)["setups"]) == 2 and not look(none)["favourites"]
+
+
+def test_a_sent_buy_is_followed_from_the_first_open_after_it():
+    t = np.arange(5) * 900
+    x = lambda o, h, l, c, sp=0.0: (t, *(np.array(v, float) for v in (o, h, l, c)), np.full(5, sp))
+    flat = [100] * 5
+    look = lambda candles, since=900: track.follow_buy(candles, since, 90, 120)
+    up = x(flat, [130, 105, 121, 100, 100], [80, 95, 95, 95, 95], [100, 101, 119, 100, 100])
+    assert look(up) == {"status": "target", "fill": 100, "r": 2.0, "exit": 120, "endedAt": 1800}          # what came before the message does not count
+    assert look(x(flat, [105, 105, 125, 100, 100], [95, 95, 85, 95, 95], flat))["status"] == "stop"    # both in one candle
+    assert look(x([100, 100, 80, 100, 100], [105] * 5, [95, 95, 79, 95, 95], flat))["r"] == -2         # a gap through the stop
+    assert look(x(flat, [105] * 5, [95] * 5, [100, 100, 100, 100, 104], 1.0))["r"] == pytest.approx(3 / 11)   # active, less the spread
+    assert look(x(flat, [105] * 5, [95] * 5, flat, 25.0))["status"] == "missed"
+    assert look(up, 9999)["status"] == "waiting"
+
+
+def test_a_sent_idea_is_found_again_and_follows_the_playbooks_rules(monkeypatch):
+    ideas = [{"at": 1, "entry": -1.30}, {"at": 1, "entry": -1.20}, {"at": 2, "entry": -1.20}]
+    monkeypatch.setitem(P.SETUPS, "Unicorn", (lambda x: [None, *ideas], ""))
+    seen = []
+    monkeypatch.setattr(P, "follow", lambda x, o: (seen.append(o), {"status": "CLOSED", "how": "time", "R": -0.4, "fill": -1.2, "px": -1.21, "out": 3})[1])
+    x, s = {"t": np.arange(5) * 300}, {"strat": "Unicorn", "side": -1, "entry": 1.2001, "at": 600}
+    assert track.follow_idea(x, s) == {"status": "closed", "fill": 1.2, "r": -0.4, "exit": 1.21, "endedAt": 900} and seen == [ideas[1]]
+    assert track.follow_idea(x, {**s, "at": 5}) == {"status": "unknown"}
+    monkeypatch.setattr(P, "follow", lambda x, o: None)
+    assert track.follow_idea(x, s) == {"status": "cancelled"}
+
+
+def test_an_alert_without_candles_is_unknown_and_does_not_stop_the_others(monkeypatch):
+    monkeypatch.setattr(track.fx, "load", lambda sym, tf: None)
+    monkeypatch.setattr(track.B, "load", lambda sym, tf: pd.DataFrame({"open": [100.0], "high": [130.0], "low": [99.0], "close": [125.0]}, index=[pd.Timestamp("2026-12-30")]))
+    base = {"side": 1, "ts": pd.Timestamp("2026-12-29 16:05", tz="Asia/Kolkata").timestamp(), "entry": 100, "stop": 90, "target": 120, "strat": None, "at": None}
+    got = track.results([{**base, "id": "a", "kind": "ict_fx", "sym": "EURUSD"}, {**base, "id": "b", "kind": "ict_swing", "sym": "TCS"}])["results"]
+    assert got["a"]["status"] == "unknown" and (got["b"]["status"], got["b"]["r"]) == ("target", 2.0)
+    assert pd.Timestamp(got["b"]["endedAt"], unit="s", tz="Asia/Kolkata").strftime("%d %H:%M") == "30 09:15"

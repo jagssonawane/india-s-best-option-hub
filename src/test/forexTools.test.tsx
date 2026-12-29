@@ -6,6 +6,8 @@ import { installResizeObserver } from "@/components/positions/testUtils";
 import { FxMarketPanels } from "@/components/desk/FxMarket";
 import { FavStar, matches } from "@/components/desk/FxPick";
 import { PairPerformance } from "@/components/desk/PairPerformance";
+import { TradeMoney } from "@/components/desk/SizeCells";
+import { tradeWords } from "@/lib/desk/lots";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { engineStore } from "@/lib/alerts/serverEngine";
@@ -90,15 +92,28 @@ describe("forex market panels", () => {
     await visit(["XAUUSD"], null);
   });
 
-  it("turns the last signals into rupees at the chosen risk", async () => {
-    const signal = { strat: "BOS", side: 1, status: "CLOSED", t_in: 1798000000, p_in: 1.1, stop: 1.09, target: 1.12, R: 1.9 };
+  it("shows the last signals in dollars and pips for the chosen lots", async () => {
+    const signal = { strat: "BOS", side: 1, status: "CLOSED", t_in: 1798000000, p_in: 1.1, stop: 1.09, target: 1.12, R: 1.9, pips: 190, usd: 1900 };
     open(<PairPerformance sym="EURUSD" tf="60m" strat="" onPick={() => undefined} />, {
-      "desk/fx/pair": { sym: "EURUSD", digits: 5, from: 1790000000, strategies: [{ strat: "BOS", summary: { n: 40, win: 45, avgR: 0.1, totR: 4, pf: 1.2, dd: 3 }, curve: [0, 4] }], signals: [signal, { ...signal, t_in: 1, status: "OPEN", R: -0.4 }], rules: { target_r: 2, hold: 48 } },
+      "desk/fx/pair": { sym: "EURUSD", digits: 5, from: 1790000000, strategies: [{ strat: "BOS", summary: { n: 40, win: 45, avgR: 0.1, totR: 4, pf: 1.2, dd: 3 }, usd: 4000, pips: 400, curve: [0, 4000] }], signals: [signal, { ...signal, t_in: 1, status: "OPEN", R: -0.4, pips: -40, usd: -400 }], rules: { target_r: 2, hold: 48 } },
     });
-    expect(await screen.findAllByText("+₹1,900")).toHaveLength(2); // the trade, and the sum of the closed ones
-    fireEvent.change(screen.getByLabelText("Risk per trade ₹"), { target: { value: "500" } });
-    expect(screen.getAllByText("+₹950")).toHaveLength(2);
-    expect(screen.getByText("+₹2,000")).toBeInTheDocument();
+    expect(await screen.findAllByText("+$19.00")).toHaveLength(2); // 0.01 lots: the trade, and the sum of the closed ones
+    expect(screen.getByText(/\+190\.0 pips/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Lots"), { target: { value: "0.1" } });
+    expect(screen.getAllByText("+$190.00")).toHaveLength(2);
+    expect(screen.getByText("+$400.00")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Lots"), { target: { value: "0" } });
+    expect(screen.getByText("+$400.00")).toBeInTheDocument(); // not a size a broker takes: the last one stays
+  });
+
+  it("calls a sale's target a gain and its stop a loss", () => {
+    const gold = { side: -1, status: "OPEN", t_in: 1, p_in: 3592.93, stop: 3664.01, target: 3450.77, R: 0.4 } as const;
+    const words = tradeWords({ pip: 0.01, pip_usd: 1 }, 0.01);
+    expect([words.level(gold, gold.target), words.level(gold, gold.stop)]).toEqual(["+14,216 pips", "−7,108 pips"]);
+    expect(words.result({ ...gold, status: "CLOSED", R: -1 })).toBe("−$71.08");
+    render(<TradeMoney t={gold} v={{ pip: 0.01, pip_usd: 1 }} digits={2} />);
+    expect(screen.getByText("−7,108 pips, −1.98%, −$71.08")).toBeInTheDocument();
+    expect(screen.getByText("+14,216 pips, +3.96%, +$142.16")).toBeInTheDocument();
   });
 });
 
@@ -168,16 +183,16 @@ it("asks for a playbook setup without a candle length, stop or target of its own
 
 it("shows a playbook idea with its order, lots and news, and calls luck luck", async () => {
   const past = { n: 35, win: 37.1, avgR: 0.27, totR: 9.4, pf: 1.4, dd: 6 };
-  const idea = { sym: "EURUSD", strat: "Unicorn", side: -1, status: "PENDING", at: 1798100000, order: "limit", entry: 1.1, stop: 1.101, tp1: 1.099, tp2: 1.097, rr: 3, pips: 10, strength: { word: "Medium", risk: 50, n: 35, avgR: 0.27 }, lots: 0.5, ends: 1798107200, why: "gap in a breaker", half: false, R: null, digits: 5, past: null, news: { at: 1798103600000, title: "CPI m/m" } };
+  const idea = { sym: "EURUSD", strat: "Unicorn", side: -1, status: "PENDING", at: 1798100000, order: "limit", entry: 1.1, stop: 1.101, tp1: 1.099, tp2: 1.097, rr: 3, pips: 10, strength: { word: "Medium", h1: -1, h4: 1, n: 35, avgR: 0.27 }, pip_usd: 10, ends: 1798107200, why: "gap in a breaker", half: false, R: null, digits: 5, past: null, news: { at: 1798103600000, title: "CPI m/m" } };
   open(<ForexPlaybook />, {
     "desk/playbook/table": { pairs: 30, from: 1788000000, rows: [{ strat: "Unicorn", logic: "Gap in a breaker.", summary: past, first: 5, second: 4.4, err: 0.3 }, { strat: "CRT Turtle Soup", logic: "Range.", summary: { ...past, avgR: -0.9 }, first: -9, second: -9, err: 0.2 }] },
-    "desk/playbook": { busy: false, done: 0, of: 30, problem: "mt5-closed", checked: 30, last: 1798100000, risk: 100, ready: [idea], forming: [{ sym: "GBPUSD", strat: "Judas Swing", side: 1, at: 1798100000, ends: 1798107200, what: "Low swept, waiting for the shift" }], states: { EURUSD: "Downtrend" } },
+    "desk/playbook": { busy: false, done: 0, of: 30, problem: "mt5-closed", checked: 30, last: 1798100000, ready: [idea], forming: [{ sym: "GBPUSD", strat: "Judas Swing", side: 1, at: 1798100000, ends: 1798107200, what: "Low swept, waiting for the shift" }], states: { EURUSD: "Downtrend" } },
   });
   const ideas = await screen.findByRole("region", { name: "Trade suggestions" });
   for (const text of ["1.10000", "1.10100", "1.09900", "1.09700"]) expect(within(ideas).getByText(text)).toBeInTheDocument();
   expect(within(ideas).getByText(/Stand aside: US news/)).toBeInTheDocument();
   expect(within(ideas).getByText("Medium")).toBeInTheDocument();
-  expect(within(ideas).getByText("risks $50")).toBeInTheDocument();
+  expect(within(ideas).getByText("−$1.00 or +$3.00")).toBeInTheDocument();
   expect(screen.getByText(/MetaTrader 5 is closed/)).toBeInTheDocument();
   expect(screen.getByText(/waiting for the shift/)).toBeInTheDocument();
   expect(await screen.findByText("Could be luck")).toBeInTheDocument();
@@ -188,24 +203,34 @@ it("shows a playbook idea with its order, lots and news, and calls luck luck", a
 vi.mock("@/components/swing/SmartChart", () => ({ SmartChart: vi.fn(() => <div data-testid="chart" />) }));
 
 it("keeps the larger timeframe's levels while the candles change, and follows the running signal", async () => {
-  const signal = { sym: "EURUSD", digits: 5, side: -1, status: "OPEN", concepts: ["Order block"], session: "London", at: 1798100000, t_in: 1798100000, p_in: 1.1, stop: 1.101, tp1: 1.099, target: 1.097, rr: 3, pips: 10, strength: { word: "Weak", risk: 25, n: 944, avgR: -0.31 }, lots: 0.25, half: false, R: 0.4 };
+  const signal = { sym: "EURUSD", digits: 5, side: -1, status: "OPEN", concepts: ["Order block"], session: "London", at: 1798100000, t_in: 1798100000, p_in: 1.1, stop: 1.101, tp1: 1.099, target: 1.097, rr: 3, pips: 10, strength: { word: "Strong", h1: -1, h4: -1, n: 944, avgR: -0.31 }, pip_usd: 10, half: false, R: 0.4 };
   const read = { price: 1.0996, bias: -1, range: { lo: 1.09, hi: 1.11 }, liquidity: { levels: [{ label: "4H low", price: 1.09 }] }, chart: { obs: [{ dir: -1, lo: 1.1, hi: 1.1008, time: 1798000000, dist_pct: 0.03 }], fvgs: [], events: [] } };
   const row = (sym: string, more: object) => ({ sym, group: "Major", digits: 5, price: 1.0996, bias: -1, event: null, zone: null, wait: null, signal: null, ...more });
   const record = { name: "All signals", summary: { n: 400, win: 19, avgR: -0.2, totR: -80, pf: 0.7, dd: 98 }, first: -50, second: -30, err: 0.05 };
   const candles = [{ time: 1798099000, open: 1.1, high: 1.1, low: 1.1, close: 1.1, volume: 1 }];
   open(<ForexIct />, {
-    "desk/fx/htf/plot": { sym: "EURUSD", tf: "4h", last: 1798101000, read, trades: [signal] },
-    "desk/fx/htf": { tf: "4h", confirm: 15, busy: false, done: 0, of: 30, problem: null, risk: 100, last: 1798101000, from: 1756000000, rows: [row("AUDCAD", {}), row("GBPUSD", { wait: { kind: "Fair value gap", at: 1798100000, ends: 1798128000 } }), row("EURUSD", { signal })], signals: [signal], record: [record] },
-    "desk/fx/chart": { sym: "EURUSD", tf: "15m", digits: 5, ltp: 1.1, prev: 1.1, candles, read: { chart: { obs: ["the chart's own"] } }, meta: { asOf: 1798101000, reason: null } },
+    "desk/fx/htf/plot": { sym: "EURUSD", tf: "4h", last: 1798101000, h1: 1, h4: -1, read, trades: [signal] },
+    "desk/fx/pair": { sym: "EURUSD", digits: 5, from: 1790000000, strategies: [{ strat: "BOS", summary: { n: 40, win: 45, avgR: 0.1, totR: 4, pf: 1.2, dd: 3 }, usd: 4000, pips: 400, curve: [0, 4000] }], signals: [], rules: { target_r: 2, hold: 48 } },
+    "desk/fx/trades": { sym: "EURUSD", strat: "BOS", trades: [], summary: {}, cash: null, from: 0 },
+    "desk/fx/htf": { tf: "4h", confirm: 15, busy: false, done: 0, of: 30, problem: null, last: 1798101000, from: 1756000000, rows: [row("AUDCAD", {}), row("GBPUSD", { wait: { kind: "Fair value gap", at: 1798100000, ends: 1798128000 } }), row("EURUSD", { signal })], signals: [signal], record: [record] },
+    "desk/fx/chart": { sym: "EURUSD", tf: "15m", digits: 5, pip: 0.0001, pip_usd: 10, ltp: 1.1, prev: 1.1, candles, read: { chart: { obs: ["the chart's own"] } }, meta: { asOf: 1798101000, reason: null } },
     "desk/fx/live": { reason: null, at: Math.floor(Date.now() / 1000), bid: 1.0987, ask: 1.0988, candles },
   });
   expect(await screen.findByText(/Price is at the first exit/)).toBeInTheDocument(); // a sale is closed at the buyer's price
   expect(screen.getByText("+1.20R")).toBeInTheDocument();
-  expect(screen.getByText(/Weak, 0\.25 lots for \$25 at risk/)).toBeInTheDocument();
+  expect(screen.getByText(/Strong: 1H down, 4H down at the signal/)).toBeInTheDocument();
+  expect(screen.getByText("+30.0 pips, +0.27%, +$3.00")).toBeInTheDocument();
+  expect(screen.getByText("1H up, 4H down")).toBeInTheDocument();
   const pairs = screen.getByRole("region", { name: "Pairs" });
   expect(within(pairs).getAllByRole("button", { name: /^[A-Z]{6}$/ }).map((x) => x.textContent)).toEqual(["EURUSD", "GBPUSD", "AUDCAD"]);
   expect(screen.getByText("Lost money")).toBeInTheDocument();
   const drawn = () => vi.mocked(SmartChart).mock.lastCall![0];
+  expect(drawn().trades?.trades).toEqual([signal]);
+  const bos = await screen.findByRole("button", { name: /^BOS ?45%/ });
+  fireEvent.click(bos);
+  await vi.waitFor(() => expect(drawn().trades?.trades).toEqual([]));
+  fireEvent.click(screen.getByRole("button", { name: /BOS trades/ }));
+  expect(drawn().trades?.trades).toEqual([signal]);
   const before = drawn();
   expect(before.data.read).toEqual(read);
   expect(before.plot).toEqual({ label: "4H", bias: -1, range: read.range, fit: true, digits: 5 });

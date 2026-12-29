@@ -6,7 +6,7 @@ import { FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
 import { PROBLEMS, verdict } from "@/components/desk/record";
 import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { FavStar } from "@/components/desk/FxPick";
-import { LotsText, StrengthNote, StrengthText } from "@/components/desk/SizeCells";
+import { LotsField, LotsText, StrengthNote, StrengthText, directions, riskText } from "@/components/desk/SizeCells";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { num, toneOf } from "@/components/stockScan/format";
 import { Disclaimer } from "@/components/stockScan/parts";
@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useDesk, type PlayIdea, type PlayTable, type Playbook } from "@/lib/desk/api";
+import { useLots } from "@/lib/desk/lots";
 import { formatDateIST, formatTimeIST } from "@/lib/options";
 import { cn } from "@/lib/utils";
 
@@ -25,11 +26,11 @@ const signedR = (v: number | null) => (v === null ? num(null) : `${v > 0 ? "+" :
 type Checks = "full" | "trend";
 
 const orderOf = (s: PlayIdea) => (s.status === "OPEN" ? "Entry reached" : s.order === "limit" ? `Limit until ${time(s.ends!)}` : "At market now");
-const message = (s: PlayIdea) =>
+const message = (s: PlayIdea, lots: number) =>
   [
     `${s.side > 0 ? "Buy" : "Sell"}${s.order === "limit" ? " limit" : ""} ${s.entry.toFixed(s.digits)}, stop ${s.stop.toFixed(s.digits)} (${num(s.pips, 1)} pips)`,
     `Half out at ${s.tp1.toFixed(s.digits)}, the rest at ${s.tp2.toFixed(s.digits)} (${num(s.rr, 1)}R)`,
-    `${s.strength.word} signal: ${s.lots > 0 ? `${num(s.lots)} lots risk` : "even 0.01 lots risk more than"} $${s.strength.risk}`,
+    `${s.strength.word} signal (${directions(s.strength)}): ${riskText(lots, s.pips, s.pip_usd)}`,
     `Why: ${s.why}`,
     ...(s.news ? [`Stand aside: US news at ${formatTimeIST(s.news.at)} (${s.news.title})`] : []),
   ].join("\n");
@@ -38,6 +39,7 @@ export default function ForexPlaybook() {
   useDocumentTitle("Forex playbook");
   const q = useDesk<Playbook>("playbook", undefined, { every: (d) => (d?.busy ? 5000 : 60_000) });
   const [checks, setChecks] = useState<Checks>("full");
+  const lots = useLots();
   const d = q.data;
   const t = useDesk<PlayTable>("playbook/table", { checks }, { enabled: !!d?.checked });
   const [open, setOpen] = useState<FxOpen | null>(null);
@@ -63,6 +65,7 @@ export default function ForexPlaybook() {
           {d.problem ? <p className="text-body-sm text-warning">{PROBLEMS[d.problem] ?? d.problem}</p> : null}
           <Panel
             title="Trade suggestions"
+            actions={<LotsField />}
             note={d.last ? `Candles up to ${formatDateIST(new Date(d.last * 1000))}, ${time(d.last + 300)}. ${count("Uptrend")} pairs may be bought, ${count("Downtrend")} sold, ${count("Range")} move sideways` : undefined}
           >
             {d.busy && !d.checked ? (
@@ -121,10 +124,10 @@ export default function ForexPlaybook() {
                           <StrengthText s={s.strength} />
                         </TableCell>
                         <TableCell className={cell}>
-                          <LotsText lots={s.lots} s={s.strength} />
+                          <LotsText pips={s.pips} rr={s.rr} pip_usd={s.pip_usd} />
                         </TableCell>
                         <TableCell className="px-3 text-right">
-                          <PublishButton compact title={`${s.sym}: ${s.strat}`} text={message(s)} />
+                          <PublishButton compact title={`${s.sym}: ${s.strat}`} text={message(s, lots)} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -137,7 +140,7 @@ export default function ForexPlaybook() {
             <p className="mt-2 text-body-sm text-muted-foreground">
               New ones go to Telegram while the app runs and MetaTrader is open; <TextLink to="/alerts?tab=notifications">choose the bot in Alerts</TextLink>. Take one trade per session and never widen the stop.
             </p>
-            <StrengthNote risk={d.risk} />
+            <StrengthNote />
           </Panel>
           {d.forming.length ? (
             <Panel title="Still forming" note="Nothing to trade yet">

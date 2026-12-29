@@ -59,6 +59,8 @@ interface Scene {
   plot?: { label: string; bias: number; range: { lo: number; hi: number; time?: number } | null; fit: boolean; digits: number };
   /** Forex session windows, shaded behind the candles. */
   sessions?: readonly SessionSpan[];
+  /** Forex: what a level or a result means in pips or dollars, in place of percent and R. */
+  words?: { level: (t: Trade, price: number) => string; result: (t: Trade) => string };
   ink: Ink;
 }
 
@@ -115,7 +117,7 @@ class Overlay implements ISeriesPrimitive<Time> {
   }
   private paint(x: CanvasRenderingContext2D, w: number, h: number) {
     if (!this.scene || !this.at) return;
-    const { data, layers, all, trades, hot, plot, ink } = this.scene;
+    const { data, layers, all, trades, hot, plot, words, ink } = this.scene;
     const { chart, series } = this.at;
     const scale = chart.timeScale();
     const px = (t: number) => scale.timeToCoordinate(t as UTCTimestamp);
@@ -221,8 +223,10 @@ class Overlay implements ISeriesPrimitive<Time> {
     }
 
     if (layers.trades && trades?.sym === data.sym) {
-      const from = (price: number, base: number) => {
-        const p = (price / base - 1) * 100;
+      // Signed as the trade's own gain: a sale's target lies under its entry and is still a profit.
+      const from = (t: Trade, price: number) => {
+        if (words) return words.level(t, price);
+        const p = (price / t.p_in - 1) * 100 * t.side;
         return `${p > 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%`;
       };
       const st = trades.state;
@@ -256,14 +260,14 @@ class Overlay implements ISeriesPrimitive<Time> {
         }
         if (open) {
           level(t.p_in, a, "blue", t.side > 0 ? "Buy" : "Sell", [], true);
-          level(t.stop, a, "down", short ? "Stop" : `Stop ${from(t.stop, t.p_in)}`, [], true);
-          level(t.target, a, "up", short || t.target === null ? "Target" : `Target ${from(t.target, t.p_in)}`, [], true);
+          level(t.stop, a, "down", short ? "Stop" : `Stop ${from(t, t.stop)}`, [], true);
+          level(t.target, a, "up", short || t.target === null ? "Target" : `Target ${from(t, t.target)}`, [], true);
           continue;
         }
         const yX = t.p_out === undefined ? null : py(t.p_out);
         if (yX === null) continue;
         line(a, yE, b, yX, token, [3, 3], hot === t ? 2.2 : 1.4);
-        const text = `${t.side > 0 ? "" : "Short "}${won ? "+" : ""}${t.R}R${hot === t && t.pct !== undefined ? ` · ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}`;
+        const text = words ? `${t.side > 0 ? "Buy" : "Sell"} ${words.result(t)}` : `${t.side > 0 ? "" : "Short "}${won ? "+" : ""}${t.R}R${hot === t && t.pct !== undefined ? ` · ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}`;
         const tw = x.measureText(text).width + 10;
         const left = Math.max(2, Math.min(b - tw / 2, w - tw - 2));
         const top = Math.max(2, Math.min(h - TAG_H - 2, yX + (won === t.side > 0 ? -TAG_H - 14 : 14)));
@@ -314,7 +318,7 @@ export interface SmartChartProps extends Omit<Scene, "ink"> {
   goTo: Trade | null;
 }
 
-export function SmartChart({ data, layers, all, trades, hot, plot, sessions, live, goTo, studies, digits = 2 }: SmartChartProps) {
+export function SmartChart({ data, layers, all, trades, hot, plot, sessions, words, live, goTo, studies, digits = 2 }: SmartChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const ink = useInk();
   const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
@@ -397,7 +401,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, liv
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    a.overlay.show({ data, layers, all, trades, hot, plot, sessions, ink });
+    a.overlay.show({ data, layers, all, trades, hot, plot, sessions, words, ink });
     const read = data.read?.chart;
     a.vwap.setData(layers.vwap ? (read?.vwap ?? []).map((v) => ({ time: v.time as UTCTimestamp, value: v.value })) : []);
     const have = new Set(data.candles.map((c) => c.time));
@@ -410,7 +414,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, liv
           marks.push({ time: t.t_out as UTCTimestamp, position: long ? "aboveBar" : "belowBar", color: ink((t.R ?? 0) > 0 ? "up" : "down"), shape: "circle" });
       }
     a.marks.setMarkers(marks.sort((p, q) => Number(p.time) - Number(q.time)));
-  }, [data, layers, all, trades, hot, plot, sessions, ink]);
+  }, [data, layers, all, trades, hot, plot, sessions, words, ink]);
 
   useEffect(() => {
     if (!goTo) return;

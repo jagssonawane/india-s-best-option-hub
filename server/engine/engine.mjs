@@ -30,6 +30,7 @@ import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
 import { forexSession } from "./shared/forexHours.mjs";
 import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
+import { createPerformance } from "./performance.mjs";
 import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
 import { chartOf, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
 import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
@@ -106,6 +107,7 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
  * @param {(market: "fx"|"swing") => Promise<{busy?: boolean, checked?: number, setups?: Array<object>}>} [o.getIct] smart-money buy setups on the last closed candle
  * @param {() => Promise<{busy: boolean, problem: string|null, checked: number, ready: Array<object>}>} [o.getPlaybook] trade ideas of the forex playbook on the last closed 5-minute candle
+ * @param {(signals: Array<object>) => Promise<Record<string, object>>} [o.trackSignals] what became of sent forex and swing alerts
  * @param {ReturnType<import("./scanRecorder.mjs").createScanRecorder>|null} [o.recorder] daily record of the scans
  * @param {ReturnType<import("./candleSync.mjs").createCandleSync>|null} [o.candles] candles kept in the database; `getCandles` fills in for it
  * @param {(charts: Array<object>) => Promise<Uint8Array[]>} [o.drawCharts] one picture per chart of chartPicture.mjs
@@ -126,6 +128,7 @@ export function createEngine({
   getOptionDay = async () => null,
   getIct = null,
   getPlaybook = null,
+  trackSignals = null,
   readHoldings = async () => { throw new Error("The database is not set up."); },
   recorder = null,
   candles = null,
@@ -184,6 +187,7 @@ export function createEngine({
     stocks: { busy: false, slot: null, prev: null, checkedAt: null, error: null },
   };
   const gate = createNotifyGate();
+  const performance = createPerformance({ store, log, recorder, trackSignals, scanners: () => state.scanners, now, logger });
 
   const persist = () => {
     try {
@@ -935,6 +939,7 @@ export function createEngine({
       void playbookTick();
       void ictTick(); // the desk service may calculate for half a minute
       void recorder?.flush();
+      if (state.enabled) void performance.tick();
       if (runtime.running) {
         runtime.timer = setTimeout(loop, intervalMs);
         runtime.timer.unref?.();
@@ -1010,5 +1015,5 @@ export function createEngine({
   /** What the candle store keeps: the scanned stocks and the indices. */
   const candleSymbols = () => [...new Set([...INDEX_SYMBOLS, ...state.scanners.symbols])];
 
-  return { readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setSource, liveSource: () => state.liveSource, setTelegram, testTelegram, publish, ictTick, playbookTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
+  return { performanceTick: performance.tick, readPerformance: performance.read, readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setSource, liveSource: () => state.liveSource, setTelegram, testTelegram, publish, ictTick, playbookTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

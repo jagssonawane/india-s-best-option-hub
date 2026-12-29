@@ -16,7 +16,6 @@ NAMES = {"ob": "Order block", "fvg": "Fair value gap", "sweep": "Liquidity sweep
 LIFE = 120              # larger candles a level stays of use, and after which an open trade is closed
 WAIT = 2                # larger candles to wait for the confirmation after a touch
 SHOWN = 40              # signals of the page's list
-CHEAP = 0.1             # spread as a share of the risk: the one thing that told better past signals from worse ones
 _scan, _lock = {}, threading.Lock()
 
 
@@ -182,7 +181,7 @@ def _signal(sym, x, side, tf, t):
     stop = e - f["r"] if "r" in f else o["stop"]
     out = {"sym": sym, "digits": fx.digits(sym), "side": side, "status": {"PENDING": "SIGNAL"}.get(f["status"], f["status"]), "concepts": [NAMES[a] for a in kinds], "session": window,
            "at": int(x["t"][o["at"]]) + 300, "t_in": int(x["t"][f["in"]] if "in" in f else x["t"][o["at"]]), "p_in": p(e), "stop": p(stop), "tp1": p(e + (e - stop)), "target": p(o["tp2"]),
-           "rr": round(float((o["tp2"] - e) / (e - stop)), 1), "pips": round(float((e - stop) / fx.pip(sym)), 1), "cheap": bool(x["sp"][o["at"]] <= CHEAP * (e - stop)), "half": bool(f.get("half")), "R": round(float(f["R"]), 2) if "R" in f else None}
+           "rr": round(float((o["tp2"] - e) / (e - stop)), 1), "pips": round(float((e - stop) / fx.pip(sym)), 1), **play.direction(x, o["at"]), "half": bool(f.get("half")), "R": round(float(f["R"]), 2) if "R" in f else None}
     if f["status"] == "CLOSED":
         out.update(t_out=int(x["t"][f["out"]]), p_out=p(f["px"]), how=f["how"])
     return out
@@ -218,10 +217,10 @@ def _rows():
 
 
 def _sized(rows, tf):
-    """Gives a signal that can still be traded its strength, from the finished ones with a spread like its own, and its lots."""
+    """Gives a signal that can still be traded its strength, with the record of the finished ones of the same strength."""
     ts = [t for r in rows.values() for t in r[tf]["trades"]]
-    grade = {c: play.strength(record([t for t in ts if t["cheap"] == c])) for c in (True, False)}
-    return lambda t: t if t["status"] == "CLOSED" else {**t, "strength": grade[t["cheap"]], "lots": play.lots_for(t["sym"], abs(t["p_in"] - t["stop"]), grade[t["cheap"]]["risk"])}
+    past = {w: record([t for t in ts if play.word(t) == w]) for w in play.WORDS}
+    return lambda t: t if t["status"] == "CLOSED" else {**t, "strength": play.strength(t, past[play.word(t)]), "pip_usd": fx.pip_usd(t["sym"])}
 
 
 def board(tf):
@@ -229,7 +228,7 @@ def board(tf):
     sized, first = _sized(rows, tf), fx.favourites() or []
     trades = [sized(t) for r in rows.values() for t in r[tf]["trades"]]
     rank = {"SIGNAL": 0, "OPEN": 1, "CLOSED": 2}
-    return {"tf": tf, "confirm": TFS[tf][2], "busy": busy, "done": play.STATE["done"], "of": len(play.SYMS), "problem": play.STATE["problem"], "risk": play.RISK, "last": max((r["last"] for r in rows.values()), default=None),
+    return {"tf": tf, "confirm": TFS[tf][2], "busy": busy, "done": play.STATE["done"], "of": len(play.SYMS), "problem": play.STATE["problem"], "last": max((r["last"] for r in rows.values()), default=None),
             "from": min((int(t["at"]) for t in trades), default=None),
             "rows": [{"sym": s, "group": fx.BY_SYM[s]["group"], "digits": fx.digits(s), "price": r[tf]["read"]["price"], "bias": r[tf]["read"]["bias"], "event": r[tf]["event"], "zone": r[tf]["zone"],
                       "wait": r[tf]["wait"] if r[tf]["wait"] and r[tf]["wait"]["ends"] > time.time() else None,
@@ -242,4 +241,4 @@ def plot(sym, tf):
     _, rows = _rows()
     if sym not in rows:
         raise RuntimeError("The ICT tracker covers the 30 major, cross and metal pairs only" if sym not in play.SYMS else "No 5-minute candles of this pair yet")
-    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "read": rows[sym][tf]["read"], "trades": [*map(_sized(rows, tf), rows[sym][tf]["trades"])]}
+    return {"sym": sym, "tf": tf, "last": rows[sym]["last"], "h1": rows[sym]["60m"]["read"]["bias"], "h4": rows[sym]["4h"]["read"]["bias"], "read": rows[sym][tf]["read"], "trades": [*map(_sized(rows, tf), rows[sym][tf]["trades"])]}

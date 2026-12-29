@@ -6,7 +6,6 @@ import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { heat, scaleOf } from "@/components/desk/heat";
-import { RiskField, useRisk } from "@/components/desk/PairPerformance";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { num, rupees, toneOf } from "@/components/stockScan/format";
 import { Disclaimer, Stat } from "@/components/stockScan/parts";
@@ -20,6 +19,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { reportBacktest } from "@/lib/alerts/serverEngine";
 import { useDesk, type FxTf, type RuleBacktest, type RuleMarket, type StrategyBook } from "@/lib/desk/api";
+import { DEFAULT_LOTS, dollars } from "@/lib/desk/lots";
 import { formatDateIST } from "@/lib/options";
 import { cn } from "@/lib/utils";
 
@@ -29,9 +29,45 @@ const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
 type Side = "both" | "buy" | "sell";
 type Checks = "full" | "trend";
 type Run = { market: RuleMarket; strat: string; tf?: FxTf; checks?: Checks; sym?: string; rr?: string; hold?: string; side?: Side; lots?: string; spread?: string; sl?: string; tp?: string };
-const dollars = (v: number) => `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Empty, or a number in range with at most two decimals, which is what the service takes. */
 const fits = (v: string, min: number, max: number, empty = true) => (v === "" ? empty : Number(v) >= min && Number(v) <= max && /^\d+(\.\d{1,2})?$/.test(v));
+
+const KEY = "mc_fx_risk_v1";
+const DEFAULT = 1000;
+const startRisk = () => {
+  try {
+    const v = Number(localStorage.getItem(KEY));
+    return v > 0 ? v : DEFAULT;
+  } catch {
+    return DEFAULT;
+  }
+};
+/** Risk per trade in rupees, remembered. */
+function useRisk() {
+  const [risk, setRisk] = useState(startRisk);
+  return [
+    risk,
+    (v: number) => {
+      setRisk(v);
+      try {
+        if (v > 0) localStorage.setItem(KEY, String(v));
+      } catch {
+        /* blocked storage */
+      }
+    },
+  ] as const;
+}
+function RiskField({ risk, onChange }: { risk: number; onChange: (v: number) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <Label htmlFor={id} className="whitespace-nowrap text-body-sm">
+        Risk per trade ₹
+      </Label>
+      <Input id={id} type="number" min={1} step={100} inputMode="numeric" className="h-8 w-28" value={risk || ""} onChange={(e) => onChange(Math.max(0, Number(e.target.value)))} />
+    </div>
+  );
+}
 
 export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; modeSwitch: ReactNode }) {
   const uid = useId();
@@ -43,7 +79,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
   const [tf, setTf] = useState<FxTf>("60m");
   const [sym, setSym] = useState(market === "fx" ? "EURUSD" : "");
   const [side, setSide] = useState<Side>("both");
-  const [lots, setLots] = useState("0.1");
+  const [lots, setLots] = useState(String(DEFAULT_LOTS));
   const [spread, setSpread] = useState("");
   const [sl, setSl] = useState("");
   const [tp, setTp] = useState("");
@@ -185,7 +221,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                   <div className="grid grid-cols-2 gap-2">
                     {(
                       [
-                        ["lots", "Lots", lots, setLots, 0.01, 100, "0.1"],
+                        ["lots", "Lots", lots, setLots, 0.01, 100, "0.01"],
                         ["spread", "Spread, pips", spread, setSpread, 0, 500, "As recorded"],
                         ["sl", "Stop, pips", sl, setSl, 1, 20000, "The strategy's"],
                         ["tp", "Target, pips", tp, setTp, 1, 20000, "From the stop"],

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { pct } from "@/components/stockScan/format";
+import { num, pct } from "@/components/stockScan/format";
 import { Levels } from "@/components/swing/ChartPanels";
 import { SmartChart, type Layer, type Layers } from "@/components/swing/SmartChart";
+import { TradeMoney } from "@/components/desk/SizeCells";
 import { PairPerformance } from "@/components/desk/PairPerformance";
 import { LabState } from "@/components/swing/parts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useDesk, type FxChartTf, type FxTrades } from "@/lib/desk/api";
+import { dollars, pipText, tradeWords, useLots } from "@/lib/desk/lots";
 import { CHART_TFS, OLD, clock, useFxChart, when } from "./useFxChart";
 import type { LabChart, Trade, TradesAnswer } from "@/lib/swing/api";
 import { hasSessions, sessionHours, sessionSpans, useSessions } from "@/lib/desk/sessions";
@@ -58,6 +60,12 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
   const sessions = useMemo(() => (sessionsOn && d && hasSessions(d.tf) ? sessionSpans(d.candles) : undefined), [sessionsOn, d]);
   const trades = strat && tf !== "1d" ? t.data : undefined;
   const s = trades?.summary;
+  const cash = trades?.cash;
+  const lots = useLots();
+  const pip = d?.pip;
+  const pipUsd = d?.pip_usd ?? null;
+  const words = useMemo(() => (pip ? tradeWords({ pip, pip_usd: pipUsd }, lots) : undefined), [pip, pipUsd, lots]);
+  const live = trades?.trades.filter((x) => x.status !== "CLOSED") ?? [];
   const first = d?.candles[0]?.time ?? 0;
   return (
     <Dialog open={!!open} onOpenChange={(o) => !o && onClose()}>
@@ -136,20 +144,29 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
             <div style={{ minWidth: 0 }}>
               <div className="mcw">
                 {d ? (
-                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} sessions={sessions} />
+                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} sessions={sessions} words={words} />
                 ) : (
                   <div className="wait">
                     <LabState label="Chart" error={q.error} loading={q.isPending} onRetry={() => void q.refetch()} />
                   </div>
                 )}
               </div>
+              {d && live.length ? (
+                <ul className="mt-2 text-body-sm" aria-label="Running trades">
+                  {live.map((x) => (
+                    <li key={`${x.t_in}-${x.side}`}>
+                      <b className={x.side > 0 ? "up" : "down"}>{x.side > 0 ? "Buy" : "Sell"}</b> {x.p_in.toFixed(d.digits)} · <TradeMoney t={x} v={d} digits={d.digits} />
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <div>
               {strat && tf !== "1d" ? (
                 <div className="tpanel">
                   <div className="tt">
                     <span>{strat}</span>
-                    <span>after spread</span>
+                    <span>{num(lots)} lots, after spread</span>
                   </div>
                   {s ? (
                     <div className="ts">
@@ -157,10 +174,10 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
                         [
                           ["Trades", String(s.n)],
                           ["Win rate", s.win === null ? "–" : `${s.win}%`],
-                          ["Total", `${s.totR}R`],
-                          ["Average", s.avgR === null ? "–" : `${s.avgR}R`],
-                          ["Profit factor", s.pf === null ? "–" : String(s.pf)],
-                          ["Worst fall", s.dd === null ? "–" : `${s.dd}R`],
+                          ["Total", cash ? dollars(cash.net * lots) : "–"],
+                          ["Average", cash && s.n ? dollars((cash.net * lots) / s.n) : "–"],
+                          ["Profit factor", cash?.pf == null ? "–" : String(cash.pf)],
+                          ["Worst fall", cash ? dollars(-cash.dd * lots) : "–"],
                         ] as const
                       ).map(([k, v]) => (
                         <div key={k}>
@@ -178,7 +195,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
                         <span>
                           {when(x.t_in)} <b className={x.side > 0 ? "up" : "down"}>{x.side > 0 ? "Buy" : "Sell"}</b>
                         </span>
-                        <span>{x.status === "CLOSED" ? <b className={(x.R ?? 0) > 0 ? "up" : "down"}>{x.R}R</b> : <b>{x.status === "SIGNAL" ? "New signal" : "Open"}</b>}</span>
+                        <span>{x.status === "CLOSED" ? <b className={(x.R ?? 0) > 0 ? "up" : "down"} title={x.pips === undefined ? undefined : pipText(x.pips)}>{dollars((x.usd ?? 0) * lots)}</b> : <b>{x.status === "SIGNAL" ? "New signal" : "Open"}</b>}</span>
                       </button>
                     ))}
                   </div>

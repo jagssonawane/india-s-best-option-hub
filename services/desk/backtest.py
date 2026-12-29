@@ -29,16 +29,17 @@ def shown(t, dg):
 
 
 def performance(sym, tf):
-    """Every strategy on one pair, best total first, and the newest signals of them all."""
+    """Every strategy on one pair, best total first, and the newest signals of them all. Dollars are for one lot."""
     x = fx.frames(sym, tf)
     if x is None:
         raise RuntimeError(f"No candles of {sym} yet")
     dg, out, last = fx.digits(sym), [], []
     for name in rules.strategies("fx"):
-        ts = fx.trades(*x, name, fx.point_of(sym))
-        out.append({"strat": name, "summary": fx.summary(ts), "curve": [v for _, v in curve(ts)]})
+        ts = in_money([{**t, "sym": sym} for t in fx.trades(*x, name, fx.point_of(sym))], 1)
+        done = [t for t in ts if t["status"] == "CLOSED"]
+        out.append({"strat": name, "summary": fx.summary(ts), "usd": round(sum(t["usd"] for t in done), 2), "pips": round(sum(t["pips"] for t in done), 1), "curve": [v for _, v in curve(ts, "usd")]})
         last += [{**shown(t, dg), "strat": name} for t in ts[-3:]]
-    out.sort(key=lambda r: -r["summary"]["totR"])
+    out.sort(key=lambda r: -r["usd"])
     return {"sym": sym, "tf": tf, "digits": dg, "from": int(x[0].index[0].timestamp()), "strategies": out, "signals": sorted(last, key=lambda t: -t["t_in"])[:15], "rules": {"target_r": fx.TARGET_R, "hold": fx.HOLD}}
 
 
@@ -100,7 +101,7 @@ def shares():
     return sorted(p.stem for p in (screen.B.ROOT / "1d").glob("*.pkl") if p.stem not in S.SKIP)
 
 
-def run(market, strat, tf, sym, rr, hold, only=0, lots=0.1, spread=None, sl=None, tp=None, full=True):
+def run(market, strat, tf, sym, rr, hold, only=0, lots=0.01, spread=None, sl=None, tp=None, full=True):
     """The playbook's setups bring their own candles, stop and exits; `full` is their whole checklist."""
     ours = market == "fx" and strat in play.NAMES
     if not ours and strat not in rules.strategies(market):

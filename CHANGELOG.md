@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: forex in dollars and pips
+
+- Forex ICT tracker: "Strategy performance" of the chosen pair under the chart. Picking a strategy draws its trades in place of the ICT signals.
+- Forex money is in dollars everywhere, for a lot size that starts at 0.01 and is remembered ("Lots"). It replaces "Risk per trade ₹". The
+  backtester starts with 0.01 lots too.
+- Forex charts write a trade's target, stop and result as its own gain or loss, in the pair's pips and dollars. A sale's target used to
+  read "-4.0%", the fall of the price, though that is its profit.
+- Strength of a forex signal now follows the 1-hour and 4-hour direction, on the pages and on Telegram. It no longer changes the lots.
+  It has not told better past signals from worse ones: see `docs/SCORING.md`.
+
+## Unreleased: how the alerts ended
+
+- Alerts, Performance: every trade alert (forex ICT/SMC, forex playbook, swing stocks, R1 to R3, Fire and Forget) as active, target,
+  stop or closed, with its result in R, by day and by alert type. Checked every 15 minutes, filled from the log of the last 30 days
+  and then kept for a year.
+
 ## Unreleased: alerts on the pages, favourites only, pictures from Docker
 
 - "Alerts sent" on the forex pages, Smart money, the strategy screener and the NK F&O Screener, and all of them under Alerts, Sent: what

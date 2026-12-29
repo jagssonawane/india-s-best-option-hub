@@ -4,6 +4,7 @@ import { ScrollRegion } from "@/components/ScrollRegion";
 import { FX_TFS, FxChartDialog, type FxOpen } from "@/components/desk/FxChartDialog";
 import { FxMarketPanels } from "@/components/desk/FxMarket";
 import { FxSync } from "@/components/desk/FxParts";
+import { LotsField } from "@/components/desk/SizeCells";
 import { FavStar, FxPick, NO_FILTER, matches, useFavourites } from "@/components/desk/FxPick";
 import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { IctSetups } from "@/components/desk/IctSetups";
@@ -16,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Chip } from "@/components/ui/chip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { dollars, pipText, pipsAt, usdOf, useLots } from "@/lib/desk/lots";
 import { useDesk, type FxRow, type FxScreen, type FxSetup, type FxTf } from "@/lib/desk/api";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +42,18 @@ export default function ForexScreener() {
   const fired = [...new Set(all.map((r) => r.strat))].sort();
   const good = all.filter((r) => (r.past.avgR ?? 0) > 0).length;
   const head = { sort, onSort: setSort };
+  const lots = useLots();
+  /** What the signal loses at its stop or gains at its target. */
+  const worth = (r: Row, price: number) => {
+    const pips = pipsAt(r, price, r.pair.pip);
+    const usd = usdOf(pips, r.pair.pip_usd, lots);
+    return (
+      <span className="block text-body-sm text-muted-foreground">
+        {pipText(pips)}
+        {usd === null ? "" : `, ${dollars(usd)}`}
+      </span>
+    );
+  };
   const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
   return (
     <div className="space-y-3 pb-4">
@@ -76,8 +90,9 @@ export default function ForexScreener() {
               />
             }
           >
-            <div className="mb-2">
+            <div className="mb-2 flex flex-wrap items-center gap-3">
               <FxPick value={filter} onChange={setFilter} />
+              <LotsField />
             </div>
             <div className="mb-2 flex flex-wrap gap-1.5">
               {fired.map((s) => (
@@ -142,8 +157,14 @@ export default function ForexScreener() {
                         <TableCell className="whitespace-nowrap px-3 text-body-sm">{r.strat}</TableCell>
                         <TableCell className="whitespace-nowrap px-3 text-body-sm">{r.ago === 0 ? "last candle" : `${r.ago} candle${r.ago > 1 ? "s" : ""} ago`}</TableCell>
                         <TableCell className={cell}>{r.p_in.toFixed(r.pair.digits)}</TableCell>
-                        <TableCell className={cn(cell, "text-bearish")}>{r.stop.toFixed(r.pair.digits)}</TableCell>
-                        <TableCell className={cn(cell, "text-bullish")}>{r.target.toFixed(r.pair.digits)}</TableCell>
+                        <TableCell className={cn(cell, "text-bearish")}>
+                          {r.stop.toFixed(r.pair.digits)}
+                          {worth(r, r.stop)}
+                        </TableCell>
+                        <TableCell className={cn(cell, "text-bullish")}>
+                          {r.target.toFixed(r.pair.digits)}
+                          {worth(r, r.target)}
+                        </TableCell>
                         <TableCell className={cell}>{num(r.cost_r)}R</TableCell>
                         <TableCell className={cell}>{r.past.n}</TableCell>
                         <TableCell className={cell}>{r.past.win === null ? <span className="font-sans text-body-sm text-muted-foreground">too few</span> : `${num(r.past.win, 0)}%`}</TableCell>

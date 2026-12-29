@@ -108,7 +108,7 @@ describe("ICT/SMC buy alerts", () => {
 describe("forex playbook", () => {
   it("sends each new idea once, with its stop, exits and size, and says why it could not look", async () => {
     const x = setup();
-    const idea = (sym, age, o) => ({ sym, strat: "Unicorn", side: 1, at: OPEN / 1000 - age, order: "limit", entry: 1.1, stop: 1.099, tp1: 1.101, tp2: 1.103, rr: 3, pips: 10, lots: 0.5, strength: { word: "Medium", risk: 50 }, ends: OPEN / 1000 + 3600, why: "gap in a breaker", digits: 5, past: { n: 35, win: 37.1, avgR: 0.27 }, news: null, ...o });
+    const idea = (sym, age, o) => ({ sym, strat: "Unicorn", side: 1, at: OPEN / 1000 - age, order: "limit", entry: 1.1, stop: 1.099, tp1: 1.101, tp2: 1.103, rr: 3, pips: 10, pip_usd: 10, strength: { word: "Medium", h1: 1, h4: -1 }, ends: OPEN / 1000 + 3600, why: "gap in a breaker", digits: 5, past: { n: 35, win: 37.1, avgR: 0.27 }, news: null, ...o });
     let answer = { busy: true, ready: [idea("XAUUSD", 300)] };
     let calls = 0;
     const make = () => createEngine({ store: x.store, log: createTriggerLog(x.store.logDir, { now: () => x.clock.t }), getChain: async () => null, marketFromChain, quoteFromChain: contractQuote, fetchImpl: x.fetchImpl, now: () => x.clock.t, getPlaybook: async () => (calls++, answer) });
@@ -120,7 +120,7 @@ describe("forex playbook", () => {
     await engine.playbookTick(); // the same candle again, now that the copy is done
     expect(x.sent).toHaveLength(1);
     const { text } = x.sent[0].body;
-    for (const part of ["EURUSD buy, Unicorn", "Buy limit 1.10000, cancel at", "Stop 1.09900 (10 pips)", "Half out at 1.10100, the rest at 1.10300 (3R)", "Medium signal: 0.50 lots risk $50", "35 past trades, 37.1% won, average +0.27R", "Stand aside: US news at"]) expect(text).toContain(part);
+    for (const part of ["EURUSD buy, Unicorn", "Buy limit 1.10000, cancel at", "Stop 1.09900 (10 pips)", "Half out at 1.10100, the rest at 1.10300 (3R)", "Medium signal: 1H up, 4H down. 0.01 lots risk $1.00", "35 past trades, 37.1% won, average +0.27R", "Stand aside: US news at"]) expect(text).toContain(part);
     expect((await engine.playbookTick()).ran).toBe(false); // one look per candle
     x.clock.t += 5 * 60_000;
     await engine.playbookTick();

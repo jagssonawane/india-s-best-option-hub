@@ -495,3 +495,34 @@ export function engineUnavailableText(a: EngineAvailability): string | null {
       return null;
   }
 }
+
+export type AlertTradeKind = "ict_fx" | "playbook" | "ict_swing" | "r1r3" | "fire";
+/** One trade an alert told about (server/engine/performance.mjs). */
+export interface AlertTrade {
+  id: string;
+  kind: AlertTradeKind;
+  symbol: string;
+  strat: string | null;
+  side: 1 | -1;
+  /** When it was sent, ms. */
+  ts: number;
+  entry: number;
+  stop: number | null;
+  target: number;
+  digits: number;
+  /** The first price after the message, when it is known to differ from the entry. */
+  fill: number | null;
+  status: "active" | "waiting" | "target" | "stop" | "closed" | "missed" | "cancelled" | "unknown";
+  r: number | null;
+  exit: number | null;
+  /** Start of the candle it ended in, seconds. */
+  endedAt: number | null;
+  note: string;
+}
+
+/** Every trade alert of the last `days`, newest first, and how it ended. Throws a readable reason. */
+export async function fetchAlertPerformance(days: number): Promise<{ rows: AlertTrade[]; at: number | null; error: string | null }> {
+  const r = await call<{ rows: AlertTrade[]; at: number | null; error: string | null }>(`performance?days=${days}`);
+  if (!r.ok || !r.data) throw new Error(r.reason ?? "The proxy did not send the results.");
+  return r.data;
+}

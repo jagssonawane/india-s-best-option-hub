@@ -6,6 +6,7 @@
  *   GET  log?since=&limit=      trigger log page (seq cursor, oldest first)
  *            &newest=1&types=a,b&updates=0   the last ones, of these message types, without the regular scanner updates
  *   GET  records?scanner=&level=&require=&from=&to=   daily record of the NK F&O Screener
+ *   GET  performance?days=30    every trade alert that was sent, its state and its result in R (performance.mjs)
  *   GET  candles?symbols=A,B&interval=D|5|15&from=&to=   stored candles by columns
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
  *   POST paper                  { active, slippagePct, positions, orders, ackFillIds }
@@ -24,12 +25,13 @@
  */
 import { EngineInputError } from "./rules.mjs";
 import { parseHoldingsQuery } from "./holdings.mjs";
+import { KEEP_DAYS } from "./performance.mjs";
 import { SYMBOL_RE } from "./candleStore.mjs";
 import { MAX_RECORD_DAYS, isDay, parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
 export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings", "source"]);
-export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles"]);
+export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles", "performance"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
 const fail = (status, code, reason, now) => ({ status, body: { data: null, code, meta: { source: "engine", asOf: now, stale: true, reason } } });
@@ -70,6 +72,11 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
       }
       case "records":
         return ok(await engine.readRecords(parseRecordQuery(params)), now);
+      case "performance": {
+        const days = Number(params.get("days") ?? 30);
+        if (!Number.isInteger(days) || days < 1 || days > KEEP_DAYS) throw new EngineInputError(`days must be 1 to ${KEEP_DAYS}`);
+        return ok(engine.readPerformance(days), now);
+      }
       case "candles": {
         const q = parseCandleQuery(params);
         try {

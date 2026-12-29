@@ -74,11 +74,11 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | ↳ Index journal `/swing-lab/index-journal` | Paper trades of the intraday index system | `lab/journal` |
 | Strategy screener `/strategy-screener` | Stocks where a swing strategy fired, risk against past record, company figures, AI scan and AI review | `/api/desk/screen`, `company`, `ai/scan`, `ai/review` |
 | Sector performance `/sector-performance` | Sectors and industries over 9 periods, own returns or against NIFTY, by market value or equal weight, with their companies | `/api/desk/sectors` |
-| Forex pairs `/forex` | Currency strength; 57 pairs with search, favourites, trend, range, spread; smart-money chart with every strategy's performance in rupees | `/api/desk/fx/screen`, `fx/chart`, `fx/pair`, `fx/bridge`, `fx/sync` |
+| Forex pairs `/forex` | Currency strength; 57 pairs with search, favourites, trend, range, spread; smart-money chart with every strategy's performance in dollars and pips for the chosen lots | `/api/desk/fx/screen`, `fx/chart`, `fx/pair`, `fx/bridge`, `fx/sync` |
 | Forex screener `/forex-screener` | Strength meter, top gainers and losers, currency heatmap, strategy signals on 15m, 1H and 4H candles, ICT/SMC buy setups | `/api/desk/fx/market`, `fx/screen`, `fx/trades`, `ict` |
 | Forex smart money `/forex-smart-money` | The Smart money stage for 57 pairs since 17:00 New York: move, tick volume, structure, order blocks, currency strength, spread | `/api/desk/fx/stage` (`services/desk/stage.py`) |
-| Forex playbook `/forex-playbook` | Eight ICT and SMC setups on 30 pairs after each 5-minute candle: entry, stop, two exits, lots for $100, patterns still forming, and each setup's past record; Telegram alerts | `/api/desk/playbook`, `playbook/table` (`services/market-lab/lab/playbook.py`, `services/desk/play.py`) |
-| Forex ICT tracker `/forex-ict` | ICT and SMC levels of the 1-hour, 4-hour or daily chart on 30 pairs, fixed on any candle length; signals confirmed on a smaller candle, followed live, with their past record | `/api/desk/fx/htf`, `fx/htf/plot` (`services/desk/htf.py`), `fx/chart`, `fx/live` |
+| Forex playbook `/forex-playbook` | Eight ICT and SMC setups on 30 pairs after each 5-minute candle: entry, stop, two exits, 1H and 4H direction, dollars for the chosen lots, patterns still forming, and each setup's past record; Telegram alerts | `/api/desk/playbook`, `playbook/table` (`services/market-lab/lab/playbook.py`, `services/desk/play.py`) |
+| Forex ICT tracker `/forex-ict` | ICT and SMC levels of the 1-hour, 4-hour or daily chart on 30 pairs, fixed on any candle length; signals confirmed on a smaller candle, followed live, with their past record; every strategy's performance on the chosen pair | `/api/desk/fx/htf`, `fx/htf/plot` (`services/desk/htf.py`), `fx/chart`, `fx/live` |
 | Forex backtester `/forex-backtest` | One strategy on saved candles with lots, spread, stop and target in pips, buy, sell or both; dollars and pips | `/api/desk/backtest` |
 | Forex calendar `/forex-calendar` | Major and medium events of the week in IST | `/api/x/forex-calendar` |
 | Strategies `/strategies` | The rules of every strategy; create your own | `/api/desk/strategies` |
@@ -128,7 +128,7 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | Portfolio `/portfolio` | Several share portfolios: holdings, tax term, capital gains tax, harvesting, alerts | `lib/portfolio`, `components/portfolio`, `server/engine/holdings.mjs`, `stockAlerts.mjs` | Imported files, broker holdings and trades, company tables; kept in the browser (`mc_portfolios_v1`) |
 | Portfolio reports `/portfolio-reports` | Eight standard tables with CSV | `lib/portfolio/reports.ts` | Portfolio |
 | Stock journal `/stock-journal` | Notes, rules and mistakes of share trades and their results | `lib/portfolio/journal.ts` | Portfolio; notes in the browser (`mc_stock_journal_v1`) |
-| Alerts `/alerts` | Price, IV, PCR and OI alerts; notification hub for every Telegram and webhook message; Sent: the messages of the last 30 days, each pair or stock opening its chart (also on the forex, swing and NK pages) | `lib/alerts`, `server/engine` | Chain, Ban list, `/api/x/oi-spurts`, engine |
+| Alerts `/alerts` | Price, IV, PCR and OI alerts; notification hub for every Telegram and webhook message; Sent: the messages of the last 30 days, each pair or stock opening its chart (also on the forex, swing and NK pages); Performance: how each trade alert ended, in R, kept for a year (`server/engine/performance.mjs`, `services/desk/track.py`) | `lib/alerts`, `server/engine` | Chain, Ban list, `/api/x/oi-spurts`, engine |
 
 ### Learn and settings
 

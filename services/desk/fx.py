@@ -73,6 +73,14 @@ def contract(sym):
     return m.get("contract") or {"XAU": 100, "XAG": 5000}.get(BY_SYM[sym]["base"], 100_000)
 
 
+def pip_usd(sym):
+    """Dollars one pip is worth on one lot, at the newest rate. None while the candles of that rate are missing."""
+    try:
+        return round(pip(sym) * contract(sym) * usd_rate(sym)(time.time()), 4)
+    except RuntimeError:
+        return None
+
+
 def usd_rate(sym):
     """fn(time) -> dollars for one unit of the pair's second currency, from that day's close."""
     q = BY_SYM[sym]["quote"]
@@ -201,7 +209,7 @@ def scan_pair(args):
                          "cost_r": round(live["cost_r"], 2), "past": summary(ts)})
     p = BY_SYM[sym]
     back = lambda k: round(float((day[-1] / day[-1 - k] - 1) * 100), 2) if len(day) > k else None
-    return {"sym": sym, "base": p["base"], "quote": p["quote"], "group": p["group"], "digits": dg, "price": round(float(day[-1]), dg), "d1": back(1), "w1": back(5), "m1": back(21),
+    return {"sym": sym, "base": p["base"], "quote": p["quote"], "group": p["group"], "digits": dg, "pip": pip(sym), "pip_usd": pip_usd(sym), "price": round(float(day[-1]), dg), "d1": back(1), "w1": back(5), "m1": back(21),
             "trend": 1 if f["dup"][i] else -1 if fm["dup"][i] else 0, "rsi": round(float(f["rsi"][i]), 1), "adx": round(float(f["adx"][i]), 1),
             "range_pct": round(float(f["datr_pct"][i]), 2) if np.isfinite(f["datr_pct"][i]) else None, "spread_pct": round(float(d["spread"].iloc[-1] * point_of(sym) / c[i] * 100), 4),
             "spark": [round(float(v), dg) for v in day[-60:]], "last": int(d.index[-1].timestamp()), "signals": sorted(sigs, key=lambda s: -(s["past"]["avgR"] if s["past"]["avgR"] is not None else -9))}
@@ -269,12 +277,13 @@ def chart(sym, tf):
         for x in ("or_hi", "or_lo"):
             rd["liquidity"].pop(x, None)             # the first 15 minutes of an Indian session
     day = daily["close"]
-    return {"sym": sym, "tf": tf, "digits": dg, "ltp": float(d["close"].iloc[-1]), "prev": float(day.iloc[-2]), "meta": {**info(meta()), "asOf": copied, "reason": problem},
+    return {"sym": sym, "tf": tf, "digits": dg, "pip": pip(sym), "pip_usd": pip_usd(sym), "ltp": float(d["close"].iloc[-1]), "prev": float(day.iloc[-2]), "meta": {**info(meta()), "asOf": copied, "reason": problem},
             "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume} for t, r in zip(d.index, d.itertuples())], "read": rd}
 
 
 def pair_trades(sym, tf, strat):
-    import play                                 # it needs this module first
+    import backtest                             # both need this module first
+    import play
     dg = digits(sym)
     if strat in play.NAMES:                     # they always read 5-minute candles, whatever the chart shows
         play.need(sym)
@@ -284,8 +293,9 @@ def pair_trades(sym, tf, strat):
         if x is None or strat not in rules.strategies("fx"):
             raise RuntimeError(f"No candles of {sym} yet" if x is None else "Unknown strategy")
         ts, start = trades(*x, strat, point_of(sym)), int(x[0].index[0].timestamp())
-    show = [{**{k: v for k, v in t.items() if k not in ("i", "cost_r")}, **{k: round(t[k], dg) for k in ("p_in", "stop", "target", "p_out") if k in t}, **({"R": round(t["R"], 2)} if "R" in t else {})} for t in ts]
-    return {"sym": sym, "tf": tf, "strat": strat, "trades": show, "summary": summary(ts), "from": start}
+    ts = backtest.in_money([{**t, "sym": sym} for t in ts], 1)
+    done = sorted((t for t in ts if t["status"] == "CLOSED"), key=lambda t: t["t_out"])
+    return {"sym": sym, "tf": tf, "strat": strat, "trades": [backtest.shown(t, dg) for t in ts], "summary": summary(ts), "cash": backtest.cash(done) if done else None, "from": start}
 
 
 # ── the bridge ──
