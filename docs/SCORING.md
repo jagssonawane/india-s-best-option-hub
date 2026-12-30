@@ -246,6 +246,17 @@ Optimizer and Trade ideas rank a list against itself. A score of 0.7 on one day 
 stocks up to ±25, the same for F&O stocks up to ±15, VIX from +10 (under 12) to −15 (over 25). The weights are a rule of
 thumb and were not tested.
 
+### Paper trades in options of the NK F&O Screener
+
+`server/engine/optionTrades.mjs`. Every new signal of the background scan, at most 20 minutes old, buys one lot on paper:
+
+- **Option:** a call for R1 to R3, a put for Fire and Forget. Nearest expiry after today; of the three strikes nearest to the price the first that
+  traded today with a bid and ask within 2%. None for a stock in the F&O ban.
+- **Price:** in at the ask, out at the bid, net of charges. One lot, by NSE's lot-size file.
+- **Out:** the middle of bid and ask is 5% under the price paid, or the screener ends the signal, or 15:15. Prices are read once a minute with one request
+  for all open trades, so the loss can be larger than 5%. One lot cannot be halved, so nothing is booked early at R3.
+- **No live price:** the signal is listed as not traded. A trade without a price until 15:30 has no result and is not counted.
+
 ### NK F&O Screener, strategy screener, playbook
 
 No score. They are rules that are met or not; judge them by their backtest.

@@ -314,6 +314,23 @@ describe("scanner alerts", () => {
     expect(make().status().scanners).toMatchObject({ r1r3: true, symbols: 1 });
   });
 
+  it("trades a signal on paper: one lot of the nearest option, with no message of its own", async () => {
+    const quote = (v) => ({ bidPrice: v, askPrice: v, ltp: v, volume: 5 });
+    const { engine, sent } = scanSetup({
+      getChain: async () => ({ spot: 124, stale: false, chain: [120, 125].map((strikePrice) => ({ strikePrice, ce: quote(4), pe: quote(3) })) }),
+      getOptionDay: async () => [{ expiry: "2026-12-29", strike: 125, type: "CE" }],
+      getLotSize: async () => 500,
+    });
+    engine.setScanners(BODY);
+    await engine.scanTick();
+    const get = () => handleEngineRoute(engine, { method: "GET", route: "option-trades", params: new URLSearchParams("days=7") });
+    await vi.waitFor(async () => expect((await get()).body.data.rows).toMatchObject([{ symbol: "AAA", type: "CE", strike: 125, lot: 500, entry: 4, stop: 3.8, status: "open" }]));
+    expect(titles(sent).filter((t) => /paper/i.test(t))).toEqual([]);
+    const post = (body) => handleEngineRoute(engine, { method: "POST", route: "option-trades", params: new URLSearchParams(), body });
+    expect((await post({ on: false })).body.data.on).toBe(false);
+    expect((await post({})).status).toBe(400);
+  });
+
   it("does not send signals that are already old when it starts", async () => {
     const { engine, sent, clock } = scanSetup();
     clock.t = (t0 + 90 * 60) * 1000;

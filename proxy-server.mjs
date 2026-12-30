@@ -81,7 +81,7 @@ import { NSE_HOLIDAYS } from "./server/engine/shared/holidays.mjs";
 import { fetchOptionChain as kiteOptionChain, fetchOptionChains as kiteOptionChains } from "./server/brokers/zerodha.mjs";
 import { KITE_CLI, kiteCliUrl } from "./server/brokers/zerodhaClient.mjs";
 import { quoteByKeys as kiteQuotes } from "./server/brokers/zerodhaData.mjs";
-import { optionStocks as kiteOptionStocks } from "./server/brokers/zerodhaInstruments.mjs";
+import { getOptionRows as kiteOptionRows, optionStocks as kiteOptionStocks } from "./server/brokers/zerodhaInstruments.mjs";
 import { contractQuote, marketFromChain } from "./server/engine/market.mjs";
 import { ENGINE_BODY_LIMIT, ENGINE_POST_ROUTES, handleEngineRoute } from "./server/engine/routes.mjs";
 import {
@@ -4662,9 +4662,12 @@ async function engineKiteChain(symbol, expiry, creds) {
   return chain.length ? { symbol, expiry, spot: data.last_price, chain, ts: Date.now(), source: "zerodha", stale: false } : null;
 }
 
+/** Zerodha when it comes first for the engine, else null. */
+const engineKite = () => (engineInstance?.liveSource() === "dhan" && engineChainCreds() ? null : engineKiteCreds());
+
 /** Nearest (or the named) expiry chain for the engine: Zerodha, then chainMulti's caches and queues. */
 async function engineChain(symbol, expiry) {
-  const kite = expiry && !(engineInstance?.liveSource() === "dhan" && engineChainCreds()) ? engineKiteCreds() : null;
+  const kite = expiry ? engineKite() : null;
   if (kite) {
     const c = await engineKiteChain(symbol, expiry, kite).catch((e) => {
       if (e?.code === "UPSTREAM_AUTH" && kite !== KITE_CLI) kiteRefused = kite.accessToken;
@@ -4687,6 +4690,35 @@ async function engineChain(symbol, expiry) {
   const e = res.data.expiries.find((x) => x.expiry === exp);
   if (!e || !e.chain.length) return null;
   return { symbol, expiry: exp, spot: res.data.spot, chain: e.chain, ts: Date.now(), source: res.source, stale: !!res.meta?.staleExpiries?.includes(exp) };
+}
+
+/** Live quotes of single contracts, null where there is none: one Zerodha request for all, else each stock's chain. */
+async function engineOptionQuotes(contracts) {
+  const kite = engineKite();
+  if (kite) {
+    try {
+      const keys = await Promise.all(contracts.map(async (c) => {
+        const row = (await kiteOptionRows(kite, c.symbol).catch(() => [])).find((r) => r.expiry === c.expiry && Number(r.strike) === c.strike && r.instrument_type === c.type);
+        return row ? `NFO:${row.tradingsymbol}` : null;
+      }));
+      const known = keys.filter(Boolean);
+      const got = known.length ? await queues.kite.schedule(() => kiteQuotes(kite, known)) : {};
+      return keys.map((k) => (k && got[k] ? { ltp: toNum(got[k].last_price), bid: toNum(got[k].depth?.buy?.[0]?.price), ask: toNum(got[k].depth?.sell?.[0]?.price) } : null));
+    } catch (e) {
+      markKiteFailure(e, kite === KITE_CLI ? "kitecli" : "zerodha"); // the chains below
+    }
+  }
+  return Promise.all(contracts.map(async (c) => {
+    const x = await engineChain(c.symbol, c.expiry).catch(() => null);
+    return x && !x.stale ? contractQuote(x.chain, c.strike, c.type, x.source, (id) => freshTick(`NSE_FNO:${id}`)) : null;
+  }));
+}
+
+/** From NSE's lot-size file, which names contracts by month: "JAN-27". */
+async function engineLotSize(symbol, expiry) {
+  const { body } = await handleX("lot-sizes", new URLSearchParams(), null);
+  const month = `${new Date(expiry).toLocaleString("en-US", { month: "short", timeZone: "UTC" }).toUpperCase()}-${expiry.slice(2, 4)}`;
+  return body?.data?.find((x) => x.symbol === symbol)?.byMonth.find((m) => m.month === month)?.lotSize ?? null;
 }
 
 /** One stock's contracts in the newest F&O bhavcopy before today. */
@@ -4751,6 +4783,8 @@ export function getEngine() {
       return candlesOf(d.timestamp, d);
     },
     getOptionDay: optionDay,
+    getOptionQuotes: engineOptionQuotes,
+    getLotSize: engineLotSize,
     recorder: db && createScanRecorder({ ...db, logger }),
     readHoldings: db ? createHoldingsReader(db) : undefined,
     intervalMs: cfg.intervalMs,

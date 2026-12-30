@@ -6,6 +6,7 @@
  *   state.json     The synced rule set, the paper book and the on/off switch (0600 too: rules can
  *                  carry private notes). Survives a proxy restart.
  *   trades.json    Every trade alert that was sent and how it ended (performance.mjs), kept for a year.
+ *   option-trades.json   The paper trades in options of the NK F&O Screener (optionTrades.mjs), kept for a year.
  *   log/<yyyy-mm-dd>.ndjson   The trigger log, one file per IST day, 30-day retention.
  */
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, promises as fsp } from "node:fs";
@@ -36,6 +37,7 @@ export function createEngineStore(dir) {
   const secretsFile = join(dir, "secrets.json");
   const stateFile = join(dir, "state.json");
   const tradesFile = join(dir, "trades.json");
+  const optionTradesFile = join(dir, "option-trades.json");
   const logDir = join(dir, "log");
   mkdirSync(logDir, { recursive: true, mode: 0o700 });
 
@@ -58,6 +60,8 @@ export function createEngineStore(dir) {
     loadState: () => readJson(stateFile),
     loadTrades: () => readJson(tradesFile),
     saveTrades: (trades) => writePrivateJson(tradesFile, trades),
+    loadOptionTrades: () => readJson(optionTradesFile),
+    saveOptionTrades: (data) => writePrivateJson(optionTradesFile, data),
     saveState(state) {
       writePrivateJson(stateFile, state);
     },

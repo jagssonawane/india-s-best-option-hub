@@ -8,7 +8,7 @@
  *        evaluate rules ─► Telegram / webhook (rate-limited, deduped) ─► trigger log (ndjson, 30 d)
  *        check SL / target / limits (only while the Paper page is closed) ─► pending fills
  *   every closed 5-minute candle ─► today's 1-minute candles into the database (candleSync.mjs)
- *                                ─► NK F&O Screener (when switched on) ─► hub messages, daily record
+ *                                ─► NK F&O Screener (when switched on) ─► hub messages, daily record, paper trades in options
  *   twice a day ─► daily candles, splits and missing days into the database
  *   once in the evening ─► sector rotation and finished backtests
  *   browser ◄──GET /api/x/engine/log?since= ── what fired while it was closed
@@ -30,6 +30,7 @@ import { NSE_HOLIDAYS } from "./shared/holidays.mjs";
 import { forexSession } from "./shared/forexHours.mjs";
 import { INDEX_SYMBOLS } from "./candleStore.mjs";
 import { istDateOf } from "./store.mjs";
+import { createOptionTrades } from "./optionTrades.mjs";
 import { createPerformance } from "./performance.mjs";
 import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
 import { chartOf, ideaChart, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
@@ -107,6 +108,8 @@ const ruleSignature = (r) => JSON.stringify({ ...r, label: undefined, snoozeUnti
  * @param {(securityId: string) => null|{ltp,bid?,ask?}} [o.tickFor]
  * @param {(symbol: string) => number|null} [o.spotTick]
  * @param {(symbol: string) => Promise<null|Array<{expiry,strike,type,high,low,close,volume}>>} [o.getOptionDay] a stock's contracts on the last finished day
+ * @param {(contracts: Array<object>) => Promise<Array<null|object>>} [o.getOptionQuotes] live quotes of these contracts, in as few requests as possible
+ * @param {(symbol: string, expiry: string) => Promise<number|null>} [o.getLotSize]
  * @param {(market: "fx"|"swing") => Promise<{busy?: boolean, checked?: number, setups?: Array<object>}>} [o.getIct] smart-money buy setups on the last closed candle
  * @param {() => Promise<{busy: boolean, problem: string|null, checked: number, ready: Array<object>}>} [o.getPlaybook] trade ideas of the forex playbook on the last closed 5-minute candle
  * @param {(signals: Array<object>) => Promise<Record<string, object>>} [o.trackSignals] what became of sent forex and swing alerts
@@ -129,6 +132,8 @@ export function createEngine({
   spotTick = () => null,
   getCandles = async () => [],
   getOptionDay = async () => null,
+  getOptionQuotes = async (list) => list.map(() => null),
+  getLotSize = async () => null,
   getIct = null,
   getPlaybook = null,
   getForexCandles = null,
@@ -191,6 +196,7 @@ export function createEngine({
     stocks: { busy: false, slot: null, prev: null, checkedAt: null, error: null },
   };
   const gate = createNotifyGate();
+  const optionTrades = createOptionTrades({ store, getChain, getOptionDay, getQuotes: getOptionQuotes, getLotSize, getBanList, now, logger });
   const performance = createPerformance({ store, log, recorder, trackSignals, scanners: () => state.scanners, now, logger });
 
   const persist = () => {
@@ -596,6 +602,7 @@ export function createEngine({
       const newest = newestMinute(intraday, day, nowSec);
       const finished = (x) => x.over && x.checked * 2 >= cfg.symbols.length && newest >= 915;
       for (const x of scans) void recorder?.save({ ...x, at: nowSec * 1000, level: cfg.level, require: cfg.require, complete: finished(x) });
+      void optionTrades.onScan(scans.flatMap((x) => x.rows), { day, minute, recent: RECENT_MIN });
       const options = await optionsFor(scans.flatMap((x) => x.rows), day);
       const out = []; // [type, title, message, symbol, tone, charts]
       const at = Math.floor((minute - 1) / 5) * 5;
@@ -964,6 +971,7 @@ export function createEngine({
       await tick();
       void candleTick();
       void scanTick(); // may take a minute: never holds up alerts and paper stops
+      void optionTrades.tick();
       void eveningTick();
       void stockTick();
       void playbookTick();
@@ -1045,5 +1053,5 @@ export function createEngine({
   /** What the candle store keeps: the scanned stocks and the indices. */
   const candleSymbols = () => [...new Set([...INDEX_SYMBOLS, ...state.scanners.symbols])];
 
-  return { performanceTick: performance.tick, readPerformance: performance.read, readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setSource, liveSource: () => state.liveSource, setTelegram, testTelegram, publish, ictTick, playbookTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
+  return { performanceTick: performance.tick, readPerformance: performance.read, readOptionTrades: optionTrades.read, setOptionTrades: optionTrades.setOn, readHoldings, setStockAlerts, stockTick, readCandles, candleSymbols, candleTick, syncAlerts, syncPaper, setEnabled, setSource, liveSource: () => state.liveSource, setTelegram, testTelegram, publish, ictTick, playbookTick, setScanners, setHub, addBacktest, scanTick, eveningTick, tick, start, stop, status, readLog: (q) => log.read(q), readRecords: async (q) => (recorder ? recorder.read(q) : { error: "The database is not set up.", days: [], rows: [] }) };
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- NK F&O Screener: "Paper trades in options". The engine buys one lot of the nearest option for every new signal on paper, sells it at a 5% loss, at the
+  end of the signal or at 15:15, and shows what each strategy earned. It needs a live source of option prices.
 - Telegram: the 09:30 and 10:15 lists of the NK F&O Screener now come with the chart of each stock (the first ten), like the signals. The
   5-minute updates stay text. "Chart pictures" switches them all.
 - Swing lab: "Breakouts" lists stocks about to break a 50-day, 52-week or 24-month high, and "Monthly momentum" the 20 strongest stocks of

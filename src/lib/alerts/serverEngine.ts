@@ -399,6 +399,57 @@ export async function fetchSentAlerts({ types, limit, updates = false }: { types
   return r.data.entries.reverse();
 }
 
+/** A paper trade the engine made for a signal of the NK F&O Screener (server/engine/optionTrades.mjs). */
+interface OptionTradeBase {
+  id: string;
+  /** IST day of the signal. */
+  day: string;
+  scanner: "r1r3" | "fire";
+  symbol: string;
+  type: "CE" | "PE";
+  ts: number;
+  /** Minutes since IST midnight. */
+  signalAt: number;
+  signalPrice: number;
+  note: string;
+}
+export type OptionTrade = OptionTradeBase &
+  (
+    | { status: "skipped" }
+    | {
+        /** `lost`: no live price at its end, so no result. */
+        status: "open" | "closed" | "lost";
+        expiry: string;
+        strike: number;
+        lot: number;
+        spot: number;
+        entry: number;
+        stop: number;
+        last: number;
+        lastAt: number;
+        exit: number | null;
+        endedAt: number | null;
+        reason: "stop" | "screener" | "time" | null;
+      }
+  );
+export interface OptionTrades {
+  on: boolean;
+  stopPct: number;
+  error: string | null;
+  rows: OptionTrade[];
+}
+
+/** The screener's paper trades in options, newest first. Throws a readable reason. */
+export async function fetchOptionTrades(days: number): Promise<OptionTrades> {
+  const r = await call<OptionTrades>(`option-trades?days=${days}`);
+  if (!r.ok || !r.data) throw new Error(r.reason ?? "The proxy did not send the paper trades.");
+  return r.data;
+}
+export async function setOptionTrades(on: boolean): Promise<void> {
+  const r = await call<OptionTrades>("option-trades", { method: "POST", body: { on } });
+  if (!r.ok) throw new Error(r.reason ?? "The proxy did not save the switch.");
+}
+
 /** Tell the background engine which live source to ask first; it also works with no page open. */
 export async function saveLiveSource(live: string): Promise<boolean> {
   const r = await call<EngineStatus>("source", { method: "POST", body: { live } });

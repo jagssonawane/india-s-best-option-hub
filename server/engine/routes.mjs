@@ -7,6 +7,7 @@
  *            &newest=1&types=a,b&updates=0   the last ones, of these message types, without the regular scanner updates
  *   GET  records?scanner=&level=&require=&from=&to=   daily record of the NK F&O Screener
  *   GET  performance?days=30    every trade alert that was sent, its state and its result in R (performance.mjs)
+ *   GET  option-trades?days=30  paper trades in options of the screener's signals (optionTrades.mjs)
  *   GET  candles?symbols=A,B&interval=D|5|15&from=&to=   stored candles by columns
  *   POST alerts                 { rules, channels?: { webhook, webhookUrl }, heartbeat? }
  *   POST paper                  { active, slippagePct, positions, orders, ackFillIds }
@@ -15,6 +16,7 @@
  *   POST backtests              { title, summary }   a finished backtest, for the evening message
  *   POST stock-alerts           { alerts: [{ id, symbol, kind, value, note, enabled }] } of the portfolio page (stockAlerts.mjs)
  *   POST holdings               { symbols, isins }   names, prices, splits and dividends of these stocks; changes nothing
+ *   POST option-trades          { on }   whether new signals are traded; open trades are followed to their end
  *   POST enable                 { enabled }
  *   POST telegram               { id?, name?, token?, chatId: "id, id" } | { clear: true, id? }   a bot (token is never echoed);
  *                               without an id the first bot, with "new" another one
@@ -30,8 +32,8 @@ import { SYMBOL_RE } from "./candleStore.mjs";
 import { MAX_RECORD_DAYS, isDay, parseRecordQuery } from "./scanRecorder.mjs";
 
 export const ENGINE_BODY_LIMIT = 256 * 1024;
-export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings", "source"]);
-export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles", "performance"]);
+export const ENGINE_POST_ROUTES = new Set(["alerts", "paper", "scanners", "hub", "backtests", "enable", "telegram", "telegram/test", "telegram/publish", "stock-alerts", "holdings", "source", "option-trades"]);
+export const ENGINE_GET_ROUTES = new Set(["status", "log", "records", "candles", "performance", "option-trades"]);
 
 const ok = (data, now) => ({ status: 200, body: { data, meta: { source: "engine", asOf: now } } });
 const fail = (status, code, reason, now) => ({ status, body: { data: null, code, meta: { source: "engine", asOf: now, stale: true, reason } } });
@@ -54,8 +56,8 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
   const isPost = ENGINE_POST_ROUTES.has(route);
   const isGet = ENGINE_GET_ROUTES.has(route);
   if (!isPost && !isGet) return fail(404, "NOT_FOUND", "Unknown engine route", now);
-  if (isPost && method !== "POST") return fail(405, "METHOD", "Use POST with a JSON body", now);
-  if (isGet && method !== "GET") return fail(405, "METHOD", "Use GET", now);
+  if (isPost && !isGet && method !== "POST") return fail(405, "METHOD", "Use POST with a JSON body", now);
+  if (isGet && !isPost && method !== "GET") return fail(405, "METHOD", "Use GET", now);
   if (!engine) return fail(503, "ENGINE_OFF", "The background engine is turned off on this proxy (ENGINE=off).", now);
   try {
     switch (route) {
@@ -72,10 +74,12 @@ export async function handleEngineRoute(engine, { method, route, params, body, n
       }
       case "records":
         return ok(await engine.readRecords(parseRecordQuery(params)), now);
+      case "option-trades":
       case "performance": {
+        if (isPost && method === "POST") return ok(engine.setOptionTrades(body), now);
         const days = Number(params.get("days") ?? 30);
         if (!Number.isInteger(days) || days < 1 || days > KEEP_DAYS) throw new EngineInputError(`days must be 1 to ${KEEP_DAYS}`);
-        return ok(engine.readPerformance(days), now);
+        return ok(route === "performance" ? engine.readPerformance(days) : engine.readOptionTrades(days), now);
       }
       case "candles": {
         const q = parseCandleQuery(params);
