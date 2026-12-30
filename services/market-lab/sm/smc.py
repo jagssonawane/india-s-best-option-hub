@@ -18,7 +18,8 @@ def _hm(t):
 
 def fvgs(df, lookback=300):
     """Three-candle gaps: bar i's low above bar i-2's high (bullish) or its high below bar i-2's
-    low (bearish). Each one is tracked until price trades back into it (touched) or through it (filled)."""
+    low (bearish). Each one is tracked until price trades back into it (touched) or through it (filled).
+    A touched one keeps only the part price has not traded in yet."""
     d = df.iloc[-lookback:]
     h, l, c = d["high"].values, d["low"].values, d["close"].values
     out = []
@@ -33,9 +34,13 @@ def fvgs(df, lookback=300):
         if g["dir"] > 0:
             g["touched"] = bool((lo_after <= g["hi"]).any())
             g["filled"] = bool((lo_after <= g["lo"]).any())
+            if g["touched"] and not g["filled"]:
+                g["hi"] = float(lo_after.min())
         else:
             g["touched"] = bool((hi_after >= g["lo"]).any())
             g["filled"] = bool((hi_after >= g["hi"]).any())
+            if g["touched"] and not g["filled"]:
+                g["lo"] = float(hi_after.max())
         g["time"] = d.index[g["i"]]
         g["status"] = "filled" if g["filled"] else "touched, not filled" if g["touched"] else "untouched"
     return out
@@ -79,13 +84,15 @@ def vwap(df):
 
 
 def read(df, swing=2, daily=None):
-    """Everything the levels panel shows for one intraday frame."""
+    """Everything the levels panel shows for one frame. Daily candles have dates for times, and no opening range, VWAP or buyers' share."""
     if len(df) < 30:
         return None
     a = S.analyse(df, swing)
     d = a["df"]
     ev = a["events"]
     day = _day(d.index)
+    intraday = len(set(day)) < len(d)
+    when = _hm if intraday else lambda t: pd.Timestamp(t).tz_convert(IST).strftime("%d %b")
     today = d[np.asarray(day == day[-1])]
     prev = d[np.asarray(day == sorted(set(day))[-2])] if len(set(day)) > 1 else None
     last = float(d["close"].iloc[-1])
@@ -93,7 +100,7 @@ def read(df, swing=2, daily=None):
     tev = ev[ev["time"] >= today.index[0]] if len(ev) else ev
     le = ev.iloc[-1] if len(ev) else None
     out["structure"] = {"last": None if le is None else {"type": le["type"], "dir": le["dir"], "level": round(float(le["level"]), 2),
-                                                          "time": _hm(le["time"]), "today": bool(le["time"] >= today.index[0])},
+                                                          "time": when(le["time"]), "today": bool(le["time"] >= today.index[0])},
                         "breaks_today": int(len(tev))}
     obs = [x for x in order_blocks(d, ev) if not x["broken"]]
     fv = [x for x in fvgs(d) if not x["filled"]]
@@ -112,17 +119,17 @@ def read(df, swing=2, daily=None):
         liq["pdh"], liq["pdl"], liq["pdc"] = float(prev["high"].max()), float(prev["low"].min()), float(prev["close"].iloc[-1])
     m = (today.index.tz_convert(IST).hour * 60 + today.index.tz_convert(IST).minute) - 555
     orng = today[np.asarray(m < 15)]
-    if len(orng):
+    if intraday and len(orng):
         liq["or_hi"], liq["or_lo"] = float(orng["high"].max()), float(orng["low"].min())
     swept = []
     for k, side in (("pdh", 1), ("pdl", -1)):
         if k in liq:
             hit = today[today["high"] > liq[k]] if side > 0 else today[today["low"] < liq[k]]
             if len(hit):
-                swept.append(f"{k.upper()} {_hm(hit.index[0])}")
-    liq["swept"] = swept
+                swept.append((k.upper(), hit.index[0]))
+    liq["swept"] = [f"{k} {_hm(t)}" if intraday else k for k, t in swept]
     out["liquidity"] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in liq.items()}
-    vw = vwap(d)
+    vw = vwap(d) if intraday else None
     if vw is not None:
         out["vwap"] = round(float(vw.iloc[-1]), 2)
         up = today[today["close"] >= today["open"]]["volume"].sum()
@@ -146,13 +153,11 @@ def read(df, swing=2, daily=None):
     for z in order_blocks(d, ev):
         if z["formed"] >= today.index[0]:
             evs.append((z["formed"], f"Order block formed ({'bull' if z['dir'] > 0 else 'bear'})"))
-    for s in swept:
-        k, hm = s.split(" ")
-        evs.append((pd.Timestamp(f"{day[-1]} {hm}", tz=IST), f"{k} swept"))
+    evs += [(t, f"{k} swept") for k, t in swept]
     evs.sort(key=lambda x: x[0])
     gaps = [(t, x) for t, x in evs if x.startswith("Gap")]
     rest = [(t, x) for t, x in evs if not x.startswith("Gap")]
-    out["events"] = [{"time": _hm(t), "text": x} for t, x in gaps + rest[-(16 - len(gaps)):]]
+    out["events"] = [{"time": when(t), "text": x} for t, x in gaps + rest[-(16 - len(gaps)):]]
     out["chart"] = {"events": [{"time": int(r["time"].timestamp()), "type": r["type"], "dir": r["dir"], "level": float(r["level"])} for _, r in ev.iterrows()][-40:],
                     "obs": [{**fmt(z), "end": None} for z in obs[-6:]], "fvgs": [fmt(z) for z in fv[-8:]],
                     "vwap": [{"time": int(t.timestamp()), "value": round(float(v), 2)} for t, v in vw.items() if t >= today.index[0] and not np.isnan(v)] if vw is not None else []}

@@ -109,19 +109,20 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const answer = useLab<TradesAnswer>("lab/trades", { sym: symbol, tf, strat: view.strat, exit: view.exit }, { enabled: trades, every: 60_000 });
   const note = useLab<Research>("research", { sym: symbol }, { enabled: !index });
 
-  const [live, setLive] = useState<Candle | null>(null);
+  // The forming candle belongs to the candles it was made from: on another length or stock it would be a wrong one.
+  const [forming, setForming] = useState<{ of: LabChart; candle: Candle | null } | null>(null);
+  const live = forming && forming.of === chart.data ? forming.candle : null;
   const [hot, setHot] = useState<Trade | null>(null);
   const [goTo, setGoTo] = useState<Trade | null>(null);
   useEffect(() => {
-    setLive(null);
     setHot(null);
     setGoTo(null);
   }, [chart.data, symbol, tf]);
   useEffect(() => {
-    const candles = chart.data?.candles;
-    if (!candles?.length || !quote.data) return;
+    const of = chart.data;
+    if (!of?.candles.length || !quote.data) return;
     const q = quote.data;
-    setLive((c) => applyQuote(c ? [...candles, c] : candles, q, tf));
+    setForming((f) => ({ of, candle: applyQuote(f?.of === of && f.candle ? [...of.candles, f.candle] : of.candles, q, tf) }));
   }, [quote.data, chart.data, tf]);
 
   const d = chart.data;
@@ -289,11 +290,11 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               <div className="muted">{answer.error ? answer.error.message : "Loading trades…"}</div>
             )}
           </div>
-          {d ? <Levels read={d.read} signs={layers.sr ? d.signs : undefined} /> : <div className="lv muted">{chart.error ? "" : "Loading…"}</div>}
+          {d ? <Levels read={d.read} daily={d.tf === "1d"} signs={layers.sr ? d.signs : undefined} /> : <div className="lv muted">{chart.error ? "" : "Loading…"}</div>}
         </div>
       </div>
       <div className="note">
-        OB: order block, where big buyers or sellers last stepped in · FVG: fair value gap, prices skipped in a fast move · paler: price has been back once · BOS: break of structure, the
+        OB: order block, where big buyers or sellers last stepped in · FVG: fair value gap, prices skipped in a fast move up (↑) or down (↓); only the part still open is drawn · paler: price has been back once · BOS: break of structure, the
         trend goes on · CHoCH: change of character, it may turn · PDH, PDL: previous day&apos;s high and low.
       </div>
       {layers.patterns ? (

@@ -429,7 +429,14 @@ export type OptionTrade = OptionTradeBase &
         lastAt: number;
         exit: number | null;
         endedAt: number | null;
-        reason: "stop" | "screener" | "time" | null;
+        /** "screener" and "time": trades of 30 December 2026 and before, which ended with the day. */
+        reason: "stop" | "trail" | "level" | "expiry" | "screener" | "time" | null;
+        /** Low (call) or high (put) of the stock's first 15 minutes on the signal day. */
+        level?: number;
+        /** At the last look: the stock's price, and sessions until the expiry. */
+        now?: { spot: number | null; left: number };
+        /** What to watch while it is open, warnings first. */
+        watch?: Array<["warning" | "info", string]>;
       }
   );
 export interface OptionTrades {

@@ -18,6 +18,7 @@ import numpy as np       # noqa: E402
 import sources          # noqa: E402
 from sm import feed     # noqa: E402
 from sm import market   # noqa: E402
+from sm import smc      # noqa: E402
 from sx import archive  # noqa: E402
 from sx import live     # noqa: E402
 from sx import nse      # noqa: E402
@@ -25,6 +26,32 @@ from sx import nse      # noqa: E402
 CHART = {"chart": {"result": [{"timestamp": [1000, 2000, 3000], "meta": {"regularMarketPrice": 12.0, "chartPreviousClose": 9.0},
                                "indicators": {"quote": [{"open": [10, None, 11], "high": [11, None, 12], "low": [9, None, 10],
                                                          "close": [10.5, None, 11.5], "volume": [100, None, None]}]}}]}}
+
+
+class SmartMoneyRead(unittest.TestCase):
+    def frame(self, rows, freq):
+        i = pd.date_range("2026-11-02 03:45", periods=len(rows), freq=freq, tz="UTC")
+        return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=i).assign(volume=10.0)
+
+    def test_a_touched_gap_keeps_only_its_open_part(self):
+        up = [(10, 11, 9, 10), (11, 15, 11, 15), (15, 16, 14, 15)]                     # gap 11 to 14
+        gaps = lambda rows: [(g["dir"], g["lo"], g["hi"], g["status"]) for g in smc.fvgs(self.frame(rows, "D"))]
+        self.assertEqual(gaps(up), [(1, 11, 14, "untouched")])
+        back = up + [(15, 15, 12, 13), (13, 15, 13, 14)]
+        self.assertEqual(gaps(back), [(1, 11, 12, "touched, not filled")])
+        self.assertEqual(gaps([(-o, -l, -h, -c) for o, h, l, c in back]), [(-1, -12, -11, "touched, not filled")])
+        self.assertEqual(gaps(up + [(15, 15, 11, 13)])[0][3], "filled")
+
+    def test_daily_candles_have_dates_and_no_values_of_the_day_s_minutes(self):
+        rows = [(100, 101, 99, 100)] * 39 + [(100, 100.5, 90, 91)]
+        day, five = (smc.read(self.frame(rows, f)) for f in ("D", "5min"))
+        self.assertEqual(day["liquidity"]["swept"], ["PDL"])
+        self.assertEqual({e["time"] for e in day["events"]}, {"11 Dec"})
+        for k in ("or_hi", "or_lo"):
+            self.assertNotIn(k, day["liquidity"])
+            self.assertIn(k, five["liquidity"])
+        self.assertFalse({"vwap", "buyers_pct"} & set(day))
+        self.assertTrue({"vwap", "buyers_pct"} <= set(five))
 
 
 class PollingHours(unittest.TestCase):

@@ -250,12 +250,18 @@ thumb and were not tested.
 
 `server/engine/optionTrades.mjs`. Every new signal of the background scan, at most 20 minutes old, buys one lot on paper:
 
-- **Option:** a call for R1 to R3, a put for Fire and Forget. Nearest expiry after today; of the three strikes nearest to the price the first that
+- **Option:** a call for R1 to R3, a put for Fire and Forget. Nearest expiry with more than four sessions left; of the three strikes nearest to the price the first that
   traded today with a bid and ask within 2%. None for a stock in the F&O ban.
 - **Price:** in at the ask, out at the bid, net of charges. One lot, by NSE's lot-size file.
-- **Out:** the middle of bid and ask is 5% under the price paid, or the screener ends the signal, or 15:15. Prices are read once a minute with one request
-  for all open trades, so the loss can be larger than 5%. One lot cannot be halved, so nothing is booked early at R3.
-- **No live price:** the signal is listed as not traded. A trade without a price until 15:30 has no result and is not counted.
+- **Out:** whichever is first of: the middle of bid and ask is 5% under the price paid, or, once it was in profit, 5% under its best price; a
+  15-minute candle of the stock closes under the low (call) or over the high (put) of the signal day's 09:15 to 09:30 candle; 15:15 when four sessions
+  or fewer are left to the expiry, before brokers ask for money for the delivery of the shares. Otherwise it is carried to the next day. The end of the
+  screener's signal is shown and does not close it. Trades until 30 December 2026 also ended with the signal or at 15:15.
+- **Limits:** prices are read once a minute with one request for all open trades, and a night can bring a jump, so the loss can be larger than 5%. In the
+  first five minutes of a day a bid and ask more than 5% apart are ignored. One lot cannot be halved, so nothing is booked early at R3.
+- **What to watch (rules of thumb, not tested):** price within 2% of the stop; stock within 0.5% of its 09:30 level; three sessions or fewer until the
+  sale before the expiry; time decay of 3% or more of the option's price a day; IV 10% lower than at the purchase; bid and ask more than 2% apart; the F&O ban.
+- **No live price:** the signal is listed as not traded. A trade without a price until its expiry has no result and is not counted.
 
 ### NK F&O Screener, strategy screener, playbook
 

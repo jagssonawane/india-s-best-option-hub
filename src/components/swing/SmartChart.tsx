@@ -157,11 +157,13 @@ class Overlay implements ISeriesPrimitive<Time> {
         const y2 = py(z.lo);
         if (y1 === null || y2 === null) continue;
         const used = z.tested || z.status === "touched, not filled"; // Price has been back once: a weaker level.
+        // Gaps share one colour, so an arrow says which way price went; order blocks are green or red already.
+        const name = plot || kind === "FVG" ? `${kind} ${z.dir > 0 ? "↑" : "↓"}` : kind;
         x.fillStyle = ink(token(z), used ? 0.1 : 0.2);
         x.fillRect(a, y1, Math.max(0, edge - a), Math.max(2, y2 - y1));
         x.fillStyle = ink(token(z), used ? 0.5 : 1);
         x.fillRect(a, y1, a < edge ? 2 : 0, Math.max(2, y2 - y1));
-        tags.push({ y: (y1 + y2) / 2, text: short ? `${own}${kind}` : `${own}${kind}${plot ? (z.dir > 0 ? " ↑" : " ↓") : ""} ${money(z.lo)}–${money(z.hi)}`, token: token(z) });
+        tags.push({ y: (y1 + y2) / 2, text: short ? `${own}${name}` : `${own}${name} ${money(z.lo)}–${money(z.hi)}`, token: token(z) });
       }
     };
     if (layers.fvg) zones(read?.chart.fvgs, "FVG", () => "zone");
@@ -408,8 +410,9 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
   }, [data.sym, data.tf]);
 
   useEffect(() => {
-    const last = data.candles[data.candles.length - 1];
-    if (live && last && live.time >= last.time) api.current?.candles.update({ time: live.time as UTCTimestamp, open: live.open, high: live.high, low: live.low, close: live.close });
+    // The chart throws on a candle older than its newest one, which can be an earlier live one.
+    const last = api.current?.candles.data().at(-1);
+    if (live && last && live.time >= (last.time as number)) api.current?.candles.update({ time: live.time as UTCTimestamp, open: live.open, high: live.high, low: live.low, close: live.close });
   }, [live, data]);
 
   useEffect(() => {

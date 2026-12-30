@@ -178,6 +178,7 @@ export function createEngine({
     busy: false,
     scanBusy: false,
     scanSlot: null,
+    tradeSlot: null,
     scanDaily: null,
     scanBefore: null,
     stocksDay: null,
@@ -196,7 +197,7 @@ export function createEngine({
     stocks: { busy: false, slot: null, prev: null, checkedAt: null, error: null },
   };
   const gate = createNotifyGate();
-  const optionTrades = createOptionTrades({ store, getChain, getOptionDay, getQuotes: getOptionQuotes, getLotSize, getBanList, now, logger });
+  const optionTrades = createOptionTrades({ store, getChain, getOptionDay, getQuotes: getOptionQuotes, getLotSize, getBanList, getHolidays, getBars: (symbols, from, day) => seriesFor(symbols, "5", from, day), now, logger });
   const performance = createPerformance({ store, log, recorder, trackSignals, scanners: () => state.scanners, now, logger });
 
   const persist = () => {
@@ -545,7 +546,11 @@ export function createEngine({
     const day = istDateOf(t);
     const weekend = [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
     if (weekend || KNOWN_HOLIDAYS.has(day) || minute <= 560 || minute > CLOSE + 6) return;
-    await refreshToday(day, slotOf(day, minute));
+    const slot = slotOf(day, minute);
+    await refreshToday(day, slot);
+    if (runtime.tradeSlot === slot) return;
+    runtime.tradeSlot = slot;
+    await optionTrades.onCandles(day);
   }
 
   /**

@@ -4692,7 +4692,7 @@ async function engineChain(symbol, expiry) {
   return { symbol, expiry: exp, spot: res.data.spot, chain: e.chain, ts: Date.now(), source: res.source, stale: !!res.meta?.staleExpiries?.includes(exp) };
 }
 
-/** Live quotes of single contracts, null where there is none: one Zerodha request for all, else each stock's chain. */
+/** Live quotes of single contracts with their stock's price (`spot`), null where there is none: one Zerodha request for all, else each stock's chain. */
 async function engineOptionQuotes(contracts) {
   const kite = engineKite();
   if (kite) {
@@ -4702,15 +4702,16 @@ async function engineOptionQuotes(contracts) {
         return row ? `NFO:${row.tradingsymbol}` : null;
       }));
       const known = keys.filter(Boolean);
-      const got = known.length ? await queues.kite.schedule(() => kiteQuotes(kite, known)) : {};
-      return keys.map((k) => (k && got[k] ? { ltp: toNum(got[k].last_price), bid: toNum(got[k].depth?.buy?.[0]?.price), ask: toNum(got[k].depth?.sell?.[0]?.price) } : null));
+      const got = known.length ? await queues.kite.schedule(() => kiteQuotes(kite, [...new Set([...known, ...contracts.map((c) => `NSE:${c.symbol}`)])])) : {};
+      return keys.map((k, i) => (k && got[k] ? { spot: toNum(got[`NSE:${contracts[i].symbol}`]?.last_price), ltp: toNum(got[k].last_price), bid: toNum(got[k].depth?.buy?.[0]?.price), ask: toNum(got[k].depth?.sell?.[0]?.price) } : null));
     } catch (e) {
       markKiteFailure(e, kite === KITE_CLI ? "kitecli" : "zerodha"); // the chains below
     }
   }
   return Promise.all(contracts.map(async (c) => {
     const x = await engineChain(c.symbol, c.expiry).catch(() => null);
-    return x && !x.stale ? contractQuote(x.chain, c.strike, c.type, x.source, (id) => freshTick(`NSE_FNO:${id}`)) : null;
+    const quote = x && !x.stale ? contractQuote(x.chain, c.strike, c.type, x.source, (id) => freshTick(`NSE_FNO:${id}`)) : null;
+    return quote && { ...quote, spot: x.spot };
   }));
 }
 

@@ -2,8 +2,12 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
-- NK F&O Screener: "Paper trades in options". The engine buys one lot of the nearest option for every new signal on paper, sells it at a 5% loss, at the
-  end of the signal or at 15:15, and shows what each strategy earned. It needs a live source of option prices.
+- Fixed: a stock chart could stop with "Cannot update oldest data" after its candle length was changed or its candles were renewed in market hours.
+- Stock and forex charts: a fair value gap that price has entered shows only the part still open, and an arrow says whether it is bullish or
+  bearish. The panel beside daily candles gives dates, and no opening range, VWAP or buyers' share, which need shorter candles.
+- NK F&O Screener: "Paper trades in options". The engine buys one lot of the nearest option for every new signal on paper, and shows what each strategy earned.
+  The stop is 5% and follows the price up once in profit; a 15-minute close through the 09:30 candle also ends it. Trades are carried over days until four
+  sessions before the expiry, each with a list of what to watch: stop, 09:30 level, expiry, time decay, IV, spread and ban. It needs a live source of option prices.
 - Telegram: the 09:30 and 10:15 lists of the NK F&O Screener now come with the chart of each stock (the first ten), like the signals. The
   5-minute updates stay text. "Chart pictures" switches them all.
 - Swing lab: "Breakouts" lists stocks about to break a 50-day, 52-week or 24-month high, and "Monthly momentum" the 20 strongest stocks of

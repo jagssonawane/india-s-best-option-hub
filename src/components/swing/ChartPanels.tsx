@@ -20,7 +20,7 @@ function Zones({ list }: { list: readonly Zone[] }) {
   ));
 }
 
-export function Levels({ read, signs }: { read: LabChart["read"]; signs?: LabChart["signs"] }) {
+export function Levels({ read, signs, daily }: { read: LabChart["read"]; signs?: LabChart["signs"]; daily?: boolean }) {
   if (!read) return <div className="lv muted">Not enough candles to read the structure.</div>;
   const st = read.structure.last;
   const lq = read.liquidity;
@@ -73,8 +73,8 @@ export function Levels({ read, signs }: { read: LabChart["read"]; signs?: LabCha
           Opening range {lq.or_lo}–{lq.or_hi}
         </div>
       ) : null}
-      <h3>Order flow</h3>
-      {read.buyers_pct === null || read.buyers_pct === undefined ? (
+      {daily ? null : <h3>Order flow</h3>}
+      {daily ? null : read.buyers_pct === null || read.buyers_pct === undefined ? (
         <div className="muted">no volume for an index</div>
       ) : (
         <div>

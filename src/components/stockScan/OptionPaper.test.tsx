@@ -18,7 +18,7 @@ it("takes charges off, counts ended trades only and finds the worst fall", () =>
 });
 
 it("shows each strategy's record, says why a signal was not traded, and has a switch", async () => {
-  const rows = [{ ...trade({}), id: "s", symbol: "VEDL", scanner: "fire", type: "PE", status: "skipped", note: "No live option prices" }, trade({})];
+  const rows = [{ ...trade({}), id: "s", symbol: "VEDL", scanner: "fire", type: "PE", status: "skipped", note: "No live option prices" }, trade({}), trade({ symbol: "PFC", type: "PE", status: "open", exit: null, endedAt: null, reason: null, level: 312.4, now: { spot: 303.2, left: 17 }, watch: [["warning", "Close to its stop"]] })];
   const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ data: { on: true, stopPct: 5, error: null, rows }, meta: {} }), { status: 200 }));
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><OptionPaper /></MemoryRouter></QueryClientProvider>);
@@ -26,6 +26,10 @@ it("shows each strategy's record, says why a signal was not traded, and has a sw
   expect(within(vedl).getByText("Not traded")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Broker settings" })).toBeInTheDocument();
   expect(within(screen.getByRole("link", { name: "TRENT" }).closest("tr") as HTMLElement).getByText("Stop loss")).toBeInTheDocument();
+  const pfc = screen.getByRole("link", { name: "PFC" }).closest("tr") as HTMLElement;
+  expect(pfc).toHaveTextContent("Open, be careful");
+  expect(pfc).toHaveTextContent("Stock 303.20, out over 312.40");
+  expect(within(pfc).getByText("Close to its stop")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("switch", { name: "Trade new signals" }));
   await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === "POST" && init.body === '{"on":false}')).toBe(true));
 });
