@@ -155,6 +155,14 @@ export const TOURS: Record<string, PageTour> = {
       { title: "Peers", purpose: "Companies in the same business, best first.", helps: "If all peers move, the reason is the industry. If only this one does, look for company news." },
     ],
   },
+  "/news-scanner": {
+    who: "Traders who want the news that matters without reading all of it",
+    with: ["/events", "/sector-map"],
+    steps: [
+      { title: "AI news scanner", at: HEADER, purpose: "The headlines of one stock that could move its price, and the likely direction.", helps: "Choose a stock and press \u201cScan news\u201d before you buy, or when a share you own moves and you want the reason." },
+      { title: "Effect on the price", at: '[aria-label="Effect on the price"]', purpose: "Shows only good, bad or unclear news.", helps: "Good news on a share that did not rise is a warning: the price at the top shows it." },
+    ],
+  },
   "/sector-performance": {
     who: "Swing and position traders who start from the sector",
     with: ["/sector-map", "/sector-rotation"],
@@ -168,7 +176,8 @@ export const TOURS: Record<string, PageTour> = {
     who: "Swing traders who hold for days or weeks",
     with: ["/swing-lab", "/sector-map"],
     steps: [
-      { title: "Strategy screener", at: HEADER, purpose: "Checks Nifty 500 and F&O stocks for 23 swing strategies, and lists those that fired in the last 5 sessions with the stop still intact.", helps: "You get the entry, the stop and how the same setup did on the same stock before, in one place." },
+      { title: "Strategy screener", at: HEADER, purpose: "Checks Nifty 500 and F&O stocks for 28 swing strategies, and lists those that fired in the last 5 sessions with the stop still intact.", helps: "You get the entry, the stop and how the same setup did on the same stock before, in one place." },
+      { title: "15 minutes", at: '[aria-label="Candles"]', purpose: "Switches to F&O stocks whose 40 EMA just crossed the 75 on 15-minute candles, up or down.", helps: "Live in market hours. The test found no edge, so use it to find ideas, not as a reason by itself." },
       { title: "Scan using AI", purpose: "Describe the stock you want in plain words; the AI searches all checked stocks.", helps: "Good for mixing chart and company conditions, for example \u201cbreakout with low debt\u201d. Read its reasons, it can be wrong." },
       { title: "Strategies", purpose: "Every strategy with the number of stocks where it fired. Pick one or several.", helps: "Start with \u201cOnly strategies with an edge\u201d: those that beat simply owning every stock in the 5-year test. Most did not." },
       { title: "Risk now against the record", purpose: "Each dot is a setup. Left means a closer stop, up means a better average result in the past, bigger means more past trades.", helps: "The top left corner is best: small risk, good record. Distrust small dots, few trades prove little." },

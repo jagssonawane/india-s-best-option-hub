@@ -188,6 +188,35 @@ quiet pullback +0.47%, 3 down days +0.28%. The dip buyers (RSI 2, Double 7, bar 
 VCP 15.4% a year with a worst fall of 39%, quiet pullback 13.2%, monthly breakout 12.0%, the market 9.6% with 75%. Since 2017 none of these beat
 the market's 14.7% a year (VCP made 11.2%); the momentum list below did.
 
+**Setups of the Market Strength PDFs** (`lab/swing.py`), same 20-year test, each with its better exit of 3R or 40 days and the close under an average. VCP, pocket
+pivot and a pullback to the 20 EMA were in the screener already.
+
+| Setup | Trades | Won | Net a trade | Above the market | 2007 to 2016 | 2017 to 2026 |
+|---|---|---|---|---|---|---|
+| VCP tightening break | 12,309 | 49% | +2.46% | +0.64% | +0.73% | +0.58% |
+| IPO base | 197 | 58% | +7.94% | +6.21% | +5.97% | +6.31% |
+| Flat base breakout | 4,641 | 45% | +1.49% | +0.25% | +0.24% | +0.25% |
+| Pullback to 21 EMA after a run | 14,230 | 37% | +1.15% | +0.17% | +0.39% | 0.00% |
+| 21/50 EMA cross, then base | 6,845 | 40% | +1.33% | -0.04% | -0.16% | +0.04% |
+| 10 EMA box breakout, out at a close under the 10 EMA | 14,442 | 32% | -0.14% | -0.64% | -0.93% | -0.44% |
+
+The 10 EMA box gives the entry and exit days of all seven trades named in its PDF, so the rule is read right; the PDF shows chosen examples. IPO base has few trades, any new
+listing was 2.1% ahead over 35 days, and listings that failed are missing, so its figure is flattered most. In the screener's own five years it has 40 trades and was behind
+the market since July 2024. A listing counts as new when its candles start 60 days or more after NIFTY's; a demerged company looks the same.
+
+**EMA 40/75 cross on 15-minute candles** (`services/desk/cross15.py`), about 230 F&O stocks, 2022 to 2026, in at the next open, stop beyond the last 20 candles, 0.12% cost as
+futures (delivery costs 0.34%). "Above the market" is against all of them in equal parts over the same time, before costs.
+
+| Side and exit | Trades | Won | Net as futures | Above the market |
+|---|---|---|---|---|
+| Buy, 2R | 32,938 | 40% | +0.18% | 0.00% |
+| Buy, 3R | 32,935 | 32% | +0.28% | -0.02% |
+| Buy, cross back | 33,228 | 31% | +0.30% | +0.04% |
+| Sell, 2R | 33,013 | 36% | -0.06% | +0.16% |
+| Sell, cross back | 33,251 | 29% | -0.23% | +0.05% |
+
+Buys earn what the market earned; in 2026 they lost. On 54 forex pairs (15 minutes, February to December 2026, with the daily trend, spread paid) it lost 0.09R a trade over 775 trades.
+
 **Monthly momentum** (`momentum()` in `lab/swing_live.py`): the 20 biggest rises over 12 months without the newest, ranked at the last close of the month,
 changed at the next close, cash while the market is under its 200-day average. 19.3% a year, worst fall 47%, 8 of 19 years down; 13.9% against 4.0% up to 2016,
 24.4% against 14.7% after. The test used the 500 stocks' own average as the filter; the page uses NIFTY and today's Nifty 500 and F&O stocks.

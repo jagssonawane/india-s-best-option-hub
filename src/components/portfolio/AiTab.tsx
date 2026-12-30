@@ -11,13 +11,14 @@ import { useDesk, type HoldingReview } from "@/lib/desk/api";
 import { formatDateIST } from "@/lib/options";
 import type { Holding } from "@/lib/portfolio/reports";
 
+const LEFT_OUT = "The AI's text was left out: a number in it could not be traced to the data.";
 const TONE = { "Buy more": "bullish", Keep: "neutral", Sell: "bearish" } as const;
 
 function Details({ r }: { r: HoldingReview }) {
   return (
     <div className="space-y-3 pt-2">
       <p className="text-body-sm">
-        <b>Results:</b> {r.results || "Nothing that could be checked."}
+        <b>Results:</b> {r.results || LEFT_OUT}
       </p>
       {r.quarters.length ? (
         <Table>
@@ -45,7 +46,7 @@ function Details({ r }: { r: HoldingReview }) {
         </Table>
       ) : null}
       <p className="text-body-sm">
-        <b>News:</b> {r.news || "Nothing that could be checked."}
+        <b>News:</b> {r.news || LEFT_OUT}
       </p>
       {r.headlines.length ? (
         <ul className="space-y-1 text-body-sm">
@@ -70,7 +71,7 @@ function Details({ r }: { r: HoldingReview }) {
         </p>
       ) : null}
       <p className="text-body-sm text-muted-foreground">
-        Reviewed {formatDateIST(r.time * 1000)}, kept for a week.{r.dropped ? ` ${r.dropped} point${r.dropped === 1 ? " was" : "s were"} left out because a number in it could not be traced to the data.` : ""}
+        Reviewed {formatDateIST(r.time * 1000)}, kept for a week.{r.dropped ? ` ${r.dropped} sentence${r.dropped === 1 ? " was" : "s were"} left out because a number could not be traced to the data.` : ""}
       </p>
     </div>
   );

@@ -59,6 +59,7 @@ const REQUIRED_PATHS = [
   "/forex-backtest",
   "/forex-calendar",
   "/sector-performance",
+  "/news-scanner",
   "/strategies",
   "/telegram",
 ];

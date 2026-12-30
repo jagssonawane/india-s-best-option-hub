@@ -3,14 +3,17 @@ import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
+import { useSearchParams } from "react-router-dom";
 import { AiScan } from "@/components/desk/AiScan";
 import { SentAlerts } from "@/components/alerts/SentAlerts";
 import { SWING_ALERTS } from "@/components/alerts/alertLinks";
+import { Cross15 } from "@/components/desk/Cross15";
 import { IctSetups } from "@/components/desk/IctSetups";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { SetupMap, type MapPoint } from "@/components/desk/SetupMap";
 import { num, pct, sortRows, toneOf, type Sort } from "@/components/stockScan/format";
 import { Disclaimer, MissingNote, SortHead, Stat } from "@/components/stockScan/parts";
+import { Segmented } from "@/components/strategy/Segmented";
 import { ChartLink, ChartPopup } from "@/components/swing/ChartPopup";
 import { LabState, LabTag, Panel, Pct, TextLink } from "@/components/swing/parts";
 import { Spark } from "@/components/swing/Spark";
@@ -54,6 +57,8 @@ export default function StrategyScreener() {
   const [limit, setLimit] = useState(PAGE);
   const [review, setReview] = useState<string | null>(null);
   const open = useOpenChart();
+  const [url, setUrl] = useSearchParams();
+  const quarter = url.get("view") === "15m";
 
   const edge = useMemo(() => new Set(d?.strategies.filter((s) => s.edge !== null).map((s) => s.name)), [d]);
   const rows = useMemo<Row[]>(() => {
@@ -83,11 +88,18 @@ export default function StrategyScreener() {
       <PageHeader
         variant="compact"
         title="Strategy screener"
-        description="Nifty 500 and F&O stocks where one of 23 swing strategies, or your own, fired in the last 5 sessions and its stop still holds, with entry, stop, how the same setup did on that stock before, and the company's finances."
+        description="Nifty 500 and F&O stocks where one of 28 swing strategies, or your own, fired in the last 5 sessions and its stop still holds, with entry, stop, how the same setup did on that stock before, and the company's finances."
         source={<LabTag meta={d?.meta} loading={q.isPending} />}
       />
-      <LabState label="Strategy screener" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />
-      {d ? (
+      <Segmented
+        size="md"
+        value={quarter ? "15m" : "1d"}
+        options={[{ value: "1d", label: "Daily candles" }, { value: "15m", label: "15 minutes: EMA 40/75" }]}
+        onChange={(v) => setUrl(v === "15m" ? { view: "15m" } : {})}
+        ariaLabel="Candles"
+      />
+      {quarter ? <Cross15 /> : <LabState label="Strategy screener" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />}
+      {d && !quarter ? (
         <>
           {d.refreshing ? (
             <p className="text-body-sm text-muted-foreground" role="status">

@@ -32,7 +32,7 @@ def features(d, nifty):
     s = pd.Series(c)
     for k in (5, 10, 20, 50, 100, 200):
         f[f"sma{k}"] = s.rolling(k).mean().values
-    for k in (10, 20, 50):
+    for k in (10, 20, 21, 50):
         f[f"ema{k}"] = ema(c, k)
     dlt = np.diff(c, prepend=c[0])
     for k in (2, 14):
@@ -65,6 +65,7 @@ def features(d, nifty):
     body = abs(c - o)
     f["bull_engulf"] = (c > o) & (shift(c) < shift(o)) & (c >= shift(o)) & (o <= shift(c))
     f["hammer"] = ((np.minimum(o, c) - l) >= 2 * body) & ((h - np.maximum(o, c)) <= 0.3 * np.maximum(rng, 1e-9))
+    f["listed"] = n > 0 and (f["date"][0] - nifty.index[0]).days > 60      # its candles start later than the others'
     # market regime and relative strength vs Nifty (aligned by date, yesterday's or today's close only)
     nx = nifty.reindex(f["date"])
     f["mkt_up"] = (nx["c"] > nx["sma200"]).fillna(False).values
@@ -206,6 +207,85 @@ def s_rs_leader(f):
     return dip & X(f["rs63"] > 15) & f["uptrend"], f["ll10"] - 0.3 * f["atr"]
 
 
+# The setups of three PDFs of Market Strength (Jaynesh Kasliwal, 2026). VCP and pocket pivot were here already.
+def _top(x, k):
+    return shift(pd.Series(x).rolling(k).max().values)
+
+
+def _low(x, k):
+    return shift(pd.Series(x).rolling(k).min().values)
+
+
+def s_box10(f):
+    """After a run of 10%, 4 to 15 closes in a row on or above the 10 EMA in a box at most 10% deep, then a close above it."""
+    c, h, l, n = f["c"], f["h"], f["l"], f["n"]
+    e10, e21, e50, low30 = f["ema10"], f["ema21"], f["ema50"], _low(c, 30)
+    sig, stop, s = np.zeros(n, bool), np.full(n, np.nan), None      # s: first candle of the box
+    for i in range(n):
+        if c[i] < e10[i]:
+            s = None
+            continue
+        if s is None:
+            s = i
+            continue
+        hi, lo = h[s:i].max(), l[s:i].min()
+        if i - s >= 4 and c[i] > hi:
+            if e10[s] > e21[s] > e50[s] and c[s] >= 1.1 * low30[s]:
+                sig[i], stop[i] = True, lo * 0.995
+            s = None
+            continue
+        while i - s >= 15 or h[s:i + 1].max() / l[s:i + 1].min() > 1.10:       # keep the longest box that still fits
+            s += 1
+            if s == i:
+                break
+    return sig, stop
+
+
+def s_flat_base(f):
+    """25 days at most 15% deep, their top within 10% of the 52-week high, then a close above it on 1.5 times the volume."""
+    hi, lo = _top(f["h"], 25), _low(f["l"], 25)
+    return f["uptrend"] & X(hi <= 1.15 * lo) & X(hi >= 0.9 * f["hh252"]) & X(f["c"] > hi) & X(shift(f["c"]) <= hi) & X(f["v"] > 1.5 * f["vavg"]), \
+        np.fmax(0.92 * hi, f["sma50"])
+
+
+def s_cross_base(f):
+    """The 21 EMA crosses above the 50 after a fall of 20%, the price gains 8% from there, rests 15 days, then breaks out on volume."""
+    c, n = f["c"], f["n"]
+    up = f["ema21"] > f["ema50"]
+    cross = up & ~np.r_[True, up[:-1]]
+    fell = X(pd.Series(f["l"]).rolling(60).min().values <= 0.8 * pd.Series(f["h"]).rolling(250).max().values)
+    at = pd.Series(np.where(cross, np.arange(n), np.nan)).ffill().values
+    a = np.nan_to_num(at).astype(int)
+    hi, lo = _top(f["h"], 15), _low(f["l"], 15)
+    since = np.arange(n) - at
+    return up & fell[a] & X(since >= 15) & X(since <= 250) & X(hi >= 1.08 * c[a]) & X(hi <= 1.15 * lo) & X(c > hi) & X(shift(c) <= hi) \
+        & X(c > f["ema21"]) & X(f["v"] > 1.5 * f["vavg"]), np.fmax(0.995 * lo, 0.92 * c)
+
+
+def s_run_dip(f):
+    """A run of 15%, a dip to the 21 EMA on less than normal volume that holds it, then a close above the day before."""
+    c, l, e = f["c"], f["l"], f["ema21"]
+    hi = _top(f["h"], 10)
+    ran = X(hi >= 1.15 * shift(pd.Series(l).rolling(40).min().values, 10))
+    touched = X(pd.Series(np.where(l <= 1.01 * e, 1.0, 0.0)).rolling(3).max().values)
+    held = X(pd.Series(np.where(c >= 0.99 * e, 1.0, 0.0)).rolling(5).min().values)
+    quiet = X(shift(pd.Series(f["v"]).rolling(4).mean().values) < f["vavg"])
+    return f["uptrend"] & ran & touched & held & quiet & X(c > shift(f["h"])) & X(c > f["o"]) & X(shift(c) < 0.98 * hi), \
+        np.fmin(l, _low(l, 5)) * 0.995
+
+
+def s_ipo(f):
+    """In its first 120 sessions: 8 or more without a new high, at most 25% deep, then a close above the highest price so far."""
+    h, l, c, v, n = f["h"], f["l"], f["c"], f["v"], f["n"]
+    sig, stop = np.zeros(n, bool), np.full(n, np.nan)
+    for i in range(12, min(n, 121) if f["listed"] else 0):
+        hi, lo = h[:i].max(), l[max(0, i - 20):i].min()
+        if c[i] > hi >= c[i - 1] and i - h[:i].argmax() >= 8 and hi <= 1.25 * lo and v[i] > 1.2 * v[i - 10:i].mean():
+            sig[i], stop[i] = True, lo * 0.995
+    return sig, stop
+
+
+IPO = "IPO base"            # the only one that needs no year of candles before it
 STRATS = {
     "20-day breakout": (s_breakout20, "trend"), "55-day breakout (Turtle)": (s_breakout55, "trend"), "52-week high + volume": (s_52wk, "trend"),
     "Pullback to 20 EMA": (s_pullback20, "trend"), "Pullback to 50 SMA": (s_pullback50, "trend"), "RSI(2) dip": (s_rsi2, "mr"),
@@ -215,8 +295,20 @@ STRATS = {
     "Supertrend flip": (s_supertrend, "trend"), "ADX trend dip-buy": (s_adx, "trend"), "Bullish engulfing @EMA": (s_engulf, "trend"),
     "Hammer @MA": (s_hammer, "trend"), "Pocket pivot": (s_pocket, "trend"), "Earnings-style gap & go": (s_gap_go, "trend"),
     "VCP tightening break": (s_vcp, "trend"), "RS leader dip-buy": (s_rs_leader, "trend"),
+    "10 EMA box breakout": (s_box10, "trend"), "Flat base breakout": (s_flat_base, "trend"), "21/50 EMA cross, then base": (s_cross_base, "trend"),
+    "Pullback to 21 EMA after a run": (s_run_dip, "trend"), IPO: (s_ipo, "trend"),
 }
-EXITS = ["trail3", "ema20", "rr2_20", "rr3_40", "time5", "time10", "mr5"]
+EXITS = ["trail3", "ema20", "rr2_20", "rr3_40", "time5", "time10", "mr5", "ema10"]
+OWN_EXIT = {"10 EMA box breakout": "ema10"}         # the exit that belongs to its rules; only it is tested with it
+MAX_DAYS = {"rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120, "ema10": 120}
+
+
+def ready(name, sig, start):
+    """The signals that count: from candle `start` on, when the long averages exist. A new listing has none to wait for."""
+    sig = np.array(sig, bool)
+    if name != IPO:
+        sig[:start] = False
+    return sig
 
 
 def follow(f, ie, stop, mode):
@@ -226,7 +318,7 @@ def follow(f, ie, stop, mode):
     r = e - stop
     n = f["n"]
     tgt = {"rr2_20": e + 2 * r, "rr3_40": e + 3 * r}.get(mode)
-    maxd = {"rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120}[mode]
+    maxd = MAX_DAYS[mode]
     st, peak = stop, e
     for j in range(ie, min(n, ie + maxd)):
         if j > ie and o[j] <= st:
@@ -237,7 +329,7 @@ def follow(f, ie, stop, mode):
             return j, max(tgt, o[j]) if j > ie else tgt
         if mode == "mr5" and c[j] > f["sma5"][j]:
             return j, c[j]
-        if mode == "ema20" and c[j] < f["ema20"][j] and j > ie:
+        if mode in ("ema10", "ema20") and c[j] < f[mode][j] and j > ie:
             return j, c[j]
         if mode == "trail3":
             peak = max(peak, c[j])
@@ -250,7 +342,7 @@ def follow(f, ie, stop, mode):
 
 def run_symbol(sym, nifty, start=260):
     d = B.load(sym, "1d")
-    if d is None or len(d) < 400:
+    if d is None:
         return []
     d = d[d.volume > 0]
     d = d[~d.index.duplicated(keep="last")]
@@ -258,11 +350,12 @@ def run_symbol(sym, nifty, start=260):
     bad = np.abs(np.nan_to_num(f["chg"])) > 35          # splits / bad prints
     rows = []
     for name, (fn, kind) in STRATS.items():
+        if f["n"] < 400 and name != IPO:
+            continue
         sig, stop = fn(f)
-        sig = np.asarray(sig, bool)
-        sig[:start] = False
+        sig = ready(name, sig, start)
         for mode in EXITS:
-            if kind == "trend" and mode == "mr5":
+            if kind == "trend" and mode == "mr5" or mode == "ema10" and OWN_EXIT.get(name) != mode:
                 continue
             busy = -1
             for i in np.nonzero(sig)[0]:

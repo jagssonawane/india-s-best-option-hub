@@ -11,10 +11,12 @@ from pydantic import BaseModel, Field
 import ai
 import backtest
 import company
+import cross15
 import fx
 import htf
 import ict
 import market
+import newsscan
 import play
 import rules
 import screen
@@ -46,6 +48,11 @@ def get_screen():
     return screen.data()
 
 
+@app.get("/api/cross15")
+def get_cross15():
+    return cross15.data()
+
+
 @app.get("/api/company")
 def get_company(syms: str = Query(pattern=SYMS)):
     return company.many(syms.split(",")[:60])
@@ -64,6 +71,11 @@ def ai_scan(q: str = Query(min_length=3, max_length=300), syms: str | None = Que
 @app.get("/api/ai/holding")
 def ai_holding(sym: str = Query(pattern=SYM), fresh: str = ""):
     return ai.holding(sym, fresh == "1")
+
+
+@app.get("/api/ai/news")
+def ai_news(sym: str = Query(pattern=SYM), days: Literal["7", "30", "90"] = "30", run: str = ""):
+    return newsscan.scan(sym, int(days), run == "1")
 
 
 @app.get("/api/ai/review")

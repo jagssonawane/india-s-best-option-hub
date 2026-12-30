@@ -49,6 +49,7 @@ import {
   ServiceHealthIcon,
   ForexCalendarIcon,
   SectorPerformanceIcon,
+  NewsScannerIcon,
   TelegramBotsIcon,
   StrategiesIcon,
   type IconComponent,
@@ -105,6 +106,7 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   ServiceHealth: ServiceHealthIcon,
   ForexCalendar: ForexCalendarIcon,
   SectorPerformance: SectorPerformanceIcon,
+  NewsScanner: NewsScannerIcon,
   TelegramBots: TelegramBotsIcon,
   Strategies: StrategiesIcon,
 };

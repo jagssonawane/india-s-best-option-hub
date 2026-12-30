@@ -121,6 +121,35 @@ export interface HoldingReview {
   time: number;
 }
 
+/** EMA 40/75 cross on 15-minute candles, newest first. */
+export interface Cross15Scan {
+  rows: { sym: string; sector: string; side: 1 | -1; ago: number; at: number; entry: number; stop: number; target: number; risk_pct: number; price: number; move: number }[];
+  checked: number;
+  /** When the newest candle closed, in seconds. */
+  asOf: number;
+}
+
+/** One story about the stock, from headlines that were really found. */
+export interface NewsStory {
+  heads: { time: string; title: string; source: string; link: string }[];
+  effect: "Good" | "Bad" | "Unclear";
+  weight: "High" | "Medium" | "Low";
+  kind: string;
+  why: string;
+}
+export interface NewsScan {
+  /** null: never scanned, and nothing else is set. */
+  time: number | null;
+  sym: string;
+  name: string;
+  mood: "Good" | "Bad" | "Mixed" | "Quiet";
+  summary: string;
+  items: NewsStory[];
+  read: number;
+  /** From the last daily candle. */
+  price: { day: string; close: number; chg: number | null; m1: number | null } | null;
+}
+
 export interface FxPast {
   n: number;
   win: number | null;

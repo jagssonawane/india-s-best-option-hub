@@ -4,14 +4,16 @@ import { useLocation, useNavigate, type Location } from "react-router-dom";
 export interface ChartOptions {
   trades?: boolean;
   strat?: string;
+  tf?: string;
 }
 const KEYS = ["chart", "tf", "trades", "strat", "exit"];
 
 /** The same address with this symbol's chart open, or with none. */
-export function withChart({ search, hash }: Location, symbol: string | null, { trades, strat }: ChartOptions = {}) {
+export function withChart({ search, hash }: Location, symbol: string | null, { trades, strat, tf }: ChartOptions = {}) {
   const p = new URLSearchParams(search);
   for (const k of KEYS) p.delete(k);
   if (symbol) p.set("chart", symbol);
+  if (tf) p.set("tf", tf);
   if (trades) p.set("trades", "1");
   if (strat) p.set("strat", strat);
   return { search: p.toString(), hash };

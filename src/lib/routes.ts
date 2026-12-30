@@ -185,6 +185,18 @@ export const ROUTES: RouteDef[] = [
     page: "Events",
     lazy: pageLoader("Events"),
   },
+  {
+    path: "/news-scanner",
+    title: "AI news scanner",
+    navLabel: "AI news scanner",
+    group: "Markets",
+    icon: "NewsScanner",
+    keywords: ["news", "headlines", "ai", "sentiment", "orders", "policy", "results", "catalyst"],
+    badge: "New",
+    description: "Pick a stock: an AI finds the headlines that could move its price and says which way.",
+    page: "NewsScanner",
+    lazy: pageLoader("NewsScanner"),
+  },
 
   // ── Swing trading (numbers from services/market-lab) ────────────────────
   {
@@ -227,9 +239,9 @@ export const ROUTES: RouteDef[] = [
     navLabel: "Strategy screener",
     group: "Swing trading",
     icon: "StrategyScreener",
-    keywords: ["screener", "ai scan", "ai review", "setup", "breakout", "pullback", "roe", "debt", "fundamentals", "profit factor", "swing"],
+    keywords: ["screener", "ai scan", "ai review", "setup", "breakout", "pullback", "roe", "debt", "fundamentals", "profit factor", "swing", "ipo base", "ema 40 75", "15 minute", "10 ema box", "flat base", "vcp"],
     badge: "New",
-    description: "Stocks where one of 23 swing strategies fired, with risk, past record, finances and an AI scan in plain words.",
+    description: "Stocks where one of 28 swing strategies fired, with risk, past record, finances and an AI scan in plain words.",
     page: "StrategyScreener",
     lazy: pageLoader("StrategyScreener"),
   },

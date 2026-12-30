@@ -358,6 +358,13 @@ export const SectorPerformanceIcon = createIcon("SectorPerformanceIcon", <>
   <path d="M12 12h5M12 17h3" {...soft} />
 </>);
 
+/** AI news scanner: a newspaper with a spark. */
+export const NewsScannerIcon = createIcon("NewsScannerIcon", <>
+  <path d="M13 4.5H4v15h16V12" />
+  <path d="M7 12h6M7 15.5h10" />
+  <path d="M18 3l1.1 2.9L22 7l-2.9 1.1L18 11l-1.1-2.9L14 7l2.9-1.1z" {...soft} />
+</>);
+
 /** Telegram bots: a paper plane. */
 export const TelegramBotsIcon = createIcon("TelegramBotsIcon", <>
   <path d="M20.5 4L3.5 11l6 2.5L12 20z" />

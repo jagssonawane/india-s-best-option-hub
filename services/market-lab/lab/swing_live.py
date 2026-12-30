@@ -26,7 +26,7 @@ OUT = M.DATA / "swing_summary.json"
 STATE = {"live": None, "t": 0, "signs": None}
 HOLD = 20           # stocks of the monthly momentum list
 EXIT_NAMES = {"trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
-              "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
+              "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA", "ema10": "close under 10 EMA"}
 
 
 def _stale(sym):
@@ -78,14 +78,13 @@ def setup_state(f):
 
 def trades_for(sym, strat=None, exit_mode=None, nifty=None):
     strat = strat if strat in S.STRATS else CAND["strat"]
-    exit_mode = exit_mode if exit_mode in S.EXITS else CAND["exit"] if strat == CAND["strat"] else "trail3"
+    exit_mode = exit_mode if exit_mode in S.EXITS else CAND["exit"] if strat == CAND["strat"] else S.OWN_EXIT.get(strat, "trail3")
     d = _load(sym)
-    if d is None or len(d) < 260:
+    if d is None or len(d) < (20 if strat == S.IPO else 260):
         return {"trades": [], "note": "Not enough daily history for a swing read."}
     f = S.features(d, nifty if nifty is not None else S.nifty_table())
     sig, stop = S.STRATS[strat][0](f)
-    sig = np.asarray(sig, bool)
-    sig[:220] = False
+    sig = S.ready(strat, sig, 220)
     ts = np.asarray(d.index.tz_convert("UTC").tz_localize(None).values.astype("datetime64[s]").astype("int64"))
     out, busy, n = [], -1, f["n"]
     for i in np.nonzero(sig)[0]:
@@ -105,7 +104,7 @@ def trades_for(sym, strat=None, exit_mode=None, nifty=None):
             continue
         j, px = S.follow(f, ie, stop[i], exit_mode)
         busy = j
-        maxd = {"rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120}[exit_mode]
+        maxd = S.MAX_DAYS[exit_mode]
         live = j == n - 1 and j - ie + 1 < maxd and abs(px - f["c"][j]) < 1e-9
         tgt = {"rr2_20": e + 2 * r, "rr3_40": e + 3 * r}.get(exit_mode)
         g = (px - e) / e

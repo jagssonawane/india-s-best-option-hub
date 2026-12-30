@@ -9,10 +9,12 @@ import pytest
 
 import ai
 import backtest
+import cross15
 import fx
 import htf
 import ict
 import market
+import newsscan
 import play
 import rules
 import screen
@@ -246,6 +248,14 @@ def test_statements_grow_against_the_same_quarter_a_year_before(monkeypatch):
     assert ai.company.statements("X' OR 1=1") == {"quarter": [], "year": []}
 
 
+def test_number_check_knows_financial_years_and_lakh_crore():
+    known = ai._numbers("2026-03-31 sales 267021 growth 1.4, cap falls 3 lakh crore")
+    for good in ("FY26 profit rose 1.4%.", "In FY 2025-26 growth was 1.4%.", "Q2 FY27 growth was 1.4%.", "Sales were 2.67 lakh crore.", "It fell 3 lakh crore."):
+        assert ai.grounded(good, known), good
+    for bad in ("FY26 profit rose 26%.", "Sales were 4.1 lakh crore.", "Sales were 2.67 crore.", "The target is 900."):
+        assert not ai.grounded(bad, known), bad
+
+
 def test_holding_review_keeps_only_what_the_facts_say_and_is_kept_for_a_week(monkeypatch, tmp_path):
     asked = []
 
@@ -260,7 +270,7 @@ def test_holding_review_keeps_only_what_the_facts_say_and_is_kept_for_a_week(mon
     monkeypatch.setattr(ai.company, "statements", lambda s: {"quarter": [{"ends": "2026-09-30", "sales": 120, "profit": 5, "sales_growth": 20.0, "profit_growth": None}], "year": []})
     monkeypatch.setattr(ai, "headlines", lambda s, n: [{"day": "2026-12-20", "title": "Fined 77 crore", "source": "X", "link": "https://x"}])
     r = ai.holding("ZZZ")
-    assert (r["summary"], r["for_it"], r["dropped"], r["news"]) == ("Sales grew 20%.", ["Sales grew 20%"], 1, "A fine of 77 crore.")
+    assert (r["summary"], r["for_it"], r["dropped"], r["news"]) == ("Sales grew 20%.", ["Sales grew 20%"], 2, "A fine of 77 crore.")
     assert ai.holding("ZZZ") == r and len(asked) == 1 and "https://x" not in asked[0]
     ai.holding("ZZZ", fresh=True)
     assert len(asked) == 2
@@ -365,10 +375,12 @@ def test_own_swing_strategy_is_screened(monkeypatch):
     monkeypatch.setattr(rules, "own", lambda: [mine, {**mine, "name": "Forex one", "market": "fx"}])
     own = screen._own()
     assert list(own) == ["Mine"]
-    n = 10
+    n = 260
     f = {"n": n, "o": np.full(n, 100.0), "c": np.full(n, 101.0), "h": np.full(n, 102.0), "l": np.full(n, 99.0), "atr": np.full(n, 1.0)}
     monkeypatch.setattr(screen.S, "STRATS", {})
     assert [(s["strat"], s["kind"], s["past"]) for s in screen.signals(f, {}, "X", own)] == [("Mine", "own", None)]
+    short = {k: v[:100] if isinstance(v, np.ndarray) else 100 for k, v in f.items()}
+    assert screen.signals(short, {}, "X", own) == []          # under a year of candles only the IPO base is looked for
 
 
 def walk(seed, n=24_000):
@@ -676,3 +688,61 @@ def test_an_alert_without_candles_is_unknown_and_does_not_stop_the_others(monkey
     got = track.results([{**base, "id": "a", "kind": "ict_fx", "sym": "EURUSD"}, {**base, "id": "b", "kind": "ict_swing", "sym": "TCS"}])["results"]
     assert got["a"]["status"] == "unknown" and (got["b"]["status"], got["b"]["r"]) == ("target", 2.0)
     assert pd.Timestamp(got["b"]["endedAt"], unit="s", tz="Asia/Kolkata").strftime("%d %H:%M") == "30 09:15"
+
+
+def test_news_scan_keeps_what_the_headlines_say_and_saves_it(monkeypatch, tmp_path):
+    heads = [{"time": "2026-12-29T10:00:00+00:00", "title": t, "source": "X", "link": f"https://{i}", "tag": "NEWS"} for i, t in enumerate(("HAL wins 6,200 crore order", "Jet order for HAL", "HAL plant fined"))]
+    item = lambda ids, why, weight="Low": {"ids": ids, "effect": "Good", "weight": weight, "kind": "Order", "why": why}
+    asked, searched = [], []
+
+    def model(schema, rules, message):
+        asked.append(message)
+        return schema(mood="Good", summary="Orders lead. It may reach 9000.", items=[item([1, 2, 99], "An order of 6,200 crore."), item([2], "Again."), item([3], "Costs 900 crore.", "High"), item([0, -1], "Nothing.")])
+    monkeypatch.setattr(newsscan, "SAVED", tmp_path)
+    monkeypatch.setattr(newsscan.news, "search", lambda q, days, limit: searched.append(q) or heads)
+    monkeypatch.setattr(ai, "chosen", lambda: ("groq", "m", "secret"))
+    monkeypatch.setattr(ai, "ask", model)
+    monkeypatch.setattr(newsscan.screen, "data", lambda: {"rows": [{"sym": "HAL", "name": "Hindustan Aeronautics Limited", "close": 4500, "chg": 1.0, "m1": 2.0}], "day": "2026-12-29"})
+    assert newsscan.scan("HAL", 30) == {"time": None} and not asked
+    r = newsscan.scan("HAL", 30, run=True)
+    assert searched == ['"Hindustan Aeronautics" OR HAL']
+    assert [(len(x["heads"]), x["why"]) for x in r["items"]] == [(1, ""), (2, "An order of 6,200 crore.")]
+    assert r["summary"] == "Orders lead." and r["price"]["close"] == 4500 and newsscan.scan("HAL", 30) == r
+    newsscan.scan("HAL", 30, run=True)              # within ten minutes: the same answer, no second call
+    assert len(asked) == 1
+    monkeypatch.setattr(newsscan.news, "search", lambda q, days, limit: [])
+    with pytest.raises(RuntimeError, match="No headlines"):
+        newsscan.scan("HAL", 7, run=True)
+    with pytest.raises(RuntimeError, match="Unknown"):
+        newsscan.scan("../etc", 7)
+
+
+def bars15(closes):
+    c = np.array(closes, float)
+    o = np.r_[c[0], c[:-1]]
+    return pd.DataFrame({"t": np.arange(len(c)) * 900, "o": o, "h": np.maximum(o, c) + 0.1, "l": np.minimum(o, c) - 0.1, "c": c, "last": np.arange(len(c)) * 900 + 840})
+
+
+def test_ema_40_75_cross_is_fresh_holds_and_mirrors():
+    fall = np.linspace(130, 100, 300)
+    d = bars15(np.r_[fall, 100 + np.arange(1, 60) * 0.4])
+    up = next(i for i in range(301, len(d) + 1) if cross15.crosses(d.iloc[:i]))
+    x = cross15.crosses(d.iloc[:up])
+    assert (x["side"], x["ago"]) == (1, 0) and x["stop"] < d["l"].iloc[up - 20:up].min() and x["target"] - x["entry"] == pytest.approx(2 * (x["entry"] - x["stop"]), abs=0.02)
+    later = cross15.crosses(d.iloc[:up + 5])
+    assert later["ago"] == 5 and later["at"] == x["at"] and later["entry"] == d["o"].iloc[up]
+    assert cross15.crosses(d.iloc[:up + 5], fresh=5) is None
+    m = d.assign(o=300 - d["o"], h=300 - d["l"], l=300 - d["h"], c=300 - d["c"])
+    y = cross15.crosses(m.iloc[:up])
+    assert y["side"] == -1 and y["stop"] == pytest.approx(300 - x["stop"], abs=0.01)
+    hit = d.iloc[:up + 3].copy()
+    hit.loc[hit.index[-1], "l"] = x["stop"] - 1
+    assert cross15.crosses(hit) is None
+    assert cross15.crosses(d.iloc[100:up]) is None                      # too few candles
+
+
+def test_a_forming_15_minute_candle_does_not_count():
+    d = bars15([1, 2, 3])
+    assert len(cross15.finished(d.assign(last=[840, 1740, 2300]), 2400)) == 2       # its last minutes are not saved
+    assert len(cross15.finished(d, 2700)) == 3
+    assert len(cross15.finished(d.assign(last=[840, 1740, 2300]), 3300)) == 3       # they are not coming any more

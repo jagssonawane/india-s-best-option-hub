@@ -1,4 +1,4 @@
-"""Every stock at its latest daily close: which of Market Lab's 23 swing strategies fired, at what entry, stop and
+"""Every stock at its latest daily close: which of Market Lab's 28 swing strategies fired, at what entry, stop and
 2R level, and how that strategy did on this stock before (5 years, after costs)."""
 import json
 import sys
@@ -36,7 +36,7 @@ def _clean(sym):
         return None
     d = d[d.volume > 0]
     d = d[~d.index.duplicated(keep="last")]
-    return d if len(d) >= 260 else None
+    return d if len(d) >= 20 else None
 
 
 def past_stats(trades, best_exit):
@@ -57,6 +57,8 @@ def signals(f, stats, sym, own=None):
     """Strategies that fired in the last LOOKBACK sessions and whose stop has not been hit since."""
     n, out = f["n"], []
     for name, (fn, kind) in {**S.STRATS, **(own or {})}.items():
+        if n < 260 and name != S.IPO:           # a new listing has no long averages yet
+            continue
         sig, stop = fn(f)
         hits = np.nonzero(np.asarray(sig, bool)[n - LOOKBACK:])[0]
         if not len(hits):
@@ -97,7 +99,7 @@ def build():
     summary = json.loads((M.DATA / "swing_summary.json").read_text())
     trades = pd.read_pickle(M.DATA / "swing_trades.pkl")
     works = summary["strategies"]
-    best_exit = {k: works[k]["exit"] if k in works else "mr5" if kind == "mr" else "trail3" for k, (_, kind) in S.STRATS.items()}
+    best_exit = {k: works[k]["exit"] if k in works else "mr5" if kind == "mr" else S.OWN_EXIT.get(k, "trail3") for k, (_, kind) in S.STRATS.items()}
     stats = past_stats(trades, best_exit)
     rows = []
     for p in sorted((B.ROOT / "1d").glob("*.pkl")):
@@ -120,7 +122,7 @@ def build():
 
 
 S_EXIT = {"trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
-          "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
+          "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA", "ema10": "close under 10 EMA"}
 
 
 def _files_key():

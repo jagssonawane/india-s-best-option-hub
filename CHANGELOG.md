@@ -8,6 +8,14 @@
   the month. Both are worked out after each close; `docs/SCORING.md` has their test.
 - Stock charts: "Support and resistance" and "Candle patterns" are switches of their own, off at first and then remembered. Ten patterns, as
   small flags; "All levels" shows the older ones too.
+- Strategy screener: five setups from the Market Strength PDFs, "10 EMA box breakout", "Flat base breakout", "21/50 EMA cross, then base",
+  "Pullback to 21 EMA after a run" and "IPO base", with their record; companies listed for less than a year are now checked for the last one.
+  None has a steady edge in the five-year record; `docs/SCORING.md` has 20 years. The record itself was rebuilt with candles up to 29 December.
+- Strategy screener: a 15-minute view with the EMA 40/75 cross of the F&O stocks, buys and sells, renewed every minute of market time from the
+  stored candles. The same rule is in the Forex screener and the forex backtester. The test found no edge.
+- AI news scanner (`/news-scanner`): choose a stock, and an AI picks its headlines of 7, 30 or 90 days that could move the price, and which way.
+  Numbers that no headline mentions are dropped. Opening the page shows the last scan and costs no AI request.
+- AI reviews: true sentences with "FY26" or an amount in lakh crore are no longer thrown out, and sentences left out are counted.
 - Portfolio: a demo portfolio with 40 invented trades at real prices, kept apart from the reader's own, and an "AI review" tab: buy more, keep
   or sell for each holding, from its results, headlines and trend. It needs an AI model (STOCKSENSE_CONFIG).
 

@@ -288,5 +288,49 @@ class Signs(unittest.TestCase):
         self.assertEqual((off["cash"], off["stocks"], len(off["sell"])), (True, [], 20))
 
 
+class PdfSetups(unittest.TestCase):
+    NIFTY = pd.DataFrame({"c": 1.0, "sma200": 1.0, "roc63": 0.0}, index=[pd.Timestamp("2023-01-02").date()])
+
+    def features(self, rows, start="2024-01-01"):
+        return swing_live.S.features(candles(rows, start), self.NIFTY)
+
+    def test_none_of_them_looks_ahead(self):
+        r = np.random.default_rng(5)
+        n = 900
+        c = 100 * np.exp(np.cumsum(r.normal(0.0012, 0.017, n)))
+        o = np.r_[c[0], c[:-1]]
+        d = candles(np.c_[o, np.maximum(o, c) * 1.004, np.minimum(o, c) * 0.996, c], "2023-06-01").assign(volume=r.lognormal(0, 0.5, n))
+        fired = 0
+        for name in ("10 EMA box breakout", "Flat base breakout", "21/50 EMA cross, then base", "Pullback to 21 EMA after a run", "IPO base"):
+            fn = swing_live.S.STRATS[name][0]
+            sig, stop = fn(swing_live.S.features(d, self.NIFTY))
+            fired += sig.sum()
+            for k in (90, 500, 777):
+                cut, st = fn(swing_live.S.features(d.iloc[:k], self.NIFTY))
+                self.assertTrue((cut == sig[:k]).all(), name)
+                np.testing.assert_allclose(st[cut], stop[:k][cut])
+        self.assertGreater(fired, 5)
+
+    def test_box_on_the_10_ema(self):
+        run = [[100 + i, 101.5 + i, 99.5 + i, 101 + i] for i in range(70)]
+        box = [[170, 172, 168, 170]] * 6
+        name = "10 EMA box breakout"
+        sig, stop = swing_live.S.STRATS[name][0](self.features(run + box + [[171, 176, 170, 175]]))
+        self.assertTrue(sig[-1])
+        self.assertLess(stop[-1], 168)
+        sig, _ = swing_live.S.STRATS[name][0](self.features(run + box + [[171, 176, 170, 171.5]]))     # only a poke above it
+        self.assertFalse(sig[-1])
+
+    def test_ipo_base_needs_a_new_listing_and_counts_from_its_first_weeks(self):
+        rows = [[100, 104, 99, 103], [103, 120, 102, 118]] + [[112, 116, 108, 112]] * 14 + [[113, 124, 112, 123]]
+        d = candles(rows, "2024-01-01")
+        d.iloc[-1, d.columns.get_loc("volume")] = 5000
+        f = swing_live.S.features(d, self.NIFTY)
+        sig, stop = swing_live.S.s_ipo(f)
+        self.assertEqual(list(np.nonzero(swing_live.S.ready("IPO base", sig, 260))[0]), [16])
+        self.assertLess(stop[16], 108)
+        self.assertFalse(swing_live.S.s_ipo({**f, "listed": False})[0].any())
+
+
 if __name__ == "__main__":
     unittest.main()

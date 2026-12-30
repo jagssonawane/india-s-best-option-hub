@@ -4,7 +4,7 @@ features.mirror). The trend filter, the entry window and the exits are applied b
 import numpy as np
 import pandas as pd
 
-from .features import shift
+from .features import ema, shift
 
 
 def cross_up(a, b):
@@ -275,6 +275,10 @@ def double_bottom(f):
     return sig, stop
 
 
+def ema_40_75(f):
+    return nz(cross_up(ema(f["c"], 40), ema(f["c"], 75))), pd.Series(f["l"]).rolling(20).min().values - 0.2 * f["atr"]
+
+
 STRATEGIES = {
     # breakouts / opening
     "ORB 15m": orb15, "ORB 30m": orb30, "Gap & go": gap_and_go, "Opening drive": open_drive,
@@ -282,7 +286,7 @@ STRATEGIES = {
     "Keltner break": keltner, "BB squeeze": bb_squeeze, "NR7 + ORB": nr7_orb, "Bull flag": flag,
     "Inside bar break": inside_break, "Afternoon HOD": afternoon_hod,
     # VWAP / MAs / momentum
-    "VWAP pullback": vwap_pullback, "VWAP reclaim": vwap_reclaim, "EMA 9/21 cross": ema_cross,
+    "VWAP pullback": vwap_pullback, "VWAP reclaim": vwap_reclaim, "EMA 9/21 cross": ema_cross, "EMA 40/75 cross": ema_40_75,
     "EMA20 pullback": ema20_pullback, "Supertrend flip": supertrend_flip, "MACD cross": macd_cross,
     "RSI pullback": rsi_pullback, "RSI2 dip": rsi2_dip, "ADX trend": adx_trend, "Heikin-Ashi": heikin_ashi,
     "VWAP+EMA+RSI": momentum_combo, "ORB+VWAP+RVOL": orb_vwap_rvol, "RS pullback": rs_pullback,

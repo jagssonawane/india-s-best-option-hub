@@ -184,8 +184,15 @@ def _numbers(text):
     return {float(x.replace(",", "").rstrip(".")) for x in NUM.findall(text)}
 
 
+FISCAL = re.compile(r"\bFY\s?'?(?:20)?\d\d(?:\s?[-\u2010-\u2013/]\s?(?:20)?\d\d)?\b", re.I)
+LAKH_CRORE = re.compile(r"(\d[\d,]*\.?\d*)\s*lakh[\s\u2010-\u2013-]*crore", re.I)
+
+
 def grounded(text, known):
-    """True when each number in the sentence is one of the facts, allowing for rounding. Small counts pass."""
+    """True when each number in the sentence is one of the facts, allowing for rounding. Small counts and the name of a financial year pass."""
+    text = FISCAL.sub("", text)
+    # The facts are in crore, but people write large sums in lakh crore; a headline may already do so.
+    text = LAKH_CRORE.sub(lambda m: m[0] if grounded(m[1], known) else str(round(float(m[1].replace(",", "").rstrip(".")) * 1e5)), text)
     return all(n <= 10 and n == int(n) or any(abs(n - k) <= max(0.06, 0.006 * k) or round(k) == n for k in known) for n in _numbers(text))
 
 
@@ -210,14 +217,19 @@ def facts(sym):
 
 
 def keep_grounded(out, facts_text, lists, texts):
-    """Drops every point and sentence with a number that is not in the facts, and counts the points."""
+    """Drops every point and sentence with a number that is not in the facts, and counts them."""
     known = _numbers(facts_text)
-    n = sum(len(out[k]) for k in lists)
+    out, dropped = dict(out), 0
     for k in lists:
-        out[k] = [x for x in out[k] if grounded(x, known)]
+        kept = [x for x in out[k] if grounded(x, known)]
+        dropped += len(out[k]) - len(kept)
+        out[k] = kept
     for k in texts:
-        out[k] = " ".join(s for s in re.split(r"(?<=[.!?])\s+", out[k]) if grounded(s, known))
-    return {**out, "dropped": n - sum(len(out[k]) for k in lists)}
+        said = [s for s in re.split(r"(?<=[.!?])\s+", out[k]) if s]
+        kept = [s for s in said if grounded(s, known)]
+        dropped += len(said) - len(kept)
+        out[k] = " ".join(kept)
+    return {**out, "dropped": dropped}
 
 
 class HoldingReview(BaseModel):
