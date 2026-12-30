@@ -26,6 +26,12 @@ describe("chart studies", () => {
     expect(lines.map((l) => [l.key, l.points[0].time, l.points.length])).toEqual([["ema50", 49, 11]]);
   });
 
+  it("draws the chosen strategy's averages in place of EMA 50 and 200", () => {
+    const candles = Array.from({ length: 80 }, (_, i) => candle(i, i));
+    const lines = studyLines(candles, DEFAULT_STUDIES, () => "", ["EMA 40", "SMA 75"]);
+    expect(lines.map((l) => [l.key, l.points[0]])).toEqual([["avg0", { time: 39, value: 19.5 }], ["avg1", { time: 74, value: 37 }]]);
+  });
+
   it("reads pivots from the previous day, or none", () => {
     expect(Object.fromEntries(pivotLevels({ high: 110, low: 90, close: 100 }))).toEqual({ P: 100, R1: 110, S1: 90, R2: 120, S2: 80, R3: 140, S3: 60 });
     expect(pivotLevels({ high: 110, low: 90 })).toEqual([]);

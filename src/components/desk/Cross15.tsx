@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { num } from "@/components/stockScan/format";
 import { Segmented } from "@/components/strategy/Segmented";
+import { CROSS_15 } from "@/components/swing/ChartView";
 import { ChartLink } from "@/components/swing/ChartPopup";
 import { LabState, Panel, Pct } from "@/components/swing/parts";
 import { Badge } from "@/components/ui/badge";
@@ -55,7 +56,7 @@ export function Cross15() {
               {rows.map((r) => (
                 <TableRow key={r.sym}>
                   <TableCell>
-                    <ChartLink symbol={r.sym} tf="15m" />
+                    <ChartLink symbol={r.sym} tf="15m" strat={CROSS_15} />
                     <span className="block text-body-sm text-muted-foreground">{r.sector}</span>
                   </TableCell>
                   <TableCell>

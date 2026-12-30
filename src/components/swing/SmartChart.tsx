@@ -22,6 +22,7 @@ import {
 } from "lightweight-charts";
 import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { StudyLayer } from "@/components/chart/studyLayer";
+import { AVERAGE_INKS } from "@/components/chart/averageInks";
 import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
 import { PATTERN_FLAGS, breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags, type Tag } from "./chartLevels";
 import type { SessionSpan } from "@/lib/desk/sessions";
@@ -323,13 +324,15 @@ export interface SmartChartProps extends Omit<Scene, "ink"> {
   /** The candle being formed, from the newest price. */
   live: Candle | null;
   studies: Studies;
+  /** The chosen strategy's moving averages, drawn in place of EMA 50 and 200. */
+  averages?: readonly string[];
   /** Decimals of a price, when not the two of a rupee. */
   digits?: number;
   /** Bring this trade into view. */
   goTo: Trade | null;
 }
 
-export function SmartChart({ data, layers, all, trades, hot, plot, sessions, words, live, goTo, studies, digits = 2 }: SmartChartProps) {
+export function SmartChart({ data, layers, all, trades, hot, plot, sessions, words, live, goTo, studies, averages, digits = 2 }: SmartChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const ink = useInk();
   const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
@@ -392,8 +395,8 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
   useEffect(() => {
     const lq = data.read?.liquidity;
     const pivots = studies.pivots ? pivotLevels({ high: lq?.pdh ?? undefined, low: lq?.pdl ?? undefined, close: lq?.pdc ?? undefined }) : [];
-    api.current?.lines.show(studyLines(data.candles, { ...studies, vwap: false }, String), pivots, { ema50: ink("gold"), ema200: ink("zone"), bb: ink("muted"), vwap: ink("blue"), pivots: ink("ink2") }, digits);
-  }, [data, studies, ink, digits]);
+    api.current?.lines.show(studyLines(data.candles, { ...studies, vwap: false }, String, averages), pivots, { averages: AVERAGE_INKS.map((k) => ink(k)), ema50: ink("gold"), ema200: ink("zone"), bb: ink("muted"), vwap: ink("blue"), pivots: ink("ink2") }, digits);
+  }, [data, studies, averages, ink, digits]);
 
   // A refresh of the same chart must not move the view the reader chose.
   useEffect(() => {

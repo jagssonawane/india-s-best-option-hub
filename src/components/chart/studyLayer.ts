@@ -27,8 +27,8 @@ export function useStudies(): [Studies, (key: Study) => void] {
   return [on, toggle];
 }
 
-export type StudyColors = Record<Study, string>;
-const COLOR_OF: Record<StudyLine["key"], Study> = { ema50: "ema50", ema200: "ema200", bbu: "bb", bbm: "bb", bbl: "bb", vwap: "vwap" };
+export type StudyColors = Record<Study, string> & { averages?: readonly string[] };
+const COLOR_OF: Record<string, Study> = { ema50: "ema50", ema200: "ema200", bbu: "bb", bbm: "bb", bbl: "bb", vwap: "vwap" };
 
 /** One chart's indicator series. A refresh updates them in place; a removed chart takes them with it. */
 export class StudyLayer {
@@ -45,14 +45,15 @@ export class StudyLayer {
         this.series.delete(key);
       }
     for (const l of lines) {
-      const color = colors[COLOR_OF[l.key]];
+      const average = l.key.startsWith("avg");
+      const color = average ? colors.averages![Number(l.key.slice(3)) % colors.averages!.length] : colors[COLOR_OF[l.key]];
       let s = this.series.get(l.key);
       if (!s) {
         // The candles alone set the price scale: a far-off average must not flatten them.
         s = this.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null });
         this.series.set(l.key, s);
       }
-      s.applyOptions({ color, lineWidth: l.key === "ema200" ? 2 : 1, lineStyle: l.key === "bbm" || l.key === "vwap" ? LineStyle.Dashed : LineStyle.Solid });
+      s.applyOptions({ color, lineWidth: average || l.key === "ema200" ? 2 : 1, lineStyle: l.key === "bbm" || l.key === "vwap" ? LineStyle.Dashed : LineStyle.Solid });
       s.setData(l.points.map((p) => ({ time: p.time as Time, value: p.value, ...(p.breaks ? { color: "transparent" } : {}) })));
     }
     for (const p of this.prices) this.main.removePriceLine(p);

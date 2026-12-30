@@ -13,6 +13,8 @@ import { PublishButton } from "@/components/desk/PublishButton";
 import { CHART_TFS, OLD, useFxChart, when } from "@/components/desk/useFxChart";
 import { num, toneOf } from "@/components/stockScan/format";
 import { Disclaimer } from "@/components/stockScan/parts";
+import { AverageKey } from "@/components/chart/AverageKey";
+import { useAverages } from "@/components/chart/useAverages";
 import { Segmented } from "@/components/strategy/Segmented";
 import { SmartChart, type Layer, type Layers } from "@/components/swing/SmartChart";
 import { LabState, Panel } from "@/components/swing/parts";
@@ -119,6 +121,7 @@ export default function ForexIct() {
   const plot = useMemo(() => (read ? { label: LABEL[htf], bias: read.bias, range: read.range, fit, digits } : undefined), [read, htf, fit, digits]);
   const layers = useMemo(() => ({ vwap: false, ...Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])), ...(key ? { liquidity: true } : {}) }) as Layers, [off, key]);
   const drawn = strat && tf !== "1d" ? strat : "";
+  const averages = useAverages("intraday", drawn || undefined);
   const other = useDesk<FxTrades>("fx/trades", { sym, tf, strat: drawn }, { enabled: !!sym && !!drawn, every: 30_000 }).data;
   const trades = useMemo(() => (drawn ? (other ? { sym: other.sym, trades: other.trades } : null) : plotted ? { sym: plotted.sym, trades: plotted.trades } : null), [drawn, other, plotted]);
   const pip = d?.pip;
@@ -183,6 +186,7 @@ export default function ForexIct() {
               {drawn} trades ×
             </Chip>
           ) : null}
+          <AverageKey averages={averages} />
         </div>
         <div className="ml-auto">
           <FullWindowButton full={full} onChange={setFull} />
@@ -202,7 +206,7 @@ export default function ForexIct() {
       {read && d ? <p className="mb-2 max-w-[110ch] text-body-sm">{reading(read, LABEL[htf], price ?? read.price, d.digits, when)}</p> : null}
       <div className={cn("ml relative", full ? "h-[max(320px,calc(100dvh-230px))]" : "h-[380px] md:h-[540px]")}>
         {data ? (
-          <SmartChart data={data} digits={d?.digits} layers={layers} all={false} trades={trades} hot={hot} live={bar} goTo={goTo} studies={NO_STUDIES} plot={plot} sessions={sessions} words={words} />
+          <SmartChart data={data} digits={d?.digits} layers={layers} all={false} trades={trades} hot={hot} live={bar} goTo={goTo} studies={NO_STUDIES} averages={averages} plot={plot} sessions={sessions} words={words} />
         ) : (
           <LabState label="Chart" error={chart.error} loading={chart.isPending} onRetry={() => void chart.refetch()} />
         )}

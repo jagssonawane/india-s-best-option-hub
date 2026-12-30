@@ -1,5 +1,6 @@
 """python -m pytest -q  (no network, no MetaTrader, no AI key needed)"""
 import json
+from pathlib import Path
 import sys
 import types
 
@@ -746,3 +747,31 @@ def test_a_forming_15_minute_candle_does_not_count():
     assert len(cross15.finished(d.assign(last=[840, 1740, 2300]), 2400)) == 2       # its last minutes are not saved
     assert len(cross15.finished(d, 2700)) == 3
     assert len(cross15.finished(d.assign(last=[840, 1740, 2300]), 3300)) == 3       # they are not coming any more
+
+
+def test_the_chart_draws_the_averages_each_rule_reads():
+    """src/lib/chart/strategyAverages.json against the source of the rules."""
+    import inspect
+    import re
+    from lab import strategies, swing
+
+    def read(fn, mod, seen):
+        if fn in seen:
+            return set()
+        seen.add(fn)
+        src = inspect.getsource(fn)
+        got = set(re.findall(r'f\["((?:ema|sma)\d+|uptrend)"\]', src)) | {f"ema{n}" for n in re.findall(r"ema\([^()]*, (\d+)\)", src)}
+        for name in re.findall(r"\b([a-z_]\w+)\(f", src):
+            if inspect.isfunction(getattr(mod, name, None)):
+                got |= read(getattr(mod, name), mod, seen)
+        return got
+
+    def averages(fn, mod):
+        got = read(fn, mod, set())
+        if "uptrend" in got:
+            got = got - {"uptrend"} | set(re.findall(r"(?:ema|sma)\d+", next(x for x in inspect.getsource(swing.features).splitlines() if 'f["uptrend"]' in x)))
+        return [f"{k[:3].upper()} {k[3:]}" for k in sorted(got, key=lambda k: int(k[3:]))]
+
+    want = {"intraday": {n: averages(fn, strategies) for n, fn in strategies.STRATEGIES.items()}, "swing": {n: averages(fn, swing) for n, (fn, _) in swing.STRATS.items()}}
+    assert want["intraday"]["EMA 40/75 cross"] == ["EMA 40", "EMA 75"]
+    assert json.loads((Path(__file__).parents[2] / "src/lib/chart/strategyAverages.json").read_text()) == want

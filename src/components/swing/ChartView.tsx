@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ENGINE_OFF, useLab, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
 import { INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
+import { AverageKey } from "@/components/chart/AverageKey";
+import { useAverages } from "@/components/chart/useAverages";
 import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
 import { Levels, Trades } from "./ChartPanels";
@@ -42,6 +44,11 @@ function readOff(): Layer[] {
     return OPTIONAL;
   }
 }
+
+/** The swing system whose trades are drawn when no strategy is chosen. */
+const SYSTEM = "VCP tightening break";
+/** The one rule for stocks on 15-minute candles; the others read daily ones. */
+export const CROSS_15 = "EMA 40/75 cross";
 
 /** What the reader chose; a missing choice means the default. */
 export interface View {
@@ -124,6 +131,11 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const change = price !== null && prev ? (price / prev - 1) * 100 : (stock?.pct ?? null);
   const tone = (change ?? 0) >= 0 ? "up" : "down";
   const strategies = (index ? summary.data?.list : lab.data?.list) ?? [];
+  // A name that is not in the list has no trades to draw: the engine then answers with its own system.
+  const strat = trades && !index && (!view.strat || (lab.data && !lab.data.list.includes(view.strat))) ? SYSTEM : view.strat;
+  // Averages of other candles than the rule's own would be other lines.
+  const own = index ? tf !== "1d" : strat === CROSS_15 ? tf === "15m" : tf === "1d";
+  const averages = useAverages(index || strat === CROSS_15 ? "intraday" : "swing", own ? strat : undefined);
   const exits = index ? INTRADAY_EXITS : (lab.data?.exits ?? {});
 
   return (
@@ -162,7 +174,8 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
           ))}
         </div>
         <div className="grp" role="group" aria-label="Indicators">
-          {STUDIES.filter((s) => s.key !== "vwap").map((s) => (
+          <AverageKey averages={averages} />
+          {STUDIES.filter((s) => s.key !== "vwap" && !(averages.length && s.key.startsWith("ema"))).map((s) => (
             <button key={s.key} type="button" className={cn("btn", studies[s.key] && "on")} aria-pressed={studies[s.key]} title={s.title} onClick={() => toggleStudy(s.key)}>
               {s.label}
             </button>
@@ -199,7 +212,7 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
         <div style={{ minWidth: 0 }}>
           <div className="mcw">
             {d ? (
-              <SmartChart data={d} layers={layers} all={all} trades={answer.data ?? null} hot={hot} live={live} goTo={goTo} studies={studies} />
+              <SmartChart data={d} layers={layers} all={all} trades={answer.data ?? null} hot={hot} live={live} goTo={goTo} studies={studies} averages={averages} />
             ) : (
               <div className="wait">
                 {chart.error ? (

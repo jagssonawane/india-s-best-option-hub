@@ -11,6 +11,8 @@
 - Strategy screener: five setups from the Market Strength PDFs, "10 EMA box breakout", "Flat base breakout", "21/50 EMA cross, then base",
   "Pullback to 21 EMA after a run" and "IPO base", with their record; companies listed for less than a year are now checked for the last one.
   None has a steady edge in the five-year record; `docs/SCORING.md` has 20 years. The record itself was rebuilt with candles up to 29 December.
+- Charts draw the moving averages of the chosen strategy, such as EMA 40 and 75, in place of EMA 50 and 200, on the candles its rule reads: stock
+  charts, forex pop-ups and the ICT tracker, also for your own strategies.
 - Strategy screener: a 15-minute view with the EMA 40/75 cross of the F&O stocks, buys and sells, renewed every minute of market time from the
   stored candles. The same rule is in the Forex screener and the forex backtester. The test found no edge.
 - AI news scanner (`/news-scanner`): choose a stock, and an AI picks its headlines of 7, 30 or 90 days that could move the price, and which way.

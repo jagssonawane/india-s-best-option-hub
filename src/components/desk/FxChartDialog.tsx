@@ -11,6 +11,8 @@ import { dollars, pipText, tradeWords, useLots } from "@/lib/desk/lots";
 import { CHART_TFS, OLD, clock, useFxChart, when } from "./useFxChart";
 import type { LabChart, Trade, TradesAnswer } from "@/lib/swing/api";
 import { hasSessions, sessionHours, sessionSpans, useSessions } from "@/lib/desk/sessions";
+import { AverageKey } from "@/components/chart/AverageKey";
+import { useAverages } from "@/components/chart/useAverages";
 import { useStudies } from "@/components/chart/studyLayer";
 import { STUDIES } from "@/lib/chart/studies";
 import { cn } from "@/lib/utils";
@@ -59,6 +61,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
   const layers = useMemo(() => Object.fromEntries(LAYERS.map(([k]) => [k, !off.includes(k)])) as Layers, [off]);
   const sessions = useMemo(() => (sessionsOn && d && hasSessions(d.tf) ? sessionSpans(d.candles) : undefined), [sessionsOn, d]);
   const trades = strat && tf !== "1d" ? t.data : undefined;
+  const averages = useAverages("intraday", strat && tf !== "1d" ? strat : undefined);
   const s = trades?.summary;
   const cash = trades?.cash;
   const lots = useLots();
@@ -120,7 +123,8 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
               </button>
             </div>
             <div className="grp" role="group" aria-label="Indicators">
-              {STUDIES.filter((s) => s.key !== "vwap").map((s) => (
+              <AverageKey averages={averages} />
+              {STUDIES.filter((s) => s.key !== "vwap" && !(averages.length && s.key.startsWith("ema"))).map((s) => (
                 <button key={s.key} type="button" className={cn("btn", studies[s.key] && "on")} aria-pressed={studies[s.key]} title={s.title} onClick={() => toggleStudy(s.key)}>
                   {s.label}
                 </button>
@@ -144,7 +148,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
             <div style={{ minWidth: 0 }}>
               <div className="mcw">
                 {d ? (
-                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} sessions={sessions} words={words} />
+                  <SmartChart data={d as unknown as LabChart} digits={d.digits} layers={layers} all={false} trades={(trades as TradesAnswer | undefined) ?? null} hot={hot} live={bar} goTo={goTo} studies={studies} averages={averages} sessions={sessions} words={words} />
                 ) : (
                   <div className="wait">
                     <LabState label="Chart" error={q.error} loading={q.isPending} onRetry={() => void q.refetch()} />

@@ -22,7 +22,7 @@ export interface StudyCandle {
 }
 type Values = (number | null)[];
 export interface StudyLine {
-  key: "ema50" | "ema200" | "bbu" | "bbm" | "bbl" | "vwap";
+  key: "ema50" | "ema200" | "bbu" | "bbm" | "bbl" | "vwap" | `avg${number}`;
   /** `breaks`: a new day starts here, so no line comes in from the left. */
   points: { time: number; value: number; breaks?: boolean }[];
 }
@@ -55,7 +55,8 @@ export function dailyVwap(candles: readonly StudyCandle[], dayOf: (time: number)
   });
 }
 
-export function studyLines(candles: readonly StudyCandle[], on: Studies, dayOf: (time: number) => string): StudyLine[] {
+/** `averages`: those of the chosen strategy, such as "EMA 40". They take the place of EMA 50 and 200. */
+export function studyLines(candles: readonly StudyCandle[], on: Studies, dayOf: (time: number) => string, averages: readonly string[] = []): StudyLine[] {
   const closes = candles.map((c) => c.close);
   const line = (key: StudyLine["key"], values: Values): StudyLine => ({ key, points: candles.flatMap((c, i) => (values[i] === null ? [] : [{ time: c.time, value: values[i]! }])) });
   const out: StudyLine[] = [];
@@ -63,8 +64,12 @@ export function studyLines(candles: readonly StudyCandle[], on: Studies, dayOf: 
     const b = bollinger(closes);
     out.push(line("bbu", b.up), line("bbm", b.mid), line("bbl", b.low));
   }
-  if (on.ema50) out.push(line("ema50", ema(closes, 50)));
-  if (on.ema200) out.push(line("ema200", ema(closes, 200)));
+  averages.forEach((name, i) => {
+    const [kind, n] = name.split(" ");
+    out.push(line(`avg${i}`, kind === "SMA" ? bollinger(closes, Number(n)).mid : ema(closes, Number(n))));
+  });
+  if (on.ema50 && !averages.length) out.push(line("ema50", ema(closes, 50)));
+  if (on.ema200 && !averages.length) out.push(line("ema200", ema(closes, 200)));
   if (on.vwap) {
     const v = line("vwap", dailyVwap(candles, dayOf));
     out.push({ ...v, points: v.points.map((p, i) => (i && dayOf(p.time) !== dayOf(v.points[i - 1].time) ? { ...p, breaks: true } : p)) });

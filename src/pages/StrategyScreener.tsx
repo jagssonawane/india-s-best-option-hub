@@ -230,7 +230,7 @@ export default function StrategyScreener() {
                       return (
                         <TableRow key={r.sym}>
                           <TableCell className="px-3">
-                            <ChartLink symbol={r.sym} trades={!!s && s.kind !== "own"} strat={s?.kind === "own" ? undefined : s?.strat} />
+                            <ChartLink symbol={r.sym} trades={!!s && s.kind !== "own"} strat={s?.strat} />
                             <TextLink to={stockHref(r.sym)} className="block max-w-36 truncate text-body-sm font-normal text-muted-foreground">
                               {r.sector}
                             </TextLink>
