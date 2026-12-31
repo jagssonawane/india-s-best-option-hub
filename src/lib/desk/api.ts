@@ -340,6 +340,45 @@ export interface RuleBacktest {
   trades: RuleTrade[];
   cost_pct: number | null;
 }
+/** Every candle length the comparison tests; the other forex pages use fewer. */
+export type FxLength = "1m" | "5m" | "15m" | "30m" | "60m" | "4h" | "1d";
+export interface BenchRow {
+  strat: string;
+  n: number;
+  won: number;
+  lost: number;
+  open: number;
+  /** Dollars for the chosen lots, spread paid; so are `dd` (deepest fall of the running total) and `worst`. */
+  usd: number;
+  pips: number;
+  avgR: number | null;
+  pf: number | null;
+  dd: number;
+  worst: number | null;
+}
+export interface Bench {
+  sym: string;
+  tf: FxLength;
+  rows: BenchRow[];
+  from: number;
+  to: number;
+  /** Why the candles could not be renewed today. */
+  problem: string | null;
+}
+export interface BenchChart {
+  sym: string;
+  tf: FxLength;
+  view: FxLength;
+  strat: string;
+  digits: number;
+  pip: number;
+  from: number;
+  to: number;
+  row: BenchRow;
+  trades: Trade[];
+  /** [time, open, high, low, close] */
+  candles: [number, number, number, number, number][];
+}
 export type RuleMarket = "fx" | "swing";
 export interface Condition {
   left: string;

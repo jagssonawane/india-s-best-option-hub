@@ -104,9 +104,11 @@ def frames(sym, tf):
     return d, F.build(d, daily, TFS[tf]), F.build(F.mirror(d), F.mirror(daily), TFS[tf], None, -1)
 
 
-def simulate(g, sig, stop, ts, side, cost_of, rr, hold, warm=60, gain=None, max_cost=0.5):
+def simulate(g, sig, stop, ts, side, cost_of, rr, hold, warm=60, gain=None, max_cost=0.5, trail=None):
     """One side's trades: in at the next open, out at the stop, at the target or after `hold` candles, one at a time.
-    cost_of(candle, entry) is the cost of a round trip in price. `gain` is a target at a fixed distance instead of rr times the risk."""
+    cost_of(candle, entry) is the cost of a round trip in price. `gain` is a target at a fixed distance instead of rr times the risk.
+    `trail`: "entry" moves the stop to the entry once the trade was 1R ahead; an array is the distance the stop keeps under the best price so far.
+    A stop moves when a candle closes and counts from the next one."""
     n, out, busy = g["n"], [], -1
     for i in np.nonzero(np.asarray(sig, bool))[0]:
         if i <= busy or i < warm or not np.isfinite(stop[i]):
@@ -124,14 +126,17 @@ def simulate(g, sig, stop, ts, side, cost_of, rr, hold, warm=60, gain=None, max_
             continue
         end = min(n - 1, i + hold)
         o, h, l = g["o"], g["h"], g["l"]
-        status, j, px = "OPEN" if end < i + hold else "CLOSED", end, g["c"][end]
+        status, j, px, at, best = "OPEN" if end < i + hold else "CLOSED", end, g["c"][end], stop[i], e
         for k in range(i + 1, end + 1):
-            if l[k] <= stop[i]:                  # stop first when one candle holds both; a gap fills at the open
-                status, j, px = "CLOSED", k, min(stop[i], o[k])
+            if l[k] <= at:                       # stop first when one candle holds both; a gap fills at the open
+                status, j, px = "CLOSED", k, min(at, o[k])
                 break
             if h[k] >= goal:
                 status, j, px = "CLOSED", k, goal
                 break
+            if trail is not None:
+                best = max(best, h[k])
+                at = max(at, best - trail[k] if not isinstance(trail, str) else e if best - e >= r else at)
         busy = j
         t["status"] = status
         t["R"] = float((px - e) / r - cost)
@@ -319,7 +324,7 @@ def wine():
 def _bridge(path, post=False, **q):
     """The bridge's answer, or None when it does not answer."""
     try:
-        with urllib.request.urlopen(f"{BRIDGE}/{path}?{urllib.parse.urlencode(q)}", b"" if post else None, timeout=ANSWER + 10) as r:
+        with urllib.request.urlopen(f"{BRIDGE}/{path}?{urllib.parse.urlencode(q)}", b"" if post else None, timeout=(LONG_ANSWER if q.get("what") == "long" else ANSWER) + 10) as r:
             return json.load(r)
     except (OSError, ValueError):
         return None
@@ -347,6 +352,7 @@ LIVE = {"proc": None, "timer": None, "retry": 0}
 _live_lock = threading.Lock()
 IDLE = 90               # seconds without an open chart after which its reader ends
 ANSWER = 25             # seconds for one answer; the first one includes starting Python and fetching history
+LONG_ANSWER = 75        # the same for two years of candles
 
 
 def _end_live():
@@ -387,7 +393,7 @@ def ask(sym, tf, *more):
                                                 env={**os.environ, "WINEPREFIX": PREFIX, "WINEDEBUG": "-all"})
             p = LIVE["proc"]
             p.stdin.write((json.dumps([sym, name, tf, *more]) + "\n").encode())
-            got = p.stdout.readline().strip() if select.select([p.stdout], [], [], ANSWER)[0] else b""
+            got = p.stdout.readline().strip() if select.select([p.stdout], [], [], LONG_ANSWER if more == ("long",) else ANSWER)[0] else b""
         except OSError:
             got = b""
         if not got:

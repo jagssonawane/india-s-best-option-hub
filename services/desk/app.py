@@ -4,12 +4,13 @@ import threading
 from typing import Literal
 
 import uvicorn
-from fastapi import Body, FastAPI, Query, Request
+from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import ai
 import backtest
+import bench
 import company
 import cross15
 import fx
@@ -134,6 +135,30 @@ def run_backtest(market: str = Query(pattern="^(fx|swing)$"), strat: str = Query
                  spread: float | None = Query(None, ge=0, le=500), sl: float | None = Query(None, ge=1, le=20000), tp: float | None = Query(None, ge=1, le=20000), checks: str = Query("full", pattern="^(full|trend)$")):
     """side, lots, and spread, sl and tp in pips are for forex; checks is for the playbook's setups."""
     return backtest.run(market, strat, tf, sym, rr, hold, {"both": 0, "buy": 1, "sell": -1}[side], lots, spread, sl, tp, checks == "full")
+
+
+LENGTH = "^(1m|5m|15m|30m|60m|4h|1d)$"
+
+
+def exits(sl: float = Query(0, ge=0, le=99999), unit: str = Query("pips", pattern="^(pips|usd)$"), trail: str = Query("none", pattern="^(none|entry|pips|atr)$"), by: float = Query(3, gt=0, le=20000),
+          side: str = Query("both", pattern="^(both|buy|sell)$"), lots: float = Query(0.01, ge=0.01, le=100), spread: float | None = Query(None, ge=0, le=500)):
+    """sl is the largest loss of a trade, in pips or dollars; 0 leaves the stop to the strategy. by belongs to trail: pips, or times the ATR."""
+    return {"sl": sl, "unit": unit, "trail": trail, "by": by, "only": {"both": 0, "buy": 1, "sell": -1}[side], "lots": lots, "spread": spread}
+
+
+@app.get("/api/backtest/compare")
+def compare_strategies(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query(pattern=LENGTH), q: dict = Depends(exits)):
+    return bench.compare(sym, tf, **q)
+
+
+@app.get("/api/backtest/chart")
+def backtest_chart(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query(pattern=LENGTH), strat: str = Query(max_length=60), view: str = Query("1d", pattern=LENGTH), at: int | None = Query(None, ge=0), q: dict = Depends(exits)):
+    return bench.chart(sym, tf, strat, view, at, **q)
+
+
+@app.get("/api/fx/pairs")
+def fx_pairs():
+    return [{k: p[k] for k in ("sym", "group")} for p in fx.PAIRS]
 
 
 @app.get("/api/playbook")

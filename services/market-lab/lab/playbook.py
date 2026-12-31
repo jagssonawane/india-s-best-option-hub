@@ -630,9 +630,11 @@ SETUPS = {
 }
 
 
-def follow(x, o):
+def follow(x, o, sl=None, trail=None):
     """What became of an idea. Prices are the seller's (bid): a purchase pays the spread on top, a sale's exits pay it.
-    PENDING and OPEN mean the candles ended first; None is an order that was cancelled."""
+    PENDING and OPEN mean the candles ended first; None is an order that was cancelled.
+    For the backtester: `sl` is, for each candle, a stop distance in place of the setup's own; `trail` is "entry" (the stop moves there once the
+    trade was 1R ahead) or, for each candle, the distance the stop keeps under the best price so far."""
     h, l, c, op, sp, t, n, i = x["h"], x["l"], x["c"], x["o"], x["sp"], x["t"], x["n"], o["at"]
     long = x["side"] > 0
     e = o["entry"]
@@ -654,10 +656,11 @@ def follow(x, o):
             return {"status": "PENDING"}
         k = i + 1
         fill = op[k] + (sp[k] if long else 0)
-    r = e - o["stop"] if o["limit"] else fill - o["stop"]
-    if r <= 0 or fill <= o["stop"]:
+    stop = o["stop"] if sl is None else (e if o["limit"] else fill) - sl[i]
+    r = e - stop if o["limit"] else fill - stop
+    if r <= 0 or fill <= stop:
         return None
-    stop, left, got, first = o["stop"], 1.0, 0.0, k
+    left, got, first, best = 1.0, 0.0, k, fill
     last = o["close_at"] or t[k] + HOLD * 60
     done = lambda j, px, how: {"status": "CLOSED", "in": first, "fill": fill, "out": j, "R": (got + left * (px - fill)) / r, "px": fill + got + left * (px - fill), "r": r, "how": how}
     for j in range(k, n):
@@ -668,22 +671,27 @@ def follow(x, o):
             return done(j, min(stop, op[j] - pay) if j > k else stop, "stop")
         if j == k:
             continue                             # whether the target came before the entry is unknown
+        if trail is not None:
+            best = max(best, h[j] - pay)
+            ahead = best - trail[j] if not isinstance(trail, str) else fill if best - fill >= r else stop
         if left == 1 and h[j] - pay >= o["tp1"]:
             got, left = 0.5 * (o["tp1"] - fill), 0.5
             if o["even"]:
                 stop = max(stop, fill)
         if left < 1 and h[j] - pay >= o["tp2"]:
             return done(j, o["tp2"], "target")
+        if trail is not None:
+            stop = max(stop, ahead)              # from the next candle on
     return {"status": "OPEN", "in": first, "fill": fill, "R": (got + left * (c[-1] - fill)) / r, "r": r, "half": left < 1}
 
 
-def run(x, name):
-    """Trades of one setup on one side in time order: one at a time, one per session. PENDING ideas come last."""
+def run(x, name, **exits):
+    """Trades of one setup on one side in time order: one at a time, one per session. PENDING ideas come last. `exits` as in follow()."""
     ideas = {}
     for o in SETUPS[name][0](x):
         if o:
             ideas.setdefault((o["at"], o["entry"]), o)
-    res = [(o, f) for o in ideas.values() if (f := follow(x, o))]
+    res = [(o, f) for o in ideas.values() if (f := follow(x, o, **exits))]
     taken, busy, used = [], -1, set()
     for o, f in sorted((p for p in res if p[1]["status"] != "PENDING"), key=lambda p: p[1]["in"]):
         if f["in"] <= busy or o["session"] in used:

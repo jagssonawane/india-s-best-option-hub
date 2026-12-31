@@ -33,7 +33,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 
 
 @app.get("/ask")
-def ask(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query(pattern="^(1m|5m|15m|60m|4h|1d)$"), what: str | None = Query(None, pattern="^(tick|history)$")):
+def ask(sym: str = Query(pattern="^[A-Z]{6}$"), tf: str = Query(pattern="^(1m|5m|15m|30m|60m|4h|1d)$"), what: str | None = Query(None, pattern="^(tick|history|long)$")):
     got, problem = fx.ask(sym, tf, *([what] if what else []))
     return {"got": got and got.decode(), "problem": problem}
 

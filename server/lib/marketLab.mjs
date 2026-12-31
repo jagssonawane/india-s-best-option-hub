@@ -34,6 +34,8 @@ const FX_TF = /^(15m|60m|4h|1d)$/;
 const LARGE_TF = /^(60m|4h|1d)$/;
 const CHART_TF = /^(1m|5m|15m|60m|4h|1d)$/;
 const DECIMAL = /^\d{1,5}(\.\d{1,2})?$/;
+const LENGTH = /^(1m|5m|15m|30m|60m|4h|1d)$/;
+const EXITS = { sl: DECIMAL, unit: /^(pips|usd)$/, trail: /^(none|entry|pips|atr)$/, by: DECIMAL, side: /^(both|buy|sell)$/, lots: DECIMAL, spread: DECIMAL };
 const CHECKS = /^(full|trend)$/;
 export const DESK_ROUTES = {
   "status": {},
@@ -54,6 +56,9 @@ export const DESK_ROUTES = {
   "fx/htf/plot": { sym: PAIR, tf: LARGE_TF },
   "fx/pair": { sym: PAIR, tf: CHART_TF },
   "backtest": { market: MARKET, strat: TEXT, tf: FX_TF, sym: SYM, rr: /^\d{1,2}(\.\d)?$/, hold: /^\d{1,3}$/, side: /^(both|buy|sell)$/, lots: DECIMAL, spread: DECIMAL, sl: DECIMAL, tp: DECIMAL, checks: CHECKS },
+  "backtest/compare": { sym: PAIR, tf: LENGTH, ...EXITS },
+  "backtest/chart": { sym: PAIR, tf: LENGTH, strat: TEXT, view: LENGTH, at: /^\d{9,10}$/, ...EXITS },
+  "fx/pairs": {},
   "playbook": {},
   "playbook/table": { checks: CHECKS },
   "strategies": {},

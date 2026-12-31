@@ -45,8 +45,13 @@ def candles(sym, spread=None, recent=False):
     d.index = pd.to_datetime(d.pop("time"), unit="s").dt.tz_localize(fx.SERVER_TZ, ambiguous="NaT", nonexistent="NaT")
     d = d[d.index.notna() & ~d.index.duplicated(keep="last")]
     d["spread"] = d["spread"] * fx.point_of(sym) if spread is None else spread * fx.pip(sym)
-    d.attrs["pip"] = 0.1 if sym == "XAUUSD" else fx.pip(sym)     # for the intraday setup: 50 pips of $0.01 are only two of gold's spreads
+    d.attrs["pip"] = scalp_pip(sym)
     return d
+
+
+def scalp_pip(sym):
+    """A pip for the intraday setup: 50 pips of $0.01 are only two of gold's spreads."""
+    return 0.1 if sym == "XAUUSD" else fx.pip(sym)
 
 
 def need(sym=None):
@@ -63,19 +68,24 @@ def trades(sym, name, full=True, only=0, spread=None):
     """Trades of one setup in the shape the backtester and the chart read; an order that waits is a SIGNAL. Prices are turned back for selling."""
     d, out = candles(sym, spread), []
     for side in (1, -1):
-        if only == -side:
-            continue
-        x = P.build(d, side, full)
-        for o, f in P.run(x, name):
-            if f["status"] == "PENDING":
-                if o["ends"] > time.time():
-                    out.append({"sym": sym, "side": side, "status": "SIGNAL", "t_in": int(x["t"][o["at"]]), "p_in": side * o["entry"], "stop": side * o["stop"], "target": side * o["tp2"]})
-                continue
-            t = {"sym": sym, "side": side, "status": f["status"], "t_in": int(x["t"][f["in"]]), "p_in": side * f["fill"], "stop": side * (f["fill"] - f["r"]), "target": side * o["tp2"], "R": f["R"]}
-            if f["status"] == "CLOSED":
-                t.update(t_out=int(x["t"][f["out"]]), p_out=side * f["px"], days=int(f["out"] - f["in"]))
-            out.append(t)
+        if only != -side:
+            out += told(sym, side, P.build(d, side, full), name)
     return sorted(out, key=lambda t: t["t_in"])
+
+
+def told(sym, side, x, name, **exits):
+    """The trades of one side with their prices turned back."""
+    out = []
+    for o, f in P.run(x, name, **exits):
+        if f["status"] == "PENDING":
+            if o["ends"] > time.time():
+                out.append({"sym": sym, "side": side, "status": "SIGNAL", "t_in": int(x["t"][o["at"]]), "p_in": side * o["entry"], "stop": side * o["stop"], "target": side * o["tp2"]})
+            continue
+        t = {"sym": sym, "side": side, "status": f["status"], "t_in": int(x["t"][f["in"]]), "p_in": side * f["fill"], "stop": side * (f["fill"] - f["r"]), "target": side * o["tp2"], "R": f["R"]}
+        if f["status"] == "CLOSED":
+            t.update(t_out=int(x["t"][f["out"]]), p_out=side * f["px"], days=int(f["out"] - f["in"]))
+        out.append(t)
+    return out
 
 
 WORDS = ("Weak", "Medium", "Strong")

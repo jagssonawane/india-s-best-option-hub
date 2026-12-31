@@ -13,6 +13,7 @@ import { tradeWords } from "@/lib/desk/lots";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { engineStore } from "@/lib/alerts/serverEngine";
+import { FxTradesDialog } from "@/components/backtest/FxTradesDialog";
 import ForexBacktest from "@/pages/ForexBacktest";
 import { SmartChart } from "@/components/swing/SmartChart";
 import ForexIct from "@/pages/ForexIct";
@@ -157,6 +158,7 @@ it("runs a forex backtest with lots, spread, stop and side, and answers in dolla
       cash: { net: 300, pips: 120, won: 12, pf: 1.25, best: 95, worst: -52.5, dd: 210, curve: [[1790000000, -50], [1798000000, 300]], months: [["2026-10", -50], ["2026-12", 350]], by: { EURUSD: { n: 30, usd: 300, pips: 120 } }, sides: { "-1": { n: 30, usd: 300, pips: 120 } } },
     },
   });
+  fireEvent.click(await screen.findByText("One strategy"));
   fireEvent.change(await screen.findByLabelText("Lots"), { target: { value: "0.25" } });
   fireEvent.change(screen.getByLabelText("Spread, pips"), { target: { value: "1.5" } });
   fireEvent.change(screen.getByLabelText("Stop, pips"), { target: { value: "0.2" } });
@@ -175,12 +177,60 @@ it("runs a forex backtest with lots, spread, stop and side, and answers in dolla
 
 it("asks for a playbook setup without a candle length, stop or target of its own", async () => {
   open(<ForexBacktest />, { "desk/strategies": { strategies: [{ id: null, name: "Unicorn", market: "fx", logic: "Gap in a breaker.", code: "", playbook: true }], fields: {}, ops: {}, stop_bars: [], notes: {} } });
+  fireEvent.click(await screen.findByText("One strategy"));
   fireEvent.change(await screen.findByLabelText("Lots"), { target: { value: "0.5" } });
   expect(screen.queryByLabelText("Stop, pips")).toBeNull();
   fireEvent.click(screen.getByText("1H trend only"));
   fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
   await vi.waitFor(() => expect(calls.some((c) => c.url.includes("desk/backtest"))).toBe(true));
   expect(Object.fromEntries(new URL(calls.find((c) => c.url.includes("desk/backtest"))!.url).searchParams)).toEqual({ market: "fx", strat: "Unicorn", sym: "EURUSD", side: "both", lots: "0.5", checks: "trend" });
+});
+
+it("tests every strategy on each timeframe, the traded one first, with the reader's maximum loss and trailing stop", async () => {
+  const row = (strat: string, usd: number, more = {}) => ({ strat, n: 10, won: 4, lost: 6, open: 0, usd, pips: usd, avgR: 0, pf: 1, dd: 5, worst: -2, ...more });
+  open(<ForexBacktest />, {
+    "desk/fx/pairs": [{ sym: "EURUSD", group: "Major" }, { sym: "XAUUSD", group: "Metal" }],
+    "tf=15m": { sym: "EURUSD", tf: "15m", rows: [row("BOS", -12.5), row("FVG retest", 40, { n: 25, won: 15, lost: 10 })], from: 1735600000, to: 1798700000, problem: null },
+    "tf=5m": { sym: "EURUSD", tf: "5m", rows: [row("BOS", 7), row("Unicorn", 1500)], from: 1735600000, to: 1798700000, problem: null },
+    "desk/backtest/compare": { sym: "EURUSD", tf: "1d", rows: [row("BOS", 0, { n: 0, won: 0, lost: 0 })], from: 1735600000, to: 1798700000, problem: null },
+    "desk/backtest/chart": null,
+  });
+  const loss = await screen.findByLabelText("Maximum loss per trade (stop loss)");
+  expect(loss).toHaveValue(0);
+  expect(screen.getByText("0: each strategy uses its own stop.")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Target|Longest hold/)).toBeNull();
+  const go = screen.getByRole("button", { name: "Test every strategy" });
+  fireEvent.change(loss, { target: { value: "-1" } });
+  expect(go).toBeDisabled();
+  fireEvent.change(loss, { target: { value: "25" } });
+  fireEvent.click(screen.getByRole("radio", { name: "$" }));
+  fireEvent.click(go);
+  const best = (await screen.findByRole("button", { name: "FVG retest" })).closest("tr")!;
+  expect(within(best).getAllByRole("cell").slice(1, 4).map((c) => c.textContent)).toEqual(["25", "15 (60%)", "10"]);
+  await vi.waitFor(() => expect(calls.filter((c) => c.url.includes("backtest/compare"))).toHaveLength(7));
+  const asked = calls.filter((c) => c.url.includes("backtest/compare")).map((c) => Object.fromEntries(new URL(c.url).searchParams));
+  expect(asked.map((a) => a.tf)).toEqual(["15m", "1d", "4h", "60m", "30m", "5m", "1m"]);
+  expect(asked[0]).toEqual({ sym: "EURUSD", tf: "15m", sl: "25", unit: "usd", trail: "none", side: "both", lots: "0.01" });
+  expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("button")[0].textContent)).toEqual(["FVG retest", "BOS", "Unicorn"]);
+  // A setup that only knows 5-minute candles opens there, though 15 minutes is chosen.
+  fireEvent.click(screen.getByRole("button", { name: "Unicorn" }));
+  await vi.waitFor(() => expect(calls.some((c) => c.url.includes("backtest/chart"))).toBe(true));
+  const chart = Object.fromEntries(new URL(calls.find((c) => c.url.includes("backtest/chart"))!.url).searchParams);
+  expect(chart).toMatchObject({ strat: "Unicorn", tf: "5m", view: "1d", sl: "25", unit: "usd" });
+});
+
+it("puts the trades of a strategy on daily candles, and shows one on its own candles when it is chosen", async () => {
+  const trades = [{ side: 1, status: "CLOSED", t_in: 1790001000, t_out: 1790090000, p_in: 1.1, stop: 1.09, target: 1.12, p_out: 1.12, R: 2, usd: 20, pips: 200 }, { side: -1, status: "CLOSED", t_in: 1790100000, t_out: 1790101000, p_in: 1.1, stop: 1.11, target: 1.08, p_out: 1.11, R: -1, usd: -10, pips: -100 }];
+  const answer = (view: string, times: number[]) => ({ sym: "EURUSD", tf: "5m", view, strat: "BOS", digits: 5, pip: 0.0001, from: 1735600000, to: 1790101000, row: { strat: "BOS", n: 2, won: 1, lost: 1, open: 0, usd: 10, pips: 100, avgR: null, pf: 2, dd: 10, worst: -10 }, trades, candles: times.map((t) => [t, 1.1, 1.12, 1.09, 1.1]) });
+  open(<FxTradesDialog sym="EURUSD" tf="5m" strat="BOS" exits={{ lots: "0.01" }} onClose={() => undefined} />, { "view=1d": answer("1d", [1789992000, 1790078400]), "view=5m": answer("5m", [1790000700, 1790001000, 1790001300]), "desk/strategies": { strategies: [] } });
+  await screen.findByTestId("chart");
+  const last = () => vi.mocked(SmartChart).mock.lastCall![0];
+  expect(last().trades!.trades.map((t) => [t.t_in, t.t_out])).toEqual([[1789992000, 1790078400], [1790078400, 1790078400]]);
+  expect(last()).toMatchObject({ fit: true, goTo: null });
+  fireEvent.click(screen.getByRole("button", { name: /Buy/ }));
+  await vi.waitFor(() => expect(last().goTo).toMatchObject({ t_in: 1790001000 }));
+  expect(last()).toMatchObject({ fit: false, data: { tf: "5m" } });
+  expect(new URL(calls.at(-1)!.url).searchParams.get("at")).toBe("1790001000");
 });
 
 it("shows a playbook idea with its order, lots and news, and calls luck luck", async () => {

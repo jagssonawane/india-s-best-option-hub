@@ -164,7 +164,7 @@ def build(df, daily, tf_min=5, index_feat=None, sign=1):
     cv = group_cum(v, day, "cumsum")
     piv = pd.DataFrame({"day": day, "k": k, "cv": cv}).pivot(index="day", columns="k", values="cv")
     avg = piv.rolling(10, min_periods=5).mean().shift(1)
-    f["rvol"] = np.array([avg.at[dd_, kk] if kk in avg.columns else np.nan for dd_, kk in zip(day, k)]) if len(piv) else np.full(len(c), np.nan)
+    f["rvol"] = avg.values[day, k] if len(piv) else np.full(len(c), np.nan)
     with np.errstate(invalid="ignore", divide="ignore"):
         f["rvol"] = cv / f["rvol"]
     f["vavg"] = pd.Series(v).rolling(20).mean().values

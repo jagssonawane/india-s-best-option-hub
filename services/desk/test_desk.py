@@ -1,4 +1,5 @@
 """python -m pytest -q  (no network, no MetaTrader, no AI key needed)"""
+import os
 import json
 from pathlib import Path
 import sys
@@ -10,6 +11,7 @@ import pytest
 
 import ai
 import backtest
+import bench
 import cross15
 import fx
 import htf
@@ -210,7 +212,7 @@ def test_every_pair_is_saved_as_it_arrives(monkeypatch, tmp_path):
             raise KeyboardInterrupt                                # the copy is stopped at the second pair
         return [bar]
     ns = types.SimpleNamespace
-    mt5 = ns(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, initialize=lambda timeout: True, shutdown=lambda: None, symbol_select=lambda n, _: n != "USDTRY",
+    mt5 = ns(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_M30=7, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, initialize=lambda timeout: True, shutdown=lambda: None, symbol_select=lambda n, _: n != "USDTRY",
              copy_rates_from_pos=rates, account_info=lambda: ns(server="Demo"), symbol_info=lambda n: ns(digits=5, trade_contract_size=100000, point=0.00001, spread=1))
     monkeypatch.setitem(sys.modules, "MetaTrader5", mt5)
     monkeypatch.delitem(sys.modules, "mt5_sync", raising=False)
@@ -551,13 +553,13 @@ def test_playbook_trade_takes_half_at_the_first_exit_and_pays_the_spread():
 
 
 def test_playbook_history_is_copied_once_and_then_only_grows(monkeypatch, tmp_path):
-    bar = lambda t: {"time": t, "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15, "tick_volume": 7, "spread": 9}
+    kinds = [("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8"), ("tick_volume", "u8"), ("spread", "i4")]
     now, asked = [10], []
 
     def rates(name, frame, first, count):
         asked.append(count)
-        return [bar(t * 300) for t in range(max(1, now[0] - count + 1), now[0] + 1)]
-    monkeypatch.setitem(sys.modules, "MetaTrader5", types.SimpleNamespace(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, copy_rates_from_pos=rates))
+        return np.array([(t * 300, 1.1, 1.2, 1.0, 1.15, 7, 9) for t in range(max(1, now[0] - count + 1), now[0] + 1)], kinds)
+    monkeypatch.setitem(sys.modules, "MetaTrader5", types.SimpleNamespace(TIMEFRAME_M1=5, TIMEFRAME_M5=6, TIMEFRAME_M15=1, TIMEFRAME_M30=7, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4, copy_rates_from_pos=rates))
     monkeypatch.delitem(sys.modules, "mt5_sync", raising=False)
     import mt5_sync
     monkeypatch.setattr(mt5_sync.time, "sleep", lambda s: None)
@@ -805,3 +807,63 @@ def test_the_chart_draws_the_averages_each_rule_reads():
     want = {"intraday": {n: averages(fn, strategies) for n, fn in strategies.STRATEGIES.items()}, "swing": {n: averages(fn, swing) for n, (fn, _) in swing.STRATS.items()}}
     assert want["intraday"]["EMA 40/75 cross"] == ["EMA 40", "EMA 75"]
     assert json.loads((Path(__file__).parents[2] / "src/lib/chart/strategyAverages.json").read_text()) == want
+
+
+# ---- every strategy on one pair, with the user's own stop
+
+def test_a_trailing_stop_follows_from_the_next_candle_only():
+    bars = {"o": [100, 100, 101, 103, 103], "h": [100, 100.5, 103, 104, 103.5], "l": [100, 99.5, 100.9, 101.5, 101], "c": [100, 100.4, 102.9, 103, 101]}
+    g = {"n": 5, **{k: np.array(v, float) for k, v in bars.items()}}
+    go = lambda **k: fx.simulate(g, np.arange(5) == 0, np.full(5, 98.0), np.arange(5), 1, lambda i, e: 0, 10, 10, warm=0, **k)[0]
+    assert go()["status"] == "OPEN"
+    t = go(trail=np.full(5, 2.0))                 # 103 - 2 holds against the 101.5 of the next candle; then 104 - 2 is hit
+    assert (t["days"], t["p_out"], t["R"], t["stop"]) == (4, 102.0, 1.0, 98.0)
+    g["l"][4], g["o"][4] = 99, 101
+    assert go(trail="entry")["p_out"] == 100      # it was 1R ahead, so it ends without a loss
+    g["h"][2:4] = 101.9
+    assert go(trail="entry")["status"] == "OPEN"  # it never was
+
+
+def test_playbook_trades_take_the_users_stop_and_trail(monkeypatch):
+    bars = [(100.4, 100.4, 99.9, 100.2), (100.2, 100.9, 100, 100.5), (100.5, 100.5, 99.4, 99.5), (99.5, 99.6, 98, 98)]
+    assert idea(bars)["R"] == pytest.approx(-1)
+    with monkeypatch.context() as m:
+        m.setattr(P, "follow", lambda *a: a)
+        x, o = idea(bars)
+    n = x["n"]
+    near = P.follow(x, o, sl=np.full(n, 0.5))
+    assert near["px"] == pytest.approx(99.5) and near["r"] == pytest.approx(0.5) and near["R"] == pytest.approx(-1)
+    kept = P.follow(x, o, trail=np.full(n, 0.6))
+    assert kept["px"] == pytest.approx(100.3) and kept["r"] == pytest.approx(1)       # 0.6 under the 100.9 of the candle before
+    assert P.follow(x, o, sl=np.full(n, 0.5), trail="entry")["px"] == pytest.approx(100)
+
+
+def test_a_loss_in_dollars_becomes_a_distance_with_the_lots(monkeypatch):
+    monkeypatch.setattr(fx, "meta", lambda: None)
+    ts = np.array([1_790_000_000, 1_790_000_060])
+    assert bench.distance("EURUSD", ts, 20, "pips", 5) == pytest.approx([0.0020] * 2)
+    assert bench.distance("EURUSD", ts, 10, "usd", 0.1) == pytest.approx([0.0010] * 2)        # 10 pips at a dollar each
+    q = {"sl": 0, "unit": "usd", "trail": "atr", "by": 3.0, "lots": 0.1}
+    sl, trail = bench.exits("EURUSD", ts, np.array([1.0, 2.0]), q)
+    assert sl is None and trail.tolist() == [3, 6]
+    assert bench.exits("EURUSD", ts, np.ones(2), {**q, "trail": "pips"})[1] == pytest.approx([0.0003] * 2)
+
+
+def test_the_two_years_are_copied_again_only_when_a_day_old(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(fx, "ROOT", tmp_path)
+    monkeypatch.setattr(fx, "ask", lambda *a: (asked.append(a), (None, "mt5-closed"))[1])
+    with pytest.raises(RuntimeError, match="Open MetaTrader 5"):
+        bench.fresh("EURUSD", "1m")
+    p = bench.file("EURUSD", "1m")
+    p.parent.mkdir(parents=True)
+    p.write_text("time\n")
+    assert bench.fresh("EURUSD", "1m") is None and asked == [("EURUSD", "1m", "long")]
+    os.utime(p, (1, 1))
+    assert bench.fresh("EURUSD", "1m") == "mt5-closed"        # the old ones still serve
+
+
+def test_a_row_of_the_comparison_can_be_sent():
+    t = {"status": "CLOSED", "side": 1, "sym": "EURUSD", "t_in": 1, "t_out": 90_000, "R": np.float64(2), "usd": np.float64(5), "pips": np.float64(50)}
+    r = json.loads(json.dumps(bench.row("x", [t, {**t, "R": np.float64(-1), "usd": np.float64(-3)}, {"status": "OPEN"}])))
+    assert (r["n"], r["won"], r["lost"], r["open"], r["usd"], r["worst"]) == (2, 1, 1, 1, 2, -3)

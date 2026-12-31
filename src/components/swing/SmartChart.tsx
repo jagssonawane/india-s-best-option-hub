@@ -31,7 +31,9 @@ import { useInk, type Ink } from "./useCanvas";
 export type Layer = "ob" | "fvg" | "sd" | "structure" | "liquidity" | "range" | "vwap" | "trades" | "sr" | "patterns";
 export type Layers = Partial<Record<Layer, boolean>>;
 
-const VISIBLE: Record<LabTf | "4h", number> = { "4h": 110, "1m": 150, "5m": 120, "15m": 110, "60m": 110, "1d": 85 };
+const VISIBLE: Record<LabTf | "30m" | "4h", number> = { "4h": 110, "1m": 150, "5m": 120, "15m": 110, "30m": 110, "60m": 110, "1d": 85 };
+/** With more finished trades than this in view, their results would cover each other. */
+const MAX_RESULTS = 25;
 /** Free space right of the last candle, where the labels stand. */
 const gutter = (w: number) => (w < 520 ? 78 : 172);
 const AXIS_W = 66;
@@ -50,7 +52,7 @@ const tick = (t: Time, type: TickMarkType) =>
   );
 
 interface Scene {
-  data: Omit<LabChart, "tf"> & { tf: LabTf | "4h" };
+  data: Omit<LabChart, "tf"> & { tf: LabTf | "30m" | "4h" };
   layers: Layers;
   /** Every level the engine found, not only those near the price. */
   all: boolean;
@@ -322,6 +324,8 @@ class Overlay implements ISeriesPrimitive<Time> {
         level(st.target, mid, "up", "Target", [6, 4], true);
       }
       const lastBar = data.candles[data.candles.length - 1];
+      const view = scale.getVisibleRange();
+      const crowded = !!view && trades.trades.filter((t) => t.t_in <= Number(view.to) && (t.t_out ?? t.t_in) >= Number(view.from)).length > MAX_RESULTS;
       for (const t of trades.trades) {
         const open = t.status !== "CLOSED";
         const a = t.status === "SIGNAL" && lastBar ? px(lastBar.time) : px(t.t_in);
@@ -352,6 +356,7 @@ class Overlay implements ISeriesPrimitive<Time> {
         const yX = t.p_out === undefined ? null : py(t.p_out);
         if (yX === null) continue;
         line(a, yE, b, yX, token, [3, 3], hot === t ? 2.2 : 1.4);
+        if (crowded && hot !== t) continue;
         const text = words ? `${t.side > 0 ? "Buy" : "Sell"} ${words.result(t)}` : `${t.side > 0 ? "" : "Short "}${won ? "+" : ""}${t.R}R${hot === t && t.pct !== undefined ? ` · ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}`;
         const tw = x.measureText(text).width + 10;
         const left = Math.max(2, Math.min(b - tw / 2, w - tw - 2));
@@ -406,9 +411,11 @@ export interface SmartChartProps extends Omit<Scene, "ink"> {
   digits?: number;
   /** Bring this trade into view. */
   goTo: Trade | null;
+  /** Start with all candles in view, not only the newest. */
+  fit?: boolean;
 }
 
-export function SmartChart({ data, layers, all, trades, hot, shape, plot, sessions, words, live, goTo, studies, averages, digits = 2 }: SmartChartProps) {
+export function SmartChart({ data, layers, all, trades, hot, shape, plot, sessions, words, live, goTo, studies, averages, digits = 2, fit = false }: SmartChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const ink = useInk();
   const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
@@ -478,7 +485,8 @@ export function SmartChart({ data, layers, all, trades, hot, shape, plot, sessio
   useEffect(() => {
     const n = data.candles.length;
     const w = Math.max(200, (box.current?.clientWidth ?? 0) - AXIS_W);
-    const bars = Math.min(n, w < 520 ? 60 : VISIBLE[data.tf]);
+    const bars = fit ? n : Math.min(n, w < 520 ? 60 : VISIBLE[data.tf]);
+    api.current?.chart.timeScale().applyOptions({ minBarSpacing: fit ? 0.05 : 0.5 });
     api.current?.chart.timeScale().setVisibleLogicalRange({ from: n - bars, to: n + (bars * gutter(w)) / (w - gutter(w)) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.sym, data.tf]);

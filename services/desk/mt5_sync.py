@@ -16,6 +16,9 @@ FRAMES = {"1d": (mt5.TIMEFRAME_D1, 1500), "60m": (mt5.TIMEFRAME_H1, 5000), "15m"
 CHART_FRAMES = {**FRAMES, "1m": (mt5.TIMEFRAME_M1, 5000), "5m": (mt5.TIMEFRAME_M5, 5000)}
 ORDER = ["Major", "Metal", "Cross", "Exotic"]
 HISTORY = 99000         # 5-minute candles for the playbook: about 16 months
+# Two years for the backtester, and some before them for the averages to settle; daily candles are in FRAMES.
+LONG = {"1m": (mt5.TIMEFRAME_M1, 760000), "5m": (mt5.TIMEFRAME_M5, 156000), "15m": (mt5.TIMEFRAME_M15, 52000), "30m": (mt5.TIMEFRAME_M30, 26500), "60m": (mt5.TIMEFRAME_H1, 13500), "4h": (mt5.TIMEFRAME_H4, 4000)}
+TWO_YEARS = 731 * 86400
 META_EVERY = 60         # seconds; each new meta.json makes the open pages test every strategy again
 
 
@@ -46,20 +49,29 @@ def save(sym, tf, bars, out):
     return True
 
 
-def history(sym, name, out):
-    """The playbook's own file of closed 5-minute candles: the first copy takes them all, later ones add what is new."""
-    path, last = os.path.join(out, "play", sym + ".csv"), 0
+def history(sym, name, out, tf=None):
+    """A file of closed candles: the first copy takes them all, later ones add what is new. Without `tf` the playbook's own 5-minute
+    candles, else the backtester's two years; those are copied whole again while they are shorter than that."""
+    frame, count = LONG[tf] if tf else (mt5.TIMEFRAME_M5, HISTORY)
+    few = 20000 if tf == "1m" else 1000
+    path, last = os.path.join(out, *(["long", tf] if tf else ["play"]), sym + ".csv"), 0
     if os.path.exists(path):
         with open(path, "rb") as f:
             f.seek(max(0, os.path.getsize(path) - 200))
             line = f.read().split(b"\n")[-2:]
         last = int(line[0].split(b",")[0]) if len(line) == 2 and line[1] == b"" and line[0][:1].isdigit() else 0      # a half-written last line: copy it all again
-    bars = bars_of(name, mt5.TIMEFRAME_M5, 1000, 1) if last else None
+        if tf and last:
+            with open(path) as f:
+                f.readline()
+                last = last if int(f.readline().split(",")[0]) < time.time() - TWO_YEARS else 0
+    bars = bars_of(name, frame, few, 1) if last else None
     if bars is None or not len(bars) or bars[0]["time"] > last:
-        bars, last = bars_of(name, mt5.TIMEFRAME_M5, HISTORY, 3), 0
+        bars, last = bars_of(name, frame, count, 3), 0
     if bars is None or not len(bars):
         return False
-    rows = ["%d,%r,%r,%r,%r,%d,%d\n" % (b["time"], *(float(b[k]) for k in ("open", "high", "low", "close")), b["tick_volume"], b["spread"]) for b in bars[:-1] if b["time"] > last]
+    # whole columns at once: 760,000 candles field by field take longer than the caller waits
+    columns = (bars[k][:-1].tolist() for k in ("time", "open", "high", "low", "close", "tick_volume", "spread"))
+    rows = ["%d,%r,%r,%r,%r,%d,%d\n" % b for b in zip(*columns) if b[0] > last]
     if last:
         with open(path, "a", newline="") as f:
             f.write("".join(rows))
@@ -134,14 +146,14 @@ def main(pairs_file, out):
 
 def live(out):
     """For an open chart: each input line [pair, broker's name, candle length] copies that pair again. With "tick" at the end it
-    only answers with the price and the last two candles, with "history" it brings the playbook's 5-minute candles up to date. Ends with its input."""
+    only answers with the price and the last two candles, with "history" it brings the playbook's 5-minute candles up to date, with "long" the backtester's. Ends with its input."""
     connect()
     try:
         for line in iter(sys.stdin.readline, ""):
             sym, name, tf, *tick = json.loads(line)
             mt5.symbol_select(name, True)
-            if tick == ["history"]:
-                print("ok" if history(sym, name, out) else "none", flush=True)
+            if tick in (["history"], ["long"]):
+                print("ok" if history(sym, name, out, tf if tick == ["long"] else None) else "none", flush=True)
                 continue
             if tick:
                 now, bars = mt5.symbol_info_tick(name), mt5.copy_rates_from_pos(name, CHART_FRAMES[tf][0], 0, 2)
