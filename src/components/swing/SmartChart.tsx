@@ -24,11 +24,11 @@ import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/s
 import { StudyLayer } from "@/components/chart/studyLayer";
 import { AVERAGE_INKS } from "@/components/chart/averageInks";
 import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
-import { PATTERN_FLAGS, breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags, type Tag } from "./chartLevels";
+import { PATTERN_FLAGS, breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags, zoneName, type BreakLine, type Tag } from "./chartLevels";
 import type { SessionSpan } from "@/lib/desk/sessions";
 import { useInk, type Ink } from "./useCanvas";
 
-export type Layer = "ob" | "fvg" | "structure" | "liquidity" | "range" | "vwap" | "trades" | "sr" | "patterns";
+export type Layer = "ob" | "fvg" | "sd" | "structure" | "liquidity" | "range" | "vwap" | "trades" | "sr" | "patterns";
 export type Layers = Partial<Record<Layer, boolean>>;
 
 const VISIBLE: Record<LabTf | "4h", number> = { "4h": 110, "1m": 150, "5m": 120, "15m": 110, "60m": 110, "1d": 85 };
@@ -150,17 +150,30 @@ class Overlay implements ISeriesPrimitive<Time> {
     };
 
     const read = data.read;
-    const zones = (list: Zone[] | undefined, kind: string, token: (z: Zone) => string) => {
+    const zones = (list: Zone[] | undefined, kind: "OB" | "FVG" | "SD", token: (z: Zone) => string) => {
       for (const z of all ? (list ?? []) : nearZones(list ?? [])) {
         const a = Math.max(0, pt(z.time) ?? 0);
         const y1 = py(z.hi);
         const y2 = py(z.lo);
         if (y1 === null || y2 === null) continue;
-        const used = z.tested || z.status === "touched, not filled"; // Price has been back once: a weaker level.
-        // Gaps share one colour, so an arrow says which way price went; order blocks are green or red already.
-        const name = plot || kind === "FVG" ? `${kind} ${z.dir > 0 ? "↑" : "↓"}` : kind;
-        x.fillStyle = ink(token(z), used ? 0.1 : 0.2);
+        const used = z.tested; // Price has been back once: a weaker level.
+        const name = plot ? `${kind} ${z.dir > 0 ? "↑" : "↓"}` : zoneName(z, kind, short ? "short" : "tag");
+        x.fillStyle = ink(token(z), used ? 0.07 : 0.2);
         x.fillRect(a, y1, Math.max(0, edge - a), Math.max(2, y2 - y1));
+        // The part price has not been in yet stays stronger.
+        const yl = z.left === undefined ? null : py(z.left);
+        if (yl !== null) {
+          x.fillStyle = ink(token(z), 0.1);
+          if (z.dir > 0) x.fillRect(a, yl, Math.max(0, edge - a), Math.max(0, y2 - yl));
+          else x.fillRect(a, y1, Math.max(0, edge - a), Math.max(0, yl - y1));
+        }
+        if (kind === "SD") {
+          x.strokeStyle = ink(token(z), 0.6);
+          x.lineWidth = 1;
+          x.setLineDash([3, 3]);
+          x.strokeRect(a, y1, Math.max(0, edge - a), Math.max(2, y2 - y1));
+          x.setLineDash([]);
+        }
         x.fillStyle = ink(token(z), used ? 0.5 : 1);
         x.fillRect(a, y1, a < edge ? 2 : 0, Math.max(2, y2 - y1));
         tags.push({ y: (y1 + y2) / 2, text: short ? `${own}${name}` : `${own}${name} ${money(z.lo)}–${money(z.hi)}`, token: token(z) });
@@ -168,6 +181,8 @@ class Overlay implements ISeriesPrimitive<Time> {
     };
     if (layers.fvg) zones(read?.chart.fvgs, "FVG", () => "zone");
     if (layers.ob) zones(read?.chart.obs, "OB", (z) => (z.dir > 0 ? "up" : "down"));
+
+    if (layers.sd) zones(read?.chart.sds, "SD", (z) => (z.dir > 0 ? "up" : "down"));
 
     if (layers.sr)
       for (const l of namedLevels(data.signs?.levels ?? [])) {
@@ -180,17 +195,18 @@ class Overlay implements ISeriesPrimitive<Time> {
         tags.push({ y: (y1 + y2) / 2, text: short ? l.label : `${l.label} ${l.lo === l.hi ? money(l.lo) : `${money(l.lo)}–${money(l.hi)}`}`, token, strong: true });
       }
 
-    if (layers.structure) {
-      const placed: { a: number; b: number; y: number }[] = [];
-      for (const e of breakLines(data.candles, read?.chart.events, all ? 40 : 6).reverse()) {
-        const a = pt(e.from);
+    // The newest names go first; an older one that would cover them stays a bare line.
+    const placed: { a: number; b: number; y: number }[] = [];
+    const breaks = (list: BreakLine[], ink4: (e: BreakLine) => string, plain: string, reach = Infinity) => {
+      for (const e of list.reverse()) {
+        const start = pt(e.from);
         const b = pt(e.to);
         const y = py(e.level);
-        if (a === null || b === null || y === null || b < 0 || a > w) continue;
-        const token = e.dir === "bull" ? "up" : "down";
-        const turn = e.type !== "BOS";
+        if (start === null || b === null || y === null || b < 0 || start > w) continue;
+        const a = Math.max(start, b - reach);
+        const token = ink4(e);
+        const turn = e.type !== plain;
         line(a, y, b, y, token, turn ? [] : [4, 3], turn ? 1.8 : 1.2);
-        // The newest names go first; an older one that would cover them stays a bare line.
         const name = own + e.type;
         const half = x.measureText(name).width / 2;
         // A line that began left of the view keeps its name in view.
@@ -203,6 +219,27 @@ class Overlay implements ISeriesPrimitive<Time> {
         x.strokeText(name, mid - half, ty);
         x.fillStyle = ink(token);
         x.fillText(name, mid - half, ty);
+      }
+    };
+    if (layers.structure) breaks(breakLines(data.candles, read?.chart.events, all ? 40 : 6), (e) => (e.dir === "bull" ? "up" : "down"), "BOS");
+    if (layers.liquidity) {
+      const runs = (read?.chart.runs ?? []).filter((e) => all || !e.minor);
+      breaks(breakLines(data.candles, runs, all ? 40 : 4), () => "gold", "Sweep", 90); // A level can be weeks old: only its end is drawn.
+    }
+
+    const range = plot ? null : read?.range;
+    if (layers.range && range) {
+      const [y1, y2, mid] = [py(range.hi), py(range.lo), py((range.lo + range.hi) / 2)];
+      const from = Math.max(0, pt(range.time) ?? 0);
+      if (y1 !== null && y2 !== null && mid !== null && from < edge) {
+        for (const [top, end, token, name] of [[y1, mid, "down", "Premium"], [mid, y2, "up", "Discount"]] as const) {
+          x.fillStyle = ink(token, 0.05);
+          x.fillRect(from, top, edge - from, end - top);
+          x.fillStyle = ink(token, 0.8);
+          if (end - top > 16) x.fillText(name, from + 5, token === "down" ? top + 9 : end - 8);
+        }
+        line(from, mid, edge, mid, "blue", [1, 3]);
+        tags.push({ y: mid, text: short ? "50%" : `50% ${money(+((range.lo + range.hi) / 2).toPrecision(7))}`, token: "blue" });
       }
     }
 

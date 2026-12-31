@@ -21,7 +21,7 @@ const place = (z: { dist_pct: number }) => `${Math.abs(z.dist_pct)}% ${z.dist_pc
 function StructTag({ struct }: { struct?: ShortRead["struct"] }) {
   if (!struct) return null;
   return (
-    <span className={cn("tag", struct.dir, struct.type === "CHoCH" && "choch")}>
+    <span className={cn("tag", struct.dir, struct.type.startsWith("CHoCH") && "choch")}>
       {struct.type} {struct.dir === "bull" ? "↑" : "↓"}
     </span>
   );
@@ -89,7 +89,7 @@ const IndexCard = memo(function IndexCard({ k, i, ink, open }: { k: string; i: S
         <span>
           <span className="muted">OB</span> <b>{i.read?.ob ? place(i.read.ob) : "–"}</b>
           <br />
-          <span className="muted">LIQ</span> <b>{swept.length ? `${swept.join(", ")} swept` : "not swept"}</b>
+          <span className="muted">LIQ</span> <b>{[...swept.map((x) => `${x} swept`), ...(i.read?.liq?.beyond ?? []).map((x) => `beyond ${x}`)].join(", ") || "not swept"}</b>
         </span>
         {i.expiry === undefined ? null : <span className="exp">{i.expiry ? new Date(`${i.expiry}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "–"}</span>}
       </span>
@@ -150,7 +150,7 @@ const Tile = memo(function Tile({ s, ink, open, dim, on }: { s: SmStock; ink: In
             </>
           ) : null}
           <br />
-          LIQ {s.liq?.length ? <span style={{ color: "var(--ml-gold)" }}>{s.liq.join(" + ")} swept</span> : "not swept"}
+          LIQ {s.liq?.length ? <span style={{ color: "var(--ml-gold)" }}>{s.liq.join(" + ")}</span> : "not swept"}
         </span>
       ) : null}
     </button>

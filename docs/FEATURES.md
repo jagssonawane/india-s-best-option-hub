@@ -66,7 +66,7 @@ Taken over from Market Lab. Every number comes from its own Python calculations 
 | Page | What it does | Data (`/api/swing/…`) |
 |---|---|---|
 | Smart money `/smart-money` | 218 F&O stocks and three indices: move since the open, spread, ranking, sectors, breaks of structure, order blocks, liquidity; every 4 s. Volume as thread width, lights and a strip per 5 minutes | `sm/live`, 5-minute candles |
-| ↳ Chart pop-up `?chart=SYMBOL`, over any swing page | 1m to 1D candles with order blocks, gaps, structure, liquidity, VWAP; trades of 28 swing strategies and 8 exits as risk/reward boxes; research note (results, value, peers, drivers, score); last candle every 3 s | `sm/chart`, `sm/quote`, `lab/trades`, `research` |
+| ↳ Chart pop-up `?chart=SYMBOL`, over any swing page | 1m to 1D candles with order blocks, gaps, supply and demand, structure, liquidity and its sweeps, premium and discount, VWAP; trades of 28 swing strategies and 8 exits as risk/reward boxes; research note (results, value, peers, drivers, score); last candle every 3 s | `sm/chart`, `sm/quote`, `lab/trades`, `research` |
 | Sector map `/sector-map` | 20 NSE sectors against NIFTY today, 1 week, 1 and 3 months; replay of the day from 5-minute index candles, themes, rank changes, news | `horizon`, `tick`, Yahoo |
 | ↳ Sector, same page `?name=Energy` | Its stocks as a web around the index, by industry group; every stock in a table; breadth, rank, P/E, movers, news | `sector`, `tick` |
 | ↳ Stock, same page `?symbol=TCS` | Against sector, peers and NIFTY; delivery, volume, 52-week place, news; star adds to the Watchlist | `stock`, `tick` |

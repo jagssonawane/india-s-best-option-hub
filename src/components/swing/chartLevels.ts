@@ -22,6 +22,16 @@ export function nearZones(zones: readonly Zone[]): Zone[] {
   return [...side((z) => z.dist_pct > 0), ...side((z) => z.dist_pct <= 0)];
 }
 
+const TAGS: Record<string, string> = { BB: "Breaker", PB: "Propulsion", BAG: "Breakaway" };
+const NAMES: Record<string, string> = { OB: "Order block", BB: "Breaker block", PB: "Propulsion block", IFVG: "Inverted FVG", BPR: "Balanced range", BAG: "Breakaway gap" };
+/** A zone's name; gaps share one colour, so theirs says which way it works. */
+export function zoneName(z: Pick<Zone, "kind" | "dir">, group: "OB" | "FVG" | "SD", size: "short" | "tag" | "full"): string {
+  if (group === "SD") return z.dir > 0 ? "Demand" : "Supply";
+  const kind = z.kind ?? group;
+  const name = (size === "tag" ? TAGS[kind] : size === "full" ? NAMES[kind] : undefined) ?? kind;
+  return group === "FVG" ? `${name} ${z.dir > 0 ? "↑" : "↓"}` : name;
+}
+
 /** R1 is the nearest resistance, S1 the nearest support. */
 export function namedLevels(levels: readonly PriceLevel[]): (PriceLevel & { label: string })[] {
   const near = [...levels].sort((a, b) => Math.abs(a.dist_pct) - Math.abs(b.dist_pct));

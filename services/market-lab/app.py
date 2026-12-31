@@ -370,7 +370,7 @@ def chart(sym, tf):
     rng = {"1m": "5d", "5m": "1mo", "15m": "60d", "60m": "2y", "1d": "5y"}[tf]
     y = sym if sym.startswith("^") else sym + ".NS"
     df, m = sources.candles(y, tf, rng)
-    rd = smc.read(df, 2 if tf in ("1m", "5m") else 3) if len(df) >= 30 else None
+    rd = smc.read(df, forming=M.is_open()) if len(df) >= 30 else None
     return {"sym": sym, "tf": tf, "meta": M.meta("Yahoo", m.get("regularMarketTime"), m.get("regularMarketTime")), "ltp": m.get("regularMarketPrice"), "prev": F.quote(sym)["prev"], "time": m.get("regularMarketTime"),
             "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume} for t, r in df.iterrows()],
             "read": rd}

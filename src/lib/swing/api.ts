@@ -26,6 +26,10 @@ export interface Zone {
   dist_pct: number;
   tested?: boolean;
   status?: string;
+  /** OB, BB, PB, FVG, IFVG, BPR, BAG or SD; missing for a larger timeframe's zones. */
+  kind?: string;
+  /** A tested zone: how deep price has been in it. */
+  left?: number;
 }
 export interface Liquidity {
   pdh?: number | null;
@@ -35,7 +39,9 @@ export interface Liquidity {
   or_lo?: number | null;
   /** Named prices of a larger timeframe. */
   levels?: { label: string; price: number; time?: number }[];
+  /** Yesterday's high or low, run and closed back today, and those price is still beyond. */
   swept?: string[];
+  beyond?: string[];
 }
 export interface ShortRead {
   struct?: { type: string; dir: Dir; time: string } | null;
@@ -105,6 +111,9 @@ export interface Read {
   structure: { last: { type: string; dir: Dir; level: number; time: string } | null; breaks_today: number };
   order_blocks: Zone[];
   fvgs: Zone[];
+  supply_demand?: Zone[];
+  /** The running move from its start; `pct` is where the price stands in it. */
+  range?: { lo: number; hi: number; time: number; dir: 1 | -1; pct: number } | null;
   liquidity: Liquidity | null;
   vwap: number | null;
   /** Missing for an index: it has no volume. */
@@ -115,6 +124,9 @@ export interface Read {
     events?: { time: number; type: string; dir: Dir; level: number; from?: number }[];
     obs?: Zone[];
     fvgs?: Zone[];
+    sds?: Zone[];
+    /** Grabs and sweeps of liquidity, CISD and SMT. `minor`: only a swing was run. */
+    runs?: { time: number; type: string; dir: Dir; level: number; from: number; minor: boolean }[];
     vwap?: { time: number; value: number }[];
   };
 }

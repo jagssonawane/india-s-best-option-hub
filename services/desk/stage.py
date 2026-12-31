@@ -40,7 +40,7 @@ def pair(sym):
     k = 10.0 ** max(0, dg - 2)                     # smc.read rounds to two decimals
     big = lambda x: x[["open", "high", "low", "close"]] * k
     n = d.iloc[-KEEP:]
-    rd = smc.read(big(n).assign(volume=n["volume"]), 3, big(daily))
+    rd = smc.read(big(n).assign(volume=n["volume"]), daily=big(daily), forming=True)
     rd = rd and fx.unscale(rd, k, dg)
     st = rd and rd["structure"]["last"]
     begin = int(t.index[0].timestamp()) - int(minute[0] - STEP) * 60
@@ -49,8 +49,8 @@ def pair(sym):
     return {"sym": sym, "name": f"{p['base']} against {p['quote']}", "sector": f"{p['base']}/{p['quote']}", "base": p["base"], "quote": p["quote"], "groups": [p["base"], p["quote"]], "digits": dg, "begin": begin, "minute": int(minute[-1]),
             "ltp": round(last, dg), "pct": round((last / float(prev["close"]) - 1) * 100, 3), "from_open": round(fo, 3), "disp": round(fo / rng, 2) if rng else 0.0, "path": path,
             "bars": [[round(float(v), dg) for v in r] for r in t[["open", "high", "low", "close"]].values],
-            "liq": [a for a, hit in (("PDH", t["high"].max() > prev["high"]), ("PDL", t["low"].min() < prev["low"])) if hit],
-            "read": rd and {"struct": st and {x: st[x] for x in ("type", "dir", "time")}, "ob": (rd["order_blocks"] or [None])[0], "fvg": (rd["fvgs"] or [None])[0], "liq": {"swept": rd["liquidity"]["swept"]},
+            "liq": [a for a, hit in (("above PDH", last > prev["high"]), ("PDH swept", t["high"].max() > prev["high"] >= last), ("below PDL", last < prev["low"]), ("PDL swept", t["low"].min() < prev["low"] <= last)) if hit],
+            "read": rd and {"struct": st and {x: st[x] for x in ("type", "dir", "time")}, "ob": (rd["order_blocks"] or [None])[0], "fvg": (rd["fvgs"] or [None])[0], "liq": {k: rd["liquidity"][k] for k in ("swept", "beyond")},
                             "ev": [[(e["time"] - begin) // 60, 1 if e["dir"] == "bull" else -1] for e in rd["chart"]["events"] if e["time"] >= begin]},
             "trail": next((v for m, v in reversed(path) if m <= minute[-1] - 60), None), "flow": flow(d, days, today)}
 

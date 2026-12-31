@@ -2,6 +2,9 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Stock and forex charts: order blocks, fair value gaps, structure and liquidity are read by stricter rules, from closed candles only, and more is drawn: breaker and propulsion
+  blocks, inverted, balanced and breakaway gaps, CHoCH+, high and low of the previous week and month, equal highs and lows, grabs, sweeps, CISD and SMT. "Supply and demand" and
+  "Premium and discount" are new switches, off at first. A level counts as swept only if price closed back. `docs/SCORING.md` has the rules and their test: none is a signal by itself.
 - Portfolio: a "Company check" tab with each stock's company score, its fundamental strength, price changes from a day to a year as coloured
   blocks, and P/E, P/B, ROCE, ROE, debt, margin, growth and dividend. A chart button on every holding opens the full swing chart.
   Ratios are green, amber or red by common limits, P/E, P/B and ROCE show the sector's median, and stocks can be found, filtered and grouped by sector.

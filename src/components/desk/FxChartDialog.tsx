@@ -21,8 +21,10 @@ import "@/components/swing/smart-money.css";
 const LAYERS: [Layer, string][] = [
   ["ob", "Order block"],
   ["fvg", "Fair value gaps"],
+  ["sd", "Supply and demand"],
   ["structure", "Structure"],
   ["liquidity", "Liquidity"],
+  ["range", "Premium and discount"],
   ["vwap", "VWAP"],
   ["trades", "Trades"],
 ];
@@ -45,7 +47,7 @@ export function FxChartDialog({ open, strategies, onClose }: { open: FxOpen | nu
   const [studies, toggleStudy] = useStudies();
   const [sessionsOn, toggleSessions] = useSessions();
   const [full, setFull] = useState(false);
-  const [off, setOff] = useState<Layer[]>([]);
+  const [off, setOff] = useState<Layer[]>(["sd", "range"]);
   const [hot, setHot] = useState<Trade | null>(null);
   const [goTo, setGoTo] = useState<Trade | null>(null);
   useEffect(() => {

@@ -127,8 +127,44 @@ of the last 20 days. 1 means a full normal day's move is already done. It ranks 
 of the last 20, so early in the day a figure of 0.3 can be busy. Net flow is the money traded in rising 5-minute candles
 minus that in falling ones. Candles do not show who bought.
 
-**Support and resistance zones** (Swing charts), `services/market-lab/sm/structure.py`. Number of turns at the price plus up to 2 points
-for a recent one. Only for choosing which zones to draw.
+**Price action on the charts** (Smart money, stock and forex charts), `services/market-lab/sm/pa.py`; its numbers are in `Cfg` there. No score. Everything is
+read from closed candles, and nothing is known before the close that confirms it. ATR is the plain average range of 14 candles.
+
+| Drawn | Rule |
+|---|---|
+| Swing | Higher than the 3 candles before and not lower than the 3 after (lows upside down). The board of today's 5-minute candles uses 2 |
+| BOS, CHoCH, CHoCH+ | A close beyond the last swing: with the trend, against it, or against a trend that had already failed to make a new extreme. The first one is only called Break |
+| Order block | 6 candles at most 2.5 ATR high, a close out of them and 1.5 ATR within 3 candles. The box is the last opposite candle |
+| Breaker, inverted FVG | An order block or gap that a close went through: it now works the other way, once |
+| Propulsion block | A return to an order block that holds its middle, then a move of 1 ATR within 5 candles. Ends with its order block |
+| FVG | Wicks of candles 1 and 3 do not meet, candle 2 has the largest body and that colour, height 0.1 ATR or more. Jumps between sessions do not count |
+| Balanced range, breakaway | Two opposite gaps that overlap within 30 candles; a gap untouched for 10 candles with a breaker, inverted FVG or balanced range beside it |
+| Supply and demand | A move of 1.5 ATR, up to 6 small candles at most 1.5 ATR high, then 1.5 ATR back the other way. The box is the small candles |
+| Liquidity | High and low of the previous day, week and month; equal highs or lows (0.1 ATR, 5 to 100 candles and 1 ATR between them); the nearest swings not yet reached (BSL, SSL) |
+| Grab, sweep | A level is run and price closes back: in one candle with a long wick, or within 10 candles. Later than that it is a break |
+| CISD | Within 10 candles after a grab or sweep, a close through the open of the candles that ran the level |
+| SMT | NIFTY and BANKNIFTY, EURUSD and GBPUSD, AUDUSD and NZDUSD, gold and silver, EURJPY and GBPJPY: only one makes a new high or low, while their last 50 candles moved together (0.6 or more) |
+| Premium, discount | Upper and lower half of the running move, from where the last break began. Gone once a close passes its start |
+
+A zone ends with a close beyond it, not a wick, or 200 candles after it formed. Of two of a kind that mostly overlap the newer is drawn.
+
+**None of these is a signal by itself.** Tested on 31 December 2026: in at the next open after the confirming candle (for zones: the first return that closes away from it), stop
+beyond the zone or the extreme, target 2R (order blocks 1.5R), against an entry at a random nearby candle with the same direction and stop. Average per trade after costs, standard error in brackets:
+
+| | 24 shares, 15m, 2023 to 2026, 0.06% | Random | 80 shares, daily, buys, 2010 to 2026, 0.25% | Random | 13 pairs, 1H, Feb to Dec 2026, about 1 pip | Random |
+|---|---|---|---|---|---|---|
+| Order block | -0.18R (0.01) | -0.16R | 0.03R (0.03) | 0.01R | -0.21R (0.04) | -0.10R |
+| FVG | -0.25R (0.01) | -0.24R | -0.02R (0.02) | 0.01R | -0.25R (0.03) | -0.24R |
+| Inverted FVG | -0.22R (0.01) | -0.26R | -0.05R (0.02) | -0.01R | -0.21R (0.03) | -0.25R |
+| Breaker | -0.17R (0.02) | -0.17R | -0.02R (0.03) | 0.02R | -0.26R (0.05) | -0.14R |
+| Sweep | -0.28R (0.01) | -0.31R | -0.05R (0.02) | -0.10R | -0.29R (0.03) | -0.35R |
+| CISD | -0.12R (0.01) | -0.13R | 0.11R (0.02) | 0.09R | -0.14R (0.04) | -0.15R |
+| BOS | -0.08R (0.02) | -0.06R | 0.09R (0.02) | 0.21R | -0.19R (0.04) | 0.04R |
+| CHoCH+ | -0.10R (0.02) | -0.13R | 0.12R (0.03) | 0.11R | -0.08R (0.05) | -0.11R |
+
+SMT (3R): NIFTY and BANKNIFTY 15m 889 trades -0.17R (0.06), random -0.06R; four forex couples 1H 672 trades -0.06R (0.07), random -0.05R. The others did no better, nor did only
+trading with the trend or in the cheap half. Breakaway gaps are no entry and were not tested. Daily gains are the market's own rise, and the shares are today's F&O list, which flatters them. As a filter
+on the 48,676 past trades of the swing setups (3R or 40 days), 4 of 225 combinations were better in both halves of the record and 10 were worse: luck. So no strategy uses them.
 
 ### Sector rotation, `server/engine/shared/rotation.mjs`
 

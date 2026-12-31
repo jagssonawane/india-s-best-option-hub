@@ -248,7 +248,7 @@ def info(m):
     return {"source": f"MetaTrader 5 · {m['server']}" if m else "MetaTrader 5", "asOf": m and m["synced"], "state": "delayed", "stale": False, "reason": None}
 
 
-PRICES = {"lo", "hi", "level", "price", "atr", "pdh", "pdl", "pdc", "value", "vwap"}
+PRICES = {"lo", "hi", "left", "level", "price", "atr", "pdh", "pdl", "pdc", "value", "vwap"}
 
 
 def unscale(x, k, dg):
@@ -258,6 +258,9 @@ def unscale(x, k, dg):
     if isinstance(x, dict):
         return {a: round(v / k, dg) if a in PRICES and isinstance(v, (int, float)) else unscale(v, k, dg) for a, v in x.items()}
     return x
+
+
+PARTNER = {a: b for x, y in (("EURUSD", "GBPUSD"), ("AUDUSD", "NZDUSD"), ("XAUUSD", "XAGUSD"), ("EURJPY", "GBPJPY")) for a, b in ((x, y), (y, x))}     # they move together
 
 
 def chart(sym, tf):
@@ -271,7 +274,7 @@ def chart(sym, tf):
     d = d.iloc[-1500:]
     k = 10.0 ** max(0, dg - 2)
     big = lambda x: x[["open", "high", "low", "close"]] * k
-    rd = smc.read(big(d).assign(volume=d["volume"]), 2 if tf in ("1m", "5m") else 3, big(daily))
+    rd = smc.read(big(d).assign(volume=d["volume"]), daily=big(daily), forming=True, other=load(PARTNER[sym], tf) if sym in PARTNER else None)
     if rd:
         rd = unscale(rd, k, dg)
         for x in ("or_hi", "or_lo"):

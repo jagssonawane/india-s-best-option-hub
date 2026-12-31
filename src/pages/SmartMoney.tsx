@@ -137,7 +137,7 @@ export default function SmartMoney() {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap px-3 text-body-sm">{s.read?.ob ? `${Math.abs(s.read.ob.dist_pct)}% ${s.read.ob.dist_pct < 0 ? "below" : "above"}` : "–"}</TableCell>
-                      <TableCell className="whitespace-nowrap px-3 text-body-sm">{s.liq?.length ? `${s.liq.join(" + ")} swept` : "–"}</TableCell>
+                      <TableCell className="whitespace-nowrap px-3 text-body-sm">{s.liq?.length ? s.liq.join(" + ") : "–"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

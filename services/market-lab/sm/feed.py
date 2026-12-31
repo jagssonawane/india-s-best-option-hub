@@ -191,7 +191,7 @@ def path(closes, base):
 
 def _read(df, daily=None):
     try:
-        r = smc.read(df, 2, daily) if df is not None and len(df) >= 12 else None
+        r = smc.read(df, 2, daily, M.is_open()) if df is not None else None
     except Exception:
         return None
     if not r:
@@ -232,7 +232,7 @@ def cycle(stocks_too, structure):
                 row["pdh"], row["pdl"] = round(dly["pdh"], 2), round(dly["pdl"], 2)
                 hi = q.get("high") or (g or {}).get("high") or 0          # NSE's day high/low; Yahoo's when NSE is blocked
                 lo = q.get("low") or (g or {}).get("low") or 1e12
-                row["liq"] = [k for k, hit in (("PDH", hi > dly["pdh"]), ("PDL", 0 < lo < dly["pdl"])) if hit]
+                row["liq"] = [a for a, hit in (("above PDH", ltp > dly["pdh"]), ("PDH swept", hi > dly["pdh"] >= ltp), ("below PDL", ltp < dly["pdl"]), ("PDL swept", 0 < lo < dly["pdl"] <= ltp)) if hit]
             old = STATE["stocks"].get(s, {})
             if structure or "read" not in old:
                 rd = _read(b)
@@ -327,6 +327,9 @@ def signs(df, daily):
             "levels": G.levels(daily) if daily is not None else []}
 
 
+PARTNER = {"NIFTY": "BANKNIFTY", "BANKNIFTY": "NIFTY"}      # they move together: a high only one of them makes is a warning
+
+
 def chart(sym, tf="5m"):
     rng = {"1m": "5d", "5m": "1mo", "15m": "60d", "60m": "2y", "1d": "5y"}[tf]
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
@@ -337,7 +340,13 @@ def chart(sym, tf="5m"):
             daily = daily_bars(y)
         except Exception:
             pass
-    rd = smc.read(df, 2 if tf in ("1m", "5m") else 3, daily) if len(df) >= 30 else None
+    other = None
+    if sym in PARTNER:
+        try:
+            other = sources.candles(INDICES[PARTNER[sym]], tf, rng)[0]
+        except Exception:
+            pass
+    rd = smc.read(df, daily=daily, forming=M.is_open(), other=other) if len(df) >= 30 else None
     return {"sym": sym, "tf": tf, "signs": signs(df, df if tf == "1d" else daily), "ltp": m.get("regularMarketPrice"), "prev": previous(y, m.get("regularMarketTime"), M.previous_close(daily if daily is not None else df)),
             "meta": M.meta("Yahoo", m.get("regularMarketTime"), m.get("regularMarketTime")), "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume}
                         for t, r in df.iterrows()], "read": rd}

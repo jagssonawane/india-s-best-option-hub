@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle, Pattern, PriceLevel, Zone } from "@/lib/swing/api";
-import { breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags } from "./chartLevels";
+import { breakLines, candleAt, namedLevels, nearZones, shownPatterns, stackTags, zoneName } from "./chartLevels";
 
 const tag = (y: number) => ({ y, text: String(y), token: "up" });
 
@@ -14,6 +14,12 @@ describe("smart-money levels on the chart", () => {
     expect(namedLevels(l).map((x) => x.label)).toEqual(["R2", "R1", "S1", "S2"]);
     const p = Array.from({ length: 9 }, (_, time) => ({ time }) as Pattern);
     expect([shownPatterns(p, false).map((x) => x.time), shownPatterns(p, true).length]).toEqual([[3, 4, 5, 6, 7, 8], 9]);
+  });
+  it("names a zone by its kind, and a larger timeframe's by its group", () => {
+    expect(zoneName({ kind: "BB", dir: -1 }, "OB", "tag")).toBe("Breaker");
+    expect(zoneName({ kind: "IFVG", dir: 1 }, "FVG", "full")).toBe("Inverted FVG ↑");
+    expect(zoneName({ kind: "BAG", dir: -1 }, "FVG", "short")).toBe("BAG ↓");
+    expect([zoneName({ dir: 1 }, "OB", "tag"), zoneName({ kind: "SD", dir: -1 }, "SD", "full")]).toEqual(["OB", "Supply"]);
   });
   it("draws a break from the swing it broke", () => {
     const candles = [10, 14, 12, 11, 15].map((high, time) => ({ time, high, low: high - 2, open: high - 1, close: high - 1 }) as Candle);

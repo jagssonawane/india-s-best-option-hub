@@ -33,19 +33,35 @@ class SmartMoneyRead(unittest.TestCase):
         i = pd.date_range("2026-11-02 03:45", periods=len(rows), freq=freq, tz="UTC")
         return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=i).assign(volume=10.0)
 
-    def test_a_touched_gap_keeps_only_its_open_part(self):
-        up = [(10, 11, 9, 10), (11, 15, 11, 15), (15, 16, 14, 15)]                     # gap 11 to 14
-        gaps = lambda rows: [(g["dir"], g["lo"], g["hi"], g["status"]) for g in smc.fvgs(self.frame(rows, "D"))]
-        self.assertEqual(gaps(up), [(1, 11, 14, "untouched")])
+    def test_a_touched_gap_says_how_deep_price_has_been(self):
+        flat = [(10, 10.4, 9.6, 10)] * 12
+        up = flat + [(10, 11, 9, 10), (11, 15, 11, 15), (15, 16, 14, 15)]              # gap 11 to 14
+        gaps = lambda rows: [(g["kind"], g["dir"], g["lo"], g["hi"], g["tested"], g.get("left")) for g in smc.read(self.frame(rows, "D"))["chart"]["fvgs"]]
+        self.assertEqual(gaps(up), [("FVG", 1, 11, 14, False, None)])
         back = up + [(15, 15, 12, 13), (13, 15, 13, 14)]
-        self.assertEqual(gaps(back), [(1, 11, 12, "touched, not filled")])
-        self.assertEqual(gaps([(-o, -l, -h, -c) for o, h, l, c in back]), [(-1, -12, -11, "touched, not filled")])
-        self.assertEqual(gaps(up + [(15, 15, 11, 13)])[0][3], "filled")
+        self.assertEqual(gaps(back), [("FVG", 1, 11, 14, True, 12)])
+        self.assertEqual(gaps([(-o, -l, -h, -c) for o, h, l, c in back]), [("FVG", -1, -14, -11, True, -12)])
+        self.assertEqual(gaps(up + [(15, 15, 10, 13)])[0][:2], ("FVG", 1))              # only a close ends it
+        self.assertEqual(gaps(up + [(15, 15, 10, 10.5)])[0][:4], ("IFVG", -1, 11, 14))  # and then it works the other way
+
+    def test_an_unfinished_candle_concludes_nothing(self):
+        rows = [(100, 101, 99, 100)] * 12 + [(100, 104, 100, 103)] + [(100, 101, 99, 100)] * 8 + [(100, 110, 100, 109)]
+        full, open_ = (smc.read(self.frame(rows, "D"), forming=f) for f in (False, True))
+        self.assertEqual(full["structure"]["last"]["dir"], "bull")
+        self.assertIsNone(open_["structure"]["last"])
+        self.assertEqual(open_["price"], 109)
+
+    def test_the_week_and_month_before(self):
+        rows = [(100, 101 + i / 10, 99 - i / 10, 100) for i in range(60)]
+        levels = {x["label"]: x["price"] for x in smc.read(self.frame(rows, "D"))["liquidity"]["levels"]}
+        # 2 Nov + 59 days is Thu 31 Dec: the week before ends on Sun 27 Dec (day 55), the month before on 30 Nov (day 28)
+        self.assertEqual({k: levels[k] for k in ("PWH", "PWL")}, {"PWH": 106.5, "PWL": 93.5})
+        self.assertNotIn("PMH", levels)                                                 # November may have begun before these candles
 
     def test_daily_candles_have_dates_and_no_values_of_the_day_s_minutes(self):
         rows = [(100, 101, 99, 100)] * 39 + [(100, 100.5, 90, 91)]
         day, five = (smc.read(self.frame(rows, f)) for f in ("D", "5min"))
-        self.assertEqual(day["liquidity"]["swept"], ["PDL"])
+        self.assertEqual((day["liquidity"]["swept"], day["liquidity"]["beyond"]), ([], ["PDL"]))      # it closed under it: no sweep
         self.assertEqual({e["time"] for e in day["events"]}, {"11 Dec"})
         for k in ("or_hi", "or_lo"):
             self.assertNotIn(k, day["liquidity"])

@@ -152,7 +152,7 @@ export default function ForexSmartMoney() {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap px-3 text-body-sm">{r.read?.ob ? `${Math.abs(r.read.ob.dist_pct)}% ${r.read.ob.dist_pct < 0 ? "below" : "above"}` : "–"}</TableCell>
-                      <TableCell className="whitespace-nowrap px-3 text-body-sm">{r.liq?.length ? `${r.liq.join(" + ")} swept` : "–"}</TableCell>
+                      <TableCell className="whitespace-nowrap px-3 text-body-sm">{r.liq?.length ? r.liq.join(" + ") : "–"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

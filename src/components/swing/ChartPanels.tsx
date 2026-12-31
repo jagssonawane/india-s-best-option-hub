@@ -3,18 +3,18 @@ import { Fragment } from "react";
 import type { LabChart, SetupState, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { INTRADAY_EXITS } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
-import { namedLevels } from "./chartLevels";
+import { namedLevels, zoneName } from "./chartLevels";
 
 const signed = (v: number, unit = "") => `${v > 0 ? "+" : ""}${v}${unit}`;
 const tone = (v: number) => (v >= 0 ? "up" : "down");
 
-function Zones({ list }: { list: readonly Zone[] }) {
+function Zones({ list, group }: { list: readonly Zone[]; group: "OB" | "FVG" | "SD" }) {
   if (!list.length) return <div className="muted">none open</div>;
   return list.map((z) => (
     <div key={`${z.time}-${z.lo}`}>
-      {z.dir > 0 ? "Bull" : "Bear"} {z.lo}–{z.hi}{" "}
+      <span className={z.dir > 0 ? "up" : "down"}>{zoneName(z, group, "full")}</span> {z.lo}–{z.hi}{" "}
       <span className="muted">
-        · {z.tested === undefined ? z.status : z.tested ? "tested" : "price hasn't come back yet"} · {z.dist_pct === 0 ? "at price" : `${Math.abs(z.dist_pct)}% ${z.dist_pct < 0 ? "below" : "above"}`}
+        · {z.tested ? "tested" : "price hasn't come back yet"} · {z.dist_pct === 0 ? "at price" : `${Math.abs(z.dist_pct)}% ${z.dist_pct < 0 ? "below" : "above"}`}
       </span>
     </div>
   ));
@@ -58,9 +58,26 @@ export function Levels({ read, signs, daily }: { read: LabChart["read"]; signs?:
         <div className="muted">no break yet</div>
       )}
       <h3>Order blocks</h3>
-      <Zones list={read.order_blocks} />
+      <Zones list={read.order_blocks} group="OB" />
       <h3>Fair value gaps</h3>
-      <Zones list={read.fvgs} />
+      <Zones list={read.fvgs} group="FVG" />
+      {read.supply_demand?.length ? (
+        <>
+          <h3>Supply and demand</h3>
+          <Zones list={read.supply_demand} group="SD" />
+        </>
+      ) : null}
+      {read.range ? (
+        <>
+          <h3>Running move</h3>
+          <div>
+            {read.range.lo}–{read.range.hi}{" "}
+            <span className="muted">
+              · price at {read.range.pct}%, {read.range.pct > 50 ? "premium (upper half)" : "discount (lower half)"}
+            </span>
+          </div>
+        </>
+      ) : null}
       <h3>Liquidity</h3>
       {lq?.pdh !== null && lq?.pdh !== undefined ? (
         <div>
@@ -68,6 +85,7 @@ export function Levels({ read, signs, daily }: { read: LabChart["read"]; signs?:
         </div>
       ) : null}
       <div className="muted">{lq?.swept?.length ? `Swept today: ${lq.swept.join(", ")}` : "Not swept today"}</div>
+      {lq?.beyond?.length ? <div className="muted">Price is beyond: {lq.beyond.join(", ")}</div> : null}
       {lq?.or_hi !== null && lq?.or_hi !== undefined ? (
         <div>
           Opening range {lq.or_lo}–{lq.or_hi}

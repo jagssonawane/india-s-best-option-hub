@@ -25,8 +25,10 @@ const TFS: [LabTf, string][] = [
 const LAYERS: [Layer, string][] = [
   ["ob", "Order block"],
   ["fvg", "Fair value gaps"],
+  ["sd", "Supply and demand"],
   ["structure", "Structure"],
   ["liquidity", "Liquidity"],
+  ["range", "Premium and discount"],
   ["vwap", "VWAP"],
   ["sr", "Support and resistance"],
   ["patterns", "Candle patterns"],
@@ -34,11 +36,13 @@ const LAYERS: [Layer, string][] = [
 ];
 
 /** Off until the reader turns them on, so that the chart stays readable. The choice is remembered. */
-const OPTIONAL: Layer[] = ["sr", "patterns"];
-const OFF_KEY = "mc_chart_layers_off_v1";
+const OPTIONAL: Layer[] = ["sd", "range", "sr", "patterns"];
+const OFF_KEY = "mc_chart_layers_off_v2";
+const OLD_KEY = "mc_chart_layers_off_v1"; // from before the layers "sd" and "range"
 function readOff(): Layer[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(OFF_KEY) ?? "null") as unknown;
+    const old = localStorage.getItem(OLD_KEY);
+    const saved = JSON.parse(localStorage.getItem(OFF_KEY) ?? (old && JSON.stringify([...(JSON.parse(old) as string[]), "sd", "range"])) ?? "null") as unknown;
     return Array.isArray(saved) ? LAYERS.map(([k]) => k).filter((k) => saved.includes(k)) : OPTIONAL;
   } catch {
     return OPTIONAL;
@@ -294,8 +298,9 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
         </div>
       </div>
       <div className="note">
-        OB: order block, where big buyers or sellers last stepped in · FVG: fair value gap, prices skipped in a fast move up (↑) or down (↓); only the part still open is drawn · paler: price has been back once · BOS: break of structure, the
-        trend goes on · CHoCH: change of character, it may turn · PDH, PDL: previous day&apos;s high and low.
+        OB: order block, the last opposite candle before a strong move out of a quiet range · breaker, inverted FVG: one that price closed through, now working the other way · FVG: fair value gap, prices skipped in a fast move up (↑) or down (↓) ·
+        paler: price has been there · BOS: break of structure, the trend goes on · CHoCH: it may turn; with a +, the old trend had already failed to go further · PDH, PWH, PMH: high of the previous day, week, month (L: low) · EQH, EQL: equal highs or
+        lows · BSL, SSL: a swing whose stops are still waiting · Sweep, Grab: they were run and price closed back · CISD: it then closed through the candles that ran them · SMT: a related market did not follow. None of these is a signal by itself: in our tests of shares and currency pairs each lost money after costs or earned no more than a random entry with the same stop.
       </div>
       {layers.patterns ? (
         <div className="note">
