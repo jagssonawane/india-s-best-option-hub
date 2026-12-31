@@ -110,6 +110,16 @@ left out and the rest are weighted up.
 Grades: Strong from 75, Good from 62, Average from 48, Weak from 35, Poor below.
 Limit: banks and lenders get no debt check, and with few filings a score may rest on two or three parts.
 
+**Fundamental strength**, 0 to 100, Portfolio, "Company check", `src/lib/portfolio/company.ts`. The company score's parts about the
+business only: business 15, growth 20, profitability 15, financial health 15, with the same grades. Valuation, industry and the share price are
+left out. Shown when three of the four parts are known. The page accepts scores up to a week old. **ROCE** beside it is worked out as operating
+profit of the last four quarters on own capital plus debt; banks and lenders have none.
+
+**Colours of the company figures**, same place. Healthy / risk, in between "watch": P/E and P/B up to / above 1.5 times the sector's median;
+ROCE and ROE from 15% / below 10%; debt/equity up to 1 / above 2; net margin from 10% / below 5%; sales and profit growth from 10% / below 0.
+Debt and margin of the Finance sector get no colour. The sector median counts companies worth ₹1,000 crore or more (TradingView's sectors), so
+it differs from the sector P/E of NSE in the research note. These are rules of thumb, not a standard.
+
 **Displacement** (Smart money), `services/market-lab/sm/feed.py`. Move since the open divided by the average daily range
 of the last 20 days. 1 means a full normal day's move is already done. It ranks the stage. It is not a forecast.
 

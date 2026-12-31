@@ -2,10 +2,11 @@
  * Tax on listed shares and equity funds with STT paid, for a resident individual:
  * short-term 20 % and long-term 12.5 % above ₹1.25 lakh a year for sales from 23 July 2024
  * (15 %, 10 % and ₹1 lakh before), plus 4 % cess. No surcharge, no basic exemption, no rebate.
+ * Dividends are taxed at the owner's own slab rate; no loss on shares lowers that tax.
  * shortcut: the rates are the ones of 2026-27; change RATES when a Budget changes them.
  */
 import { financialYear } from "@/lib/journal/turnover";
-import { longFrom, type Gain, type InfoMap, type Lot } from "./ledger";
+import { longFrom, type Gain, type InfoMap, type Ledger, type Lot } from "./ledger";
 
 const RATES = [
   { from: "2024-07-23", short: 0.2, long: 0.125 },
@@ -13,6 +14,9 @@ const RATES = [
   { from: "0000", short: 0.15, long: 0 },
 ];
 export const CESS = 0.04;
+/** Slab rates in percent, of the new and the old regime. */
+export const SLABS = [0, 5, 10, 15, 20, 25, 30];
+export const DEFAULT_SLAB = 30;
 const CARRY_YEARS = 8;
 export const rateOf = (sold: string) => RATES.find((r) => sold >= r.from)!;
 const yearNo = (fy: string) => Number(fy.slice(3, 7)); // "FY 2026-27"
@@ -30,7 +34,10 @@ export interface YearTax {
   taxableLong: number;
   exempt: number;
   exemptLeft: number;
+  /** On the gains only. */
   tax: number;
+  dividends: number;
+  dividendTax: number;
   /** Losses that go to the next year. */
   carryShort: number;
   carryLong: number;
@@ -52,18 +59,23 @@ function setOff(into: Map<number, number>, loss: number): number {
 }
 const sum = (m: Map<number, number>) => [...m.values()].reduce((a, v) => a + v, 0);
 
-/** Every financial year from the first sale to `until`, with losses carried forward for 8 years. */
-export function taxByYear(gains: readonly Gain[], until: string): YearTax[] {
+/** Every financial year from the first sale or dividend to `until`, with losses carried forward for 8 years. */
+export function taxByYear(gains: readonly Gain[], until: string, dividends: Ledger["dividends"] = [], slab = DEFAULT_SLAB): YearTax[] {
   const rows = gains.filter((g) => g.equity && (g.term === "short" || g.term === "long"));
-  if (!rows.length) return [];
+  if (!rows.length && !dividends.length) return [];
   const years = new Map<number, Gain[]>();
   for (const g of rows) {
     const y = yearNo(financialYear(g.sellDate));
     (years.get(y) ?? years.set(y, []).get(y)!).push(g);
   }
+  const paid = new Map<number, number>();
+  for (const d of dividends) {
+    const y = yearNo(financialYear(d.day));
+    paid.set(y, (paid.get(y) ?? 0) + d.amount);
+  }
   const out: YearTax[] = [];
   let carried: Loss[] = [];
-  for (let y = Math.min(...years.keys()); y <= yearNo(until); y++) {
+  for (let y = Math.min(...years.keys(), ...paid.keys()); y <= yearNo(until); y++) {
     const fy = `FY ${y}-${String((y + 1) % 100).padStart(2, "0")}`;
     const by = { short: new Map<number, number>(), long: new Map<number, number>() };
     const lost = { short: 0, long: 0 };
@@ -91,7 +103,10 @@ export function taxByYear(gains: readonly Gain[], until: string): YearTax[] {
     const due = [...by.short, ...by.long].reduce((a, [rate, v]) => a + rate * v, 0);
     for (const term of ["short", "long"] as const) if (lost[term] > 0) carried.push({ year: y, term, left: lost[term] });
     const carry = (term: string) => carried.filter((l) => l.term === term).reduce((a, l) => a + l.left, 0);
-    out.push({ fy, short, long, used, taxableShort, taxableLong, exempt, exemptLeft: exemptionOf(fy) - exempt, tax: due * (1 + CESS), carryShort: carry("short"), carryLong: carry("long") });
+    const got = paid.get(y) ?? 0;
+    // Until March 2020 the company paid the tax on dividends.
+    const dividendTax = y >= 2020 ? got * (slab / 100) * (1 + CESS) : 0;
+    out.push({ fy, dividends: got, dividendTax, short, long, used, taxableShort, taxableLong, exempt, exemptLeft: exemptionOf(fy) - exempt, tax: due * (1 + CESS), carryShort: carry("short"), carryLong: carry("long") });
   }
   return out;
 }

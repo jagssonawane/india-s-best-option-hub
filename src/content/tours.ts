@@ -585,6 +585,7 @@ export const TOURS: Record<string, PageTour> = {
     steps: [
       { title: "Portfolio", at: HEADER, purpose: "All your shares, from one broker or several. Make one portfolio for each account or person, or look at all together.", helps: "\u201cAdd trades\u201d reads your broker's CSV files, asks a connected broker, or takes a single trade. Portfolio options has a demo portfolio to try the pages with." },
       { title: "Holdings", tab: "Holdings", purpose: "What you own, its gain, and whether a sale today would be long-term.", helps: "The days that are left tell you when waiting lowers the tax." },
+      { title: "Company check", tab: "Company check", purpose: "Company score, fundamental strength, price change from a day to a year, and ratios such as P/E and ROCE.", helps: "Choose a stock to open its chart with levels and the full research note." },
       { title: "Transactions", tab: "Transactions", purpose: "Every purchase and sale. Shares from a holdings list ask for their purchase date here.", helps: "With all dates the gains, the tax and the yearly return are right." },
       { title: "Tax", tab: "Tax", purpose: "This year's capital gains tax, losses you could use, gains that are still free, and lots that are soon long-term.", helps: "Look at it in February, while there is time to act before 31 March." },
       { title: "AI review", tab: "AI review", purpose: "Buy more, keep or sell, from each company's results, news and trend.", helps: "Read the reasons, not only the verdict: it can be wrong." },

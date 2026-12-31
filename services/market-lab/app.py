@@ -423,7 +423,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not sym or sym in {"NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY"}:
                     return self.send_json({"error": "indices have no company report"})
                 try:
-                    return self.send_json(RS.report(sym, fresh=q.get("fresh") == "1"))
+                    return self.send_json(RS.report(sym, fresh=q.get("fresh") == "1", days=float(q.get("days", .5))))
                 except Exception as e:           # NSE's site blocks scripts (403); say so instead of a crash
                     return self.send_json({"error": f"Company report unavailable: NSE data could not be fetched ({e})"})
             # Strategy Lab

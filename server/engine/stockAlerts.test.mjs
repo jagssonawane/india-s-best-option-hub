@@ -30,7 +30,7 @@ describe("stock alerts", () => {
     expect(evaluateStockAlerts(list, quotes(90), r.hits, "2026-12-25").fired.map((f) => f.alert.id)).toEqual(["a"]);
   });
   it("asks the database only for real symbols and ISINs", () => {
-    expect(parseHoldingsQuery({ symbols: ["INFY", "INFY", "x' OR 1"], isins: ["INE009A01021", "bad"] })).toEqual({ symbols: ["INFY"], isins: ["INE009A01021"] });
+    expect(parseHoldingsQuery({ symbols: ["INFY", "INFY", "x' OR 1"], isins: ["INE009A01021", "bad"] })).toEqual({ symbols: ["INFY"], isins: ["INE009A01021"], figures: false });
     expect(() => parseHoldingsQuery({ symbols: "INFY" })).toThrow();
   });
 });

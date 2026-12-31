@@ -1,7 +1,7 @@
 """A one-page, plain-language research note for any NSE stock: what the company does, how its results are
 moving, its finances, valuation against peers, the industry and the economy around it, a SWOT and an
 overall score out of 100. Built from NSE's own filings and quote page, Wikipedia and a few market prices.
-Rules-based (no opinions are invented); cached for 12 hours per stock."""
+Rules-based (no opinions are invented); cached for 12 hours per stock, or as long as the caller allows."""
 import json
 import re
 import time
@@ -309,9 +309,10 @@ def build(sym):
     return out
 
 
-def report(sym, fresh=False):
+def report(sym, fresh=False, days=.5):
+    """`days`: how old a saved note may be."""
     p = DIR / f"{sym}.json"
-    if not fresh and p.exists() and time.time() - p.stat().st_mtime < 12 * 3600:
+    if not fresh and p.exists() and time.time() - p.stat().st_mtime < days * 86400:
         return json.loads(p.read_text())
     r = build(sym)
     p.write_text(json.dumps(r, default=float))

@@ -6,19 +6,66 @@ import { EngineInputError } from "./rules.mjs";
 export const MAX_HOLDINGS = 1000;
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 
+/**
+ * The newest ratios, with ROCE: operating profit of 12 months on own capital plus debt. A lender's debt is its raw material,
+ * not capital, so Finance has none. Last come the medians of the sector's companies from ₹1,000 crore up.
+ */
+const FACTS = `SELECT * FROM (
+  SELECT f.symbol AS symbol, toString(f.day), f.pe, f.pb, f.roe, f.debt_to_equity, f.net_margin, f.sales_growth_year, f.profit_growth_year, f.dividend_yield, f.market_cap,
+    if(f.pb > 0 AND c.sector != 'Finance', f.operating_margin * r.sales / (f.market_cap / f.pb + f.total_debt), NULL) AS roce,
+    medianIf(f.pe, f.pe > 0 AND f.market_cap >= 1e10) OVER w, medianIf(f.pb, f.pb > 0 AND f.market_cap >= 1e10) OVER w, medianIf(roce, f.market_cap >= 1e10) OVER w
+  FROM (SELECT * FROM company_facts FINAL ORDER BY symbol, day DESC LIMIT 1 BY symbol) AS f
+  LEFT JOIN (SELECT symbol, sector, kind FROM companies FINAL) AS c ON c.symbol = f.symbol
+  LEFT JOIN (SELECT symbol, sum(value) AS sales FROM (SELECT symbol, value FROM financials FINAL WHERE item = 'total_revenue' AND period = 'quarter' AND ends > {on:Date32} - 500 ORDER BY symbol, ends DESC LIMIT 4 BY symbol) GROUP BY symbol HAVING count() = 4) AS r ON r.symbol = f.symbol
+  WINDOW w AS (PARTITION BY c.sector, c.kind)
+) WHERE symbol IN {s:Array(String)} SETTINGS join_use_nulls = 1`;
+
 export function parseHoldingsQuery(body) {
   const pick = (list, re) => {
     if (list !== undefined && !Array.isArray(list)) throw new EngineInputError("symbols and isins must be lists");
     return [...new Set((list ?? []).filter((s) => typeof s === "string" && re.test(s)))];
   };
-  const q = { symbols: pick(body?.symbols, SYMBOL_RE), isins: pick(body?.isins, ISIN_RE) };
+  const q = { symbols: pick(body?.symbols, SYMBOL_RE), isins: pick(body?.isins, ISIN_RE), figures: body?.figures === true };
   if (q.symbols.length + q.isins.length > MAX_HOLDINGS) throw new EngineInputError(`At most ${MAX_HOLDINGS} stocks`);
   return q;
 }
 
 export function createHoldingsReader(db) {
   const query = createClickHouse(db);
-  return async function read({ symbols, isins }) {
+  const share = (v, digits = 2) => (Number.isFinite(v) ? Number(v.toFixed(digits)) : null);
+
+  /** Price changes up to the last price, and the newest saved ratios (company_facts). */
+  async function figures({ symbols, isins }) {
+    const { stocks } = await read({ symbols, isins });
+    const on = stocks.map((s) => s.day ?? "").sort().at(-1);
+    if (!on) return { stocks: [] };
+    const params = { s: stringArray(stocks.map((s) => s.symbol)), on };
+    const ask = async (sql) => jsonLines(await query(`${sql} FORMAT JSONCompactEachRow`, { params }));
+    // The last close up to ten days before a period began; 0 when the stock was not traded then.
+    const at = (back) => `argMaxIf(close, day, day BETWEEN ${back} - 10 AND ${back})`;
+    const month = (n) => `addMonths({on:Date32}, -${n})`;
+    const [closes, facts] = await Promise.all([
+      ask(`SELECT symbol, ${["({on:Date32} - 7)", month(1), month(3), month(6), month(12)].map(at).join(", ")} FROM candles_1d FINAL WHERE symbol IN {s:Array(String)} AND day >= ${month(13)} GROUP BY symbol`),
+      ask(FACTS),
+    ]);
+    const by = (rows) => new Map(rows.map(([s, ...v]) => [s, v]));
+    const [closeOf, factOf] = [by(closes), by(facts)];
+    return {
+      stocks: stocks.map((s) => {
+        const old = closeOf.get(s.symbol) ?? [];
+        const [day = null, pe, pb, roe, de, margin, salesGrowth, profitGrowth, dividend, marketCap, roce, sectorPe, sectorPb, sectorRoce] = factOf.get(s.symbol) ?? [];
+        const known = { pe, pb, roe, de, margin, salesGrowth, profitGrowth, dividend, marketCap, roce, sectorPe, sectorPb, sectorRoce };
+        return {
+          symbol: s.symbol,
+          change: Object.fromEntries(["w1", "m1", "m3", "m6", "y1"].map((k, i) => [k, s.price > 0 && old[i] > 0 ? share((s.price / old[i] - 1) * 100) : null])),
+          day,
+          ...Object.fromEntries(Object.entries(known).map(([k, v]) => [k, share(v ?? NaN)])),
+        };
+      }),
+    };
+  }
+
+  async function read({ symbols, isins }) {
     if (!symbols.length && !isins.length) return { stocks: [] };
     const params = { s: stringArray(symbols), i: stringArray(isins) };
     const ask = async (sql, p) => jsonLines(await query(`${sql} FORMAT JSONCompactEachRow`, { params: p }));
@@ -44,5 +91,6 @@ export function createHoldingsReader(db) {
         return { ...s, price: newer ? livePrice : (last?.[1] ?? null), day: newer ? liveDay : (last?.[0] ?? null), prev: prev?.[1] ?? null, high2018: highOf.get(s.symbol)?.[0] ?? null, actions: actions.filter(([x]) => x === s.symbol).map(([, day, kind, value]) => ({ day, kind, value })) };
       }),
     };
-  };
+  }
+  return (q) => (q.figures ? figures(q) : read(q));
 }

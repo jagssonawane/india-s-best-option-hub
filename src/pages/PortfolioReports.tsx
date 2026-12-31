@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { PortfolioBar } from "@/components/portfolio/PortfolioBar";
 import { ReportTable } from "@/components/portfolio/ReportTable";
+import { SlabSelect } from "@/components/portfolio/TaxTab";
 import { usePortfolio } from "@/components/portfolio/usePortfolio";
 import { EduNote, EmptyState } from "@/components/positions/ui";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,7 +21,8 @@ export default function PortfolioReports() {
   const years = useMemo(() => yearsOf(ledger, txns, today), [ledger, txns, today]);
   const [picked, setYear] = useState("all");
   const year = years.includes(picked) ? picked : "all";
-  const reports = useMemo(() => buildReports({ ledger, info, txns, today, year }), [ledger, info, txns, today, year]);
+  const { slab } = view.state;
+  const reports = useMemo(() => buildReports({ ledger, info, txns, today, year, slab }), [ledger, info, txns, today, year, slab]);
   const report = reports.find((r) => r.id === params.get("report")) ?? reports[0];
 
   return (
@@ -32,6 +34,7 @@ export default function PortfolioReports() {
         actions={
           <>
             <PortfolioBar view={view} />
+            {report.id === "tax" ? <SlabSelect view={view} /> : null}
             <Select value={year} onValueChange={setYear}>
               <SelectTrigger className="w-36" aria-label="Period">
                 <SelectValue />

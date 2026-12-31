@@ -1,11 +1,12 @@
 /** What is owned today, with the time until each stock is long-term. */
 import { useMemo, useState } from "react";
-import { BellPlus, NotebookPen } from "lucide-react";
+import { BellPlus, CandlestickChart, NotebookPen } from "lucide-react";
 import { Link } from "react-router-dom";
 import { signedClass, signedINR } from "@/components/positions/helpers";
 import { STICKY_CELL } from "@/components/positions/ui";
 import { sortRows, type Sort } from "@/components/stockScan/format";
 import { SortHead } from "@/components/stockScan/parts";
+import { ChartLink } from "@/components/swing/ChartPopup";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -64,6 +65,10 @@ export function HoldingsTable({ holdings, lots, today, onAlert }: { holdings: Ho
               <Link to={stockHref(h.symbol)} className="font-semibold hover:underline">
                 {h.symbol}
               </Link>
+              <ChartLink symbol={h.symbol} tf="1d" className="ml-1.5 inline-block rounded-chip p-1 align-middle text-muted-foreground hover:text-foreground">
+                <CandlestickChart className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Chart of {h.symbol}</span>
+              </ChartLink>
               <span className="block max-w-44 truncate text-body-sm text-muted-foreground">{h.name || "Not found on NSE"}</span>
             </TableCell>
             <TableCell className="text-right tabular-nums">{shares(h.qty)}</TableCell>

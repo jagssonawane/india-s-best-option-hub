@@ -1,15 +1,16 @@
-/** Capital gains tax of this year, and what can still be done about it before 31 March. */
+/** Tax on this year's gains and dividends, and what can still be done about it before 31 March. */
 import type { ReactNode } from "react";
 import { BellPlus } from "lucide-react";
 import { signedClass, signedINR } from "@/components/positions/helpers";
 import { EmptyState, Panel, Stat, STAT_GROUP } from "@/components/positions/ui";
 import { Segmented } from "@/components/strategy/Segmented";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { financialYear } from "@/lib/journal/turnover";
 import { formatDateIST, formatINR, formatNumberIN } from "@/lib/options";
 import { isEquity } from "@/lib/portfolio/ledger";
-import { exemptionOf, harvestPlan, taxByYear } from "@/lib/portfolio/tax";
+import { DEFAULT_SLAB, exemptionOf, harvestPlan, SLABS, taxByYear } from "@/lib/portfolio/tax";
 import { cn } from "@/lib/utils";
 import type { PortfolioView } from "./usePortfolio";
 
@@ -44,10 +45,29 @@ function Rows({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empt
   );
 }
 
+/** The reader's income tax slab, which dividends are taxed at. */
+export function SlabSelect({ view }: { view: PortfolioView }) {
+  return (
+    <Select value={String(view.state.slab ?? DEFAULT_SLAB)} onValueChange={(v) => view.save({ ...view.state, slab: Number(v) })}>
+      <SelectTrigger className="w-40" aria-label="Your tax slab for dividends">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {SLABS.map((s) => (
+          <SelectItem key={s} value={String(s)}>
+            {s}% tax slab
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function TaxTab({ view, onDateAlert }: { view: PortfolioView; onDateAlert: (symbol: string, day: string) => void }) {
   const { ledger, info, today } = view;
+  const slab = view.state.slab ?? DEFAULT_SLAB;
   const fy = financialYear(today);
-  const now = taxByYear(ledger.gains, fy).at(-1);
+  const now = taxByYear(ledger.gains, fy, ledger.dividends, slab).at(-1);
   const plan = harvestPlan(ledger.lots, ledger.gains, info, (s) => isEquity(info.get(s)), today);
   const left = ledger.gains.filter((g) => financialYear(g.sellDate) === fy && (!g.equity || g.term === "intraday" || g.term === "unknown"));
   const bonus = [...new Map(ledger.events.map((e) => [e.key, e])).values()].sort((a, b) => b.day.localeCompare(a.day));
@@ -55,11 +75,15 @@ export function TaxTab({ view, onDateAlert }: { view: PortfolioView; onDateAlert
 
   return (
     <div className="space-y-4">
-      <div className={cn(STAT_GROUP, "grid-cols-2 lg:grid-cols-4")}>
+      <div className="flex justify-end">
+        <SlabSelect view={view} />
+      </div>
+      <div className={cn(STAT_GROUP, "grid-cols-2 lg:grid-cols-5")}>
         <Stat label={`Short-term, ${fy}`} value={signedINR(now?.short ?? 0)} sub="taxed at 20%" help="Shares and equity funds sold within 12 months." />
         <Stat label={`Long-term, ${fy}`} value={signedINR(now?.long ?? 0)} sub="12.5% above the exemption" help="Shares and equity funds held for more than 12 months." />
         <Stat label="Exemption left" value={rs(now ? now.exemptLeft : exemptionOf(fy))} sub={`of ${rs(exemptionOf(fy))} until 31 March`} />
-        <Stat label="Estimated tax" value={rs(now?.tax ?? 0)} sub={carried ? `${rs(carried)} loss goes to next year` : "with 4% cess"} />
+        <Stat label={`Dividends, ${fy}`} value={rs(now?.dividends ?? 0)} sub={`${rs(now?.dividendTax ?? 0)} tax at ${slab}%`} help="Dividends are taxed at your income tax slab, whatever you gain or lose on shares. TDS already taken by the company is not deducted here." />
+        <Stat label="Estimated tax" value={rs((now?.tax ?? 0) + (now?.dividendTax ?? 0))} sub={carried ? `${rs(carried)} loss goes to next year` : "with 4% cess"} />
       </div>
       {left.length ? (
         <p className="text-body-sm text-muted-foreground">

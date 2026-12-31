@@ -2,6 +2,10 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Portfolio: a "Company check" tab with each stock's company score, its fundamental strength, price changes from a day to a year as coloured
+  blocks, and P/E, P/B, ROCE, ROE, debt, margin, growth and dividend. A chart button on every holding opens the full swing chart.
+  Ratios are green, amber or red by common limits, P/E, P/B and ROCE show the sector's median, and stocks can be found, filtered and grouped by sector.
+- Portfolio: the tax by year now includes the tax on dividends at your slab, which you choose there or on the Tax tab. Years without a sale were missing.
 - Fixed: a stock chart could stop with "Cannot update oldest data" after its candle length was changed or its candles were renewed in market hours.
 - Stock and forex charts: a fair value gap that price has entered shows only the part still open, and an arrow says whether it is bullish or
   bearish. The panel beside daily candles gives dates, and no opening range, VWAP or buyers' share, which need shorter candles.

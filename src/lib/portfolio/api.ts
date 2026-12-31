@@ -8,19 +8,21 @@ import { fetchBrokerProxy } from "@/lib/marketApi";
 import { fromBroker, fromDhanHistory, type Read } from "./import";
 import type { InfoMap, StockInfo } from "./ledger";
 
-export async function fetchStocks(q: { symbols?: string[]; isins?: string[] }): Promise<InfoMap> {
-  if (SAMPLE_DATA_MODE) return new Map();
+/** One row a stock: its facts, or with `figures` its price changes and ratios (company.ts). */
+export async function postStocks<T>(q: { symbols?: string[]; isins?: string[]; figures?: true }): Promise<T[]> {
+  if (SAMPLE_DATA_MODE) return [];
   let res: Response;
   try {
     res = await fetch(`${PROXY_BASE}/api/x/engine/holdings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q), credentials: "omit" });
   } catch {
     throw new Error("The proxy is not running, so prices, splits and dividends are missing.");
   }
-  const body = (await res.json().catch(() => null)) as { data?: { stocks: StockInfo[] }; meta?: { reason?: string } } | null;
+  const body = (await res.json().catch(() => null)) as { data?: { stocks: T[] }; meta?: { reason?: string } } | null;
   if (res.status === 404) throw new Error("Restart the app: the running proxy is older than this page, so prices, splits and dividends are missing.");
   if (!res.ok || !body?.data) throw new Error(body?.meta?.reason ?? "Prices, splits and dividends could not be read.");
-  return new Map(body.data.stocks.map((s) => [s.symbol, s]));
+  return body.data.stocks;
 }
+export const fetchStocks = async (q: { symbols?: string[]; isins?: string[] }): Promise<InfoMap> => new Map((await postStocks<StockInfo>(q)).map((s) => [s.symbol, s]));
 
 /** Refreshed every 5 minutes in the trading hours of NSE, as often as the database gets new candles. */
 export const useStocks = (symbols: string[], live: boolean) =>

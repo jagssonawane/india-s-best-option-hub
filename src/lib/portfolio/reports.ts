@@ -2,7 +2,7 @@
 import { financialYear } from "@/lib/journal/turnover";
 import { longFrom, type Gain, type InfoMap, type Ledger } from "./ledger";
 import type { Txn } from "./store";
-import { taxByYear, type YearTax } from "./tax";
+import { DEFAULT_SLAB, taxByYear, type YearTax } from "./tax";
 
 export interface Holding {
   symbol: string;
@@ -25,7 +25,7 @@ export function holdingsOf(ledger: Ledger, info: InfoMap, today: string): Holdin
   const by = new Map<string, Holding>();
   for (const l of ledger.lots) {
     const i = info.get(l.symbol);
-    const h = by.get(l.symbol) ?? { symbol: l.symbol, name: i?.name ?? "", sector: i?.sector || (i?.kind === "fund" ? "Funds" : "Unknown"), qty: 0, avg: 0, invested: 0, price: i?.price ?? null, value: null, gain: null, day: null, long: 0, short: 0, unknown: 0 };
+    const h = by.get(l.symbol) ?? { symbol: l.symbol, name: i?.name ?? "", sector: i?.kind === "fund" ? "Funds" : i?.sector || "Unknown", qty: 0, avg: 0, invested: 0, price: i?.price ?? null, value: null, gain: null, day: null, long: 0, short: 0, unknown: 0 };
     h.qty += l.qty;
     h.invested += (l.price + l.charge) * l.qty;
     h[l.dateUnknown ? "unknown" : today >= longFrom(l.date) ? "long" : "short"] += l.qty;
@@ -77,19 +77,24 @@ export interface ReportInput {
   today: string;
   /** "FY 2026-27" or "all". */
   year: string;
+  /** Income tax slab for dividends, in percent. */
+  slab?: number;
 }
 
 export function yearsOf(ledger: Ledger, txns: Txn[], today: string): string[] {
   return [...new Set([financialYear(today), ...txns.map((t) => financialYear(t.date)), ...ledger.dividends.map((d) => financialYear(d.day))])].sort().reverse();
 }
 
-export function buildReports({ ledger, info, txns, today, year }: ReportInput): Report[] {
+export function buildReports({ ledger, info, txns, today, year, slab = DEFAULT_SLAB }: ReportInput): Report[] {
   const inYear = (d: string) => year === "all" || financialYear(d) === year;
   const gains = ledger.gains.filter((g) => inYear(g.sellDate));
   const holdings = holdingsOf(ledger, info, today);
   const value = sum(holdings, (x) => x.value ?? 0);
   const dividends = ledger.dividends.filter((d) => inYear(d.day));
-  const taxes: YearTax[] = taxByYear(ledger.gains, financialYear(today)).filter((y) => year === "all" || y.fy === year).reverse();
+  const taxes: YearTax[] = taxByYear(ledger.gains, financialYear(today), ledger.dividends, slab).filter((y) => year === "all" || y.fy === year).reverse();
+
+  const undated = new Set(txns.filter((t) => t.dateUnknown).map((t) => t.symbol)).size;
+  const early = undated ? ` Earlier dividends of ${undated} stock${undated === 1 ? "" : "s"} without a purchase date are missing: add the dates under Transactions.` : "";
 
   const byStock = new Map<string, { realised: number; open: number; dividends: number }>();
   const stock = (s: string) => byStock.get(s) ?? byStock.set(s, { realised: 0, open: 0, dividends: 0 }).get(s)!;
@@ -118,9 +123,9 @@ export function buildReports({ ledger, info, txns, today, year }: ReportInput): 
     },
     {
       id: "tax", title: "Tax by year",
-      note: "Estimate for shares and equity funds with STT, after losses are set off. Intraday results, other funds and shares without a purchase date are not in it.",
-      head: [h("Year"), h("Short-term", "signed"), h("Long-term", "signed"), h("Old losses used", "rupees"), h("Exempt", "rupees"), h("Taxable short-term", "rupees"), h("Taxable long-term", "rupees"), h("Tax with cess", "rupees"), h("Loss carried on", "rupees")],
-      rows: taxes.map((y) => [y.fy, y.short, y.long, y.used, y.exempt, y.taxableShort, y.taxableLong - y.exempt, y.tax, y.carryShort + y.carryLong]),
+      note: `Estimate for shares and equity funds with STT, after losses are set off, and for dividends at your ${slab}% slab, all with 4% cess. Dividends count in the year of their ex-date, and until March 2020 the companies paid their tax. TDS is not deducted, and payouts of REITs and InvITs are partly taxed differently. Intraday results, other funds and shares without a purchase date are not in it.${early}`,
+      head: [h("Year"), h("Short-term", "signed"), h("Long-term", "signed"), h("Old losses used", "rupees"), h("Exempt", "rupees"), h("Taxable short-term", "rupees"), h("Taxable long-term", "rupees"), h("Tax on gains", "rupees"), h("Dividends", "rupees"), h("Tax on dividends", "rupees"), h("Total tax", "rupees"), h("Loss carried on", "rupees")],
+      rows: taxes.map((y) => [y.fy, y.short, y.long, y.used, y.exempt, y.taxableShort, y.taxableLong - y.exempt, y.tax, y.dividends, y.dividendTax, y.tax + y.dividendTax, y.carryShort + y.carryLong]),
     },
     {
       id: "pnl", title: "Profit by stock",
@@ -148,7 +153,7 @@ export function buildReports({ ledger, info, txns, today, year }: ReportInput): 
     },
     {
       id: "dividends", title: "Dividends",
-      note: "Worked out from the shares you held on the ex-date, before TDS. Dividends are taxed at your slab rate.",
+      note: `Worked out from the shares you held on the ex-date, before TDS. Their tax is in Tax by year.${early}`,
       head: [h("Stock"), h("Ex-date", "date"), h("Shares", "qty"), h("Per share", "price"), h("Amount", "rupees")],
       rows: [...dividends].reverse().map((d) => [d.symbol, d.day, d.qty, d.perShare, d.amount]),
       total: ["Total", null, null, null, sum(dividends, (d) => d.amount)],

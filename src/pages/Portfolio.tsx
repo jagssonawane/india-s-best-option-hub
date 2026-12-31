@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { AddData } from "@/components/portfolio/AddData";
 import { AiTab } from "@/components/portfolio/AiTab";
+import { CompanyTab } from "@/components/portfolio/CompanyTab";
 import { HoldingsTable } from "@/components/portfolio/HoldingsTable";
 import { PortfolioBar, showDemo } from "@/components/portfolio/PortfolioBar";
 import { StockAlerts, type AlertDraft } from "@/components/portfolio/StockAlerts";
@@ -13,6 +14,7 @@ import { TransactionsTable } from "@/components/portfolio/TransactionsTable";
 import { usePortfolio } from "@/components/portfolio/usePortfolio";
 import { signedINR } from "@/components/positions/helpers";
 import { EduNote, EmptyState, Panel, Stat, STAT_GROUP } from "@/components/positions/ui";
+import { ChartPopup } from "@/components/swing/ChartPopup";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -22,7 +24,7 @@ import { DEMO_ID } from "@/lib/portfolio/demo";
 import { holdingsOf, xirr } from "@/lib/portfolio/reports";
 import { cn } from "@/lib/utils";
 
-const TABS = ["holdings", "transactions", "tax", "ai", "alerts"];
+const TABS = ["holdings", "company", "transactions", "tax", "ai", "alerts"];
 const tone = (v: number) => (v > 0 ? "bullish" : v < 0 ? "bearish" : "muted");
 
 export default function Portfolio() {
@@ -121,6 +123,7 @@ export default function Portfolio() {
             <div className="-mx-1 overflow-x-auto px-1">
               <TabsList>
                 <TabsTrigger value="holdings">Holdings</TabsTrigger>
+                <TabsTrigger value="company">Company check</TabsTrigger>
                 <TabsTrigger value="transactions">Transactions</TabsTrigger>
                 <TabsTrigger value="tax">Tax</TabsTrigger>
                 <TabsTrigger value="ai">AI review</TabsTrigger>
@@ -143,6 +146,9 @@ export default function Portfolio() {
                   <EmptyState title="Everything is sold">The results are in the reports.</EmptyState>
                 )}
               </Panel>
+            </TabsContent>
+            <TabsContent value="company" className="mt-0">
+              <CompanyTab holdings={holdings} />
             </TabsContent>
             <TabsContent value="transactions" className="mt-0">
               <Panel title="Transactions" subtitle="As they were traded. Later splits are applied in the holdings." bodyClassName="p-0">
@@ -171,8 +177,9 @@ export default function Portfolio() {
       ) : null}
 
       <EduNote>
-        Tax figures are estimates for a resident individual: {fy} rates of 20% and 12.5% above ₹1.25 lakh, plus 4% cess, without surcharge, rebate or the basic exemption. Check them with your broker&apos;s tax statement or an accountant before you file. Transactions are kept only in this browser, so save a backup file now and then.
+        Tax figures are estimates for a resident individual: {fy} rates of 20% and 12.5% above ₹1.25 lakh, dividends at your slab, plus 4% cess, without surcharge, rebate or the basic exemption. Check them with your broker&apos;s tax statement or an accountant before you file. Transactions are kept only in this browser, so save a backup file now and then.
       </EduNote>
+      <ChartPopup />
     </div>
   );
 }

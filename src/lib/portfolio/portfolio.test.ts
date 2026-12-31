@@ -63,6 +63,16 @@ describe("tax", () => {
     expect(years(sale(1000, 100, 200, "2024-04-02", "2024-07-22"))[0].tax).toBeCloseTo(15_000 * 1.04);
     expect(years(sale(1000, 100, 200, "2024-04-02", "2024-07-23"))[0].tax).toBeCloseTo(20_000 * 1.04);
   });
+  it("taxes dividends at the slab, also in years without a sale, and never lowers them by losses", () => {
+    const paid = (day: string, amount: number) => ({ symbol: "A", day, qty: 1, perShare: amount, amount });
+    const y = taxByYear(ledger(sale(1000, 200, 100, "2026-04-02", "2026-06-01")).gains, "FY 2026-27", [paid("2020-03-31", 500), paid("2020-04-01", 1000), paid("2026-05-01", 2000)], 20);
+    expect(y).toHaveLength(8);
+    expect(y[0]).toMatchObject({ fy: "FY 2019-20", dividends: 500, dividendTax: 0 });
+    expect(y[1].dividendTax).toBeCloseTo(208);
+    expect(y[7]).toMatchObject({ tax: 0, carryShort: 100_000 });
+    expect(y[7].dividendTax).toBeCloseTo(416);
+    expect(taxByYear([], "FY 2026-27", [paid("2026-05-01", 100)])[0].dividendTax).toBeCloseTo(31.2);
+  });
   it("sets long-term losses off against long-term gains only and carries the rest for 8 years", () => {
     const [a, b] = years(sale(1000, 200, 100, "2023-04-03", "2025-06-01"), sale(1000, 100, 150, "2025-04-03", "2025-06-01"), sale(1000, 100, 400, "2023-04-03", "2026-06-01"));
     expect(a).toMatchObject({ taxableShort: 50_000, carryLong: 100_000, carryShort: 0 });
@@ -153,6 +163,8 @@ describe("reports and journal", () => {
     expect(openRisk(trades, j.entries, i)).toEqual({ risk: 300, value: 1000, noStop: [], high: [{ symbol: "A", risk: 300 }] });
   });
   it("reads back only what is valid", () => {
+    const saved = (slab: unknown) => parsePortfolios(JSON.stringify({ version: 1, active: "all", slab, portfolios: [p([])] }))?.slab;
+    expect([saved(5), saved("5"), saved(90)]).toEqual([5, undefined, undefined]);
     expect(parsePortfolios("{}")).toBeNull();
     expect(parsePortfolios(JSON.stringify({ version: 1, active: "gone", portfolios: [{ id: "a", name: "A", txns: [txns[0], { id: 1 }] }] }))).toMatchObject({ active: "a", portfolios: [{ txns: [{ qty: 10 }] }] });
   });

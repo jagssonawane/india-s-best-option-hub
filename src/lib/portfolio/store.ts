@@ -35,6 +35,8 @@ export interface PortfolioState {
   portfolios: Portfolio[];
   /** A portfolio id, or "all". */
   active: string;
+  /** Income tax slab for dividends, in percent. */
+  slab?: number;
 }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -61,7 +63,7 @@ export function parsePortfolios(raw: string | null): PortfolioState | null {
       events: Object.fromEntries(Object.entries(p.events ?? {}).filter(([, v]) => v === "bonus" || v === "split")),
     }));
     if (!portfolios.length) return null;
-    return { version: 1, portfolios, active: o.active === "all" || portfolios.some((p) => p.id === o.active) ? (o.active as string) : portfolios[0].id };
+    return { version: 1, portfolios, active: o.active === "all" || portfolios.some((p) => p.id === o.active) ? (o.active as string) : portfolios[0].id, ...(isNum(o.slab) && o.slab >= 0 && o.slab <= 30 ? { slab: o.slab } : {}) };
   } catch {
     return null;
   }

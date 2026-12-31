@@ -12,7 +12,7 @@ const ROUTES = {
   "sm/live": { paths: /^[01]$/ },
   "sm/chart": { sym: SYM, tf: TF },
   "sm/quote": { sym: SYM },
-  "research": { sym: SYM, fresh: /^1$/ },
+  "research": { sym: SYM, fresh: /^1$/, days: /^[1-7]$/ },
   "lab/trades": { sym: SYM, tf: TF, strat: TEXT, exit: /^\w{1,12}$/ },
   "lab/swing": {},
   "lab/signs": {},
