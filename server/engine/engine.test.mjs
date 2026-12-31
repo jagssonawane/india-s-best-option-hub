@@ -146,6 +146,7 @@ describe("fair value gap entries", () => {
       idea("EURUSD"),
       idea("USDCAD", { fav: false }), // not starred: only the general message
       idea("USDCHF", { fav: false, strat: "FVG Intraday" }), // our own setups: starred pairs only
+      idea("USDCHF", { fav: false, strat: "Sweep Breaker Block" }),
       idea("USDJPY", { fav: false, strat: "Key Level Reversal", gap: null, level: [1.098, 1.099] }),
       idea("XAUUSD", { strat: "Key Level Reversal", gap: null, level: [1.098, 1.098] }),
       idea("GBPUSD", { order: "limit", ends: OPEN / 1000 + 3600 }),

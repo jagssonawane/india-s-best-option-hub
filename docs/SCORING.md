@@ -216,6 +216,21 @@ kept: +0.10R (0.13) there, +0.03R (0.16) in the second half. That is not told ap
 and gold made all of the gain (+0.33R, 0.21); the other four together lost a little. The remaining 25 pairs lost 0.26R (0.08), so it is announced for starred pairs only. Two levels together were not better than one, and no candle
 pattern or kind of level stood out.
 
+**Sweep MSS FVG, Sweep OTE, Sweep IFVG, Sweep Breaker Block** (Forex playbook), `_at_key_level()` in `services/market-lab/lab/playbook.py`. Four separate setups read
+from the drawings of an "Entry models" post: a resting low is swept inside a higher-timeframe support, then a gap after the structure shift, a 62 to 79% pullback, an inverted gap or a breaker
+with a gap. The drawings give no numbers for stop, exit, hours or timeframe; those are the playbook's. 30 pairs, August 2025 to December 2026, spread paid and capped at 10% of the risk. 16 variants fixed
+beforehand (four entries, 1H and 4H or 4H and daily levels, any or a rising 1-hour trend). Kept: the best of the first half over all pairs with at least 100 trades; for MSS FVG all three such
+variants lost 0.16R there, and it uses the same levels as the others. Average per trade with its standard error:
+
+| Setup | First half | Second half | Starred pairs, second half | Won |
+|---|---|---|---|---|
+| Sweep Breaker Block | +0.13R (0.15), 110 trades | +0.09R (0.17), 94 | -0.04R (0.19), 67 | 28% |
+| Sweep OTE, 1-hour uptrend | 0.00R (0.16), 103 | +0.04R (0.15), 106 | +0.19R (0.22), 64 | 25% |
+| Sweep IFVG | -0.05R (0.10), 109 | -0.09R (0.10), 84 | -0.08R (0.13), 58 | 62% |
+| Sweep MSS FVG | -0.16R (0.08), 205 | -0.11R (0.10), 179 | -0.26R (0.12), 104 | 20% |
+
+No proven profit: the first two cannot be told from luck, IFVG wins often but small, MSS FVG lost in both halves. So all four are announced for starred pairs only.
+
 ### Breakouts, momentum and candle patterns
 
 Tested on the stored daily candles from 2007 to 2026: each day the 500 most traded stocks, delivery costs of 0.34% paid, 2007 to 2016 and 2017 to

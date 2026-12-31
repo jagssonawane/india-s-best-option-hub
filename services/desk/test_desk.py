@@ -416,7 +416,22 @@ def test_the_playbook_never_looks_ahead_and_selling_mirrors_buying():
             assert [o[0] for o in mine[0]] == [o[0] for o in other[0]], name
             assert np.allclose([o[1:] for o in mine[0]], [np.array(o[1:]) + 2.2 for o in other[0]], atol=1e-8), name
     print(count)
+    assert all(v for n, v in count.items() if n.startswith("Sweep")), count
     assert sum(count.values()) > 60 and sum(v > 0 for v in count.values()) >= 6, count
+
+
+def test_a_sweep_entry_needs_a_larger_level_under_it(monkeypatch):
+    x = P.build(walk(0), 1, False)
+    frames = (("h4", "4H"), ("d1", "Daily"))
+    marks, found = P.levels(x, frames), 0
+    for name in (n for n in P.SETUPS if n.startswith("Sweep")):
+        for o in P.SETUPS[name][0](x):
+            found += 1
+            assert " swept at " in o["why"] and any(m[4] in o["why"] for m in marks)
+            assert o["stop"] < o["entry"] < o["tp1"] <= o["tp2"] and o["tp2"] - o["entry"] >= P.MIN_R * (o["entry"] - o["stop"]) - 1e-12
+    assert found
+    x[frames] = []                                                                   # the same candles without any level
+    assert not any(P.SETUPS[n][0](x) for n in P.SETUPS if n.startswith("Sweep"))
 
 
 def test_the_intraday_gap_setup_keeps_to_its_pips_and_its_time():
@@ -564,7 +579,8 @@ def test_playbook_history_is_copied_once_and_then_only_grows(monkeypatch, tmp_pa
 
 def test_playbook_setups_are_in_the_strategy_book_with_their_logic():
     rows = [r for r in rules.listing()["strategies"] if r.get("playbook")]
-    assert len(rows) == 10 and all(len(r["logic"]) > 60 and r["code"] for r in rows)
+    assert "zone = " in next(r["code"] for r in rows if r["name"] == "Unicorn") and "PULLBACK" in next(r["code"] for r in rows if r["name"] == "Sweep OTE")
+    assert len(rows) == 14 and all(len(r["logic"]) > 60 and r["code"] for r in rows)
 
 
 def test_a_closed_metatrader_is_asked_once_per_candle(monkeypatch):

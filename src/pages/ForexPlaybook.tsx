@@ -56,7 +56,7 @@ export default function ForexPlaybook() {
       <PageHeader
         variant="compact"
         title="Forex playbook"
-        description="Eight ICT and SMC setups and two of our own (intraday gap, key level reversal) on 30 pairs, checked after each closed 5-minute candle, with the trade each one suggests."
+        description="Eight ICT and SMC setups, two of our own (intraday gap, key level reversal) and four entries after a sweep at a 4-hour or daily level on 30 pairs, checked after each closed 5-minute candle, with the trade each one suggests."
         source={<Badge variant="info">MetaTrader 5 candles</Badge>}
       />
       <LabState label="Forex playbook" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />

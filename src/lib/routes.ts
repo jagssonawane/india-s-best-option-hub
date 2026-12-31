@@ -321,7 +321,7 @@ export const ROUTES: RouteDef[] = [
     icon: "Lightbulb",
     keywords: ["ict", "smc", "silver bullet", "judas swing", "power of 3", "unicorn", "ote", "optimal trade entry", "crt", "turtle soup", "order block", "ifvg", "2022 model", "forex", "alerts"],
     badge: "New",
-    description: "Eight ICT and SMC setups on 30 pairs, live, with entry, stop, two exits and lot size.",
+    description: "Fourteen ICT and SMC setups on 30 pairs, live, with entry, stop, two exits and lot size.",
     page: "ForexPlaybook",
     lazy: pageLoader("ForexPlaybook"),
   },

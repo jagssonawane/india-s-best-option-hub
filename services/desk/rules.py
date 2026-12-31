@@ -207,7 +207,7 @@ def words(s):
 
 def listing():
     from lab import playbook
-    rows = [{"id": None, "name": name, "market": "fx", "logic": text, "code": inspect.getsource(fn), "playbook": True} for name, (fn, text) in playbook.SETUPS.items()]
+    rows = [{"id": None, "name": name, "market": "fx", "logic": text, "code": "\n\n".join(inspect.getsource(f) for f in (fn, getattr(fn, "entry", None)) if f), "playbook": True} for name, (fn, text) in playbook.SETUPS.items()]
     for market in FIELDS:
         for name, fn in builtin(market).items():
             text = (LOGIC_SWING.get(name) if market == "swing" else None) or LOGIC.get(name) or (fn.__doc__ or "").strip()

@@ -57,8 +57,8 @@ const ICT_MAX_AGE_SEC = { fx: 3 * 3600, swing: 4 * 86_400 };
 const ICT_NAMES = { fx: "Forex", swing: "Swing stocks" };
 /** An idea seen later than this has probably left without us. */
 const PLAYBOOK_MAX_AGE_SEC = 15 * 60;
-/** Our own setups of lab/playbook.py: announced for starred pairs only. */
-const OWN_SETUPS = new Set(["FVG Intraday", "Key Level Reversal"]);
+/** Setups of lab/playbook.py that are not in the playbook, without a proven profit: announced for starred pairs only. */
+const OWN_SETUPS = new Set(["FVG Intraday", "Key Level Reversal", "Sweep MSS FVG", "Sweep OTE", "Sweep IFVG", "Sweep Breaker Block"]);
 const PLAYBOOK_PROBLEMS = {
   "mt5-closed": "MetaTrader 5 is closed, so there are no new forex candles",
   "mt5-not-set-up": "the MetaTrader reader is not installed",

@@ -2,6 +2,8 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Forex playbook, backtester and chart: four strategies from an "Entry models" card, "Sweep MSS FVG", "Sweep OTE", "Sweep IFVG" and "Sweep Breaker Block". Each needs a sweep at a 4-hour or
+  daily level first. None has a proven profit (`docs/SCORING.md`), so they are announced for starred pairs only.
 - Stock and forex charts: a fair value gap disappears once a candle closes inside it or price has filled it, and is no longer redrawn as an inverted gap. The strategies' entry rules are unchanged.
 - Docker: with `LAN_PASSWORD` in `.env`, a phone or another computer on the home network can open the site on port 4005, behind that password.
 - Portfolio: a "Trend" tab with the account value day by day, gain or loss of each day, week or month, return against NIFTY, falls from the highest point, the stocks behind the gain, a month table and a comparison of several portfolios. Every portfolio report has a chart.

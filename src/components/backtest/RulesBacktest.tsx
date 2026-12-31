@@ -245,7 +245,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
           <div className="min-w-0 space-y-3">
             {!run ? (
               <Panel title="Choose a strategy and run it">
-                <p className="text-body-sm text-muted-foreground">{market === "fx" ? own ? "Eight setups from the playbook and two of our own, each with its own entry, stop and two exits, on 16 months of 5-minute candles. Selling is the same upside down. All 30 pairs take about 10 seconds." : "One pair takes a second or two, all 57 about 10 seconds." : "All 500 stocks take about 15 seconds the first time."}</p>
+                <p className="text-body-sm text-muted-foreground">{market === "fx" ? own ? "Eight setups from the playbook, two of our own and four entries after a sweep at a 4-hour or daily level, each with its own entry, stop and two exits, on 16 months of 5-minute candles. Selling is the same upside down. All 30 pairs take about 10 seconds." : "One pair takes a second or two, all 57 about 10 seconds." : "All 500 stocks take about 15 seconds the first time."}</p>
               </Panel>
             ) : null}
             {run ? <LabState label="Backtest" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} /> : null}

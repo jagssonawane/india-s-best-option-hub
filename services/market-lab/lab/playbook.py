@@ -1,4 +1,4 @@
-"""The eight setups of the "ICT and SMC strategy playbook" for forex and two setups of our own, on closed 5-minute candles. The 15-minute, 1-hour,
+"""The eight setups of the "ICT and SMC strategy playbook" for forex, two setups of our own and four from published "Entry models" cards, on closed 5-minute candles. The 15-minute, 1-hour,
 4-hour and daily candles are built from them. One rule set serves the backtest and the live scan. Rules are written for
 buying; for selling the chart is turned upside down. Where the playbook leaves a number open, it is a constant below."""
 import numpy as np
@@ -18,6 +18,7 @@ SCALP_HOLD = 240        # minutes, its longest trade
 SCALP_R = 1.5           # its last exit must be this many times the risk away
 SCALP_COST = 0.2        # its spread as a share of the risk
 FIB = (0.618, 0.79)     # the pullback of the 1-hour swing in which a key level gives an entry
+PULLBACK = (0.62, 0.79)  # the part of the move after a sweep that price gives back before the entry
 KEY_COST = 0.1          # spread as a share of the risk of that entry: with more, tests lost clearly
 KEY_LIFE = {"h1": 5 * 1440, "h4": 20 * 1440, "d1": 365 * 1440}     # minutes a level of that candle length stays of use
 WINDOWS = {"London": (120, 300), "New York AM": (420, 600), "Silver Bullet AM": (600, 660), "Silver Bullet PM": (840, 900)}     # New York minutes
@@ -373,62 +374,65 @@ def crt(x):
     return out
 
 
+def _breaker(x, i, name, ok, half=False, at=""):
+    """After a sweep at candle i: a breaker with a gap in it, price dips into both and closes above. `ok(q)`: may be entered at candle q."""
+    k, h, l, c = x["m15"], x["h"], x["l"], x["c"]
+    s = k["done"][i] - 1                         # last closed 15-minute candle
+    if "highs" not in k:
+        k["highs"] = _swing_highs(k["h"])
+    e = k["highs"][k["highs"] < s]
+    ob = next((b for b in range(e[-1], max(e[-1] - 4, -1), -1) if k["c"][b] > k["o"][b]), None) if len(e) else None
+    if ob is None:
+        return None
+    lo, hi, wick, zone, broke = k["l"][ob], k["h"][ob], l[i], None, None
+    for q in range(i + 1, _until(x, i, 2 * WAIT) + 1):
+        if c[q] < wick:
+            return None
+        wick = min(wick, l[q])
+        if zone and broke is not None and q > broke:
+            if c[q] < lo:
+                return None
+            if l[q] <= zone[1] and c[q] > zone[1]:
+                w = _window(x, q, WINDOWS)
+                return w and ok(q) and _order(x, q, c[q], min(lo, zone[2]), None, x["hi1"][q], f"{name} swept{at}, breaker and gap overlap", w, limit=False, half=half, gap=zone[:2])
+        if x["up_gap"][q] and q - 2 >= i and min(l[q], hi) > max(h[q - 2], lo):
+            zone = (max(h[q - 2], lo), min(l[q], hi), h[q - 2])
+        if broke is None and (x["wall"][q] + 5) % 15 == 0 and c[q] > hi:
+            broke = q
+    _wait(x, i, 2 * WAIT, f"{name} swept{at}, waiting for a breaker with a gap in it", wick)
+    return None
+
+
 def unicorn(x):
-    k, h, l, c, out = x["m15"], x["h"], x["l"], x["c"], []
-    highs = _swing_highs(k["h"])
-    for i, name, _ in x["sweeps_wide"]:
-        if not x["up"][i]:
-            continue
-        s = k["done"][i] - 1                     # last closed 15-minute candle
-        e = highs[highs < s]
-        ob = next((b for b in range(e[-1], max(e[-1] - 4, -1), -1) if k["c"][b] > k["o"][b]), None) if len(e) else None
-        if ob is None:
-            continue
-        lo, hi, wick, zone, broke = k["l"][ob], k["h"][ob], l[i], None, None
-        what = f"{name} swept, waiting for a breaker with a gap in it"
-        for q in range(i + 1, _until(x, i, 2 * WAIT) + 1):
-            if c[q] < wick:
-                break
-            wick = min(wick, l[q])
-            if zone and broke is not None and q > broke:
-                if c[q] < lo:
-                    break
-                if l[q] <= zone[1] and c[q] > zone[1]:
-                    w = _window(x, q, WINDOWS)
-                    out.append(w and x["up"][q] and _order(x, q, c[q], min(lo, zone[2]), None, x["hi1"][q], f"{name} swept, breaker and gap overlap", w, limit=False, gap=zone[:2]))
-                    break
-            if x["up_gap"][q] and q - 2 >= i and min(l[q], hi) > max(h[q - 2], lo):
-                zone = (max(h[q - 2], lo), min(l[q], hi), h[q - 2])
-            if broke is None and (x["wall"][q] + 5) % 15 == 0 and c[q] > hi:
-                broke = q
-        else:
-            _wait(x, i, 2 * WAIT, what, wick)
-    return out
+    return [_breaker(x, i, name, lambda q: x["up"][q]) for i, name, _ in x["sweeps_wide"] if x["up"][i]]
+
+
+def _inverted(x, i, name, ok, half=False, at=""):
+    """After a sweep at candle i: a close through the one gap the fall had left, then a purchase when price comes back to it."""
+    h, l, c = x["h"], x["l"], x["c"]
+    if i < 24:
+        return None
+    if "down_gap" not in x:
+        x["down_gap"] = _shift(l, 2) - h >= GAP_ATR * x["atr"]
+    top = i - 24 + int(np.argmax(h[i - 24:i + 1]))
+    gaps = [b for b in range(top + 2, i + 1) if x["down_gap"][b] and not (c[b:i + 1] > l[b - 2]).any()]
+    if len(gaps) != 1:                           # one clean gap; several weaken it
+        return None
+    g0, g1, wick = h[gaps[0]], l[gaps[0] - 2], l[i]
+    for q in range(i + 1, _until(x, i, WAIT) + 1):
+        if c[q] < wick:
+            return None
+        wick = min(wick, l[q])
+        if c[q] > g1:
+            w = _window(x, q, WINDOWS)
+            near = [h[b] for b in x["sh"][(x["sh"] < q) & (x["sh"] >= q - 48)] if h[b] > max(g1, h[q])]
+            return w and ok(q) and _order(x, q, g1, wick, min(near) if near else None, x["hi1"][q], f"{name} swept{at}, close through the gap of the fall", w, dead=g0, even=True, half=half, gap=(g0, g1))
+    _wait(x, i, WAIT, f"{name} swept{at}, waiting for a close through the gap above", wick)
+    return None
 
 
 def inversion(x):
-    h, l, c, out = x["h"], x["l"], x["c"], []
-    down = _shift(l, 2) - h >= GAP_ATR * x["atr"]
-    for i, name, _ in x["sweeps_wide"]:
-        if not x["up"][i] or i < 24:
-            continue
-        top = i - 24 + int(np.argmax(h[i - 24:i + 1]))
-        gaps = [b for b in range(top + 2, i + 1) if down[b] and not (c[b:i + 1] > l[b - 2]).any()]
-        if len(gaps) != 1:                       # one clean gap; several weaken it
-            continue
-        g0, g1, wick = h[gaps[0]], l[gaps[0] - 2], l[i]
-        for q in range(i + 1, _until(x, i, WAIT) + 1):
-            if c[q] < wick:
-                break
-            wick = min(wick, l[q])
-            if c[q] > g1:
-                w = _window(x, q, WINDOWS)
-                near = [h[b] for b in x["sh"][(x["sh"] < q) & (x["sh"] >= q - 48)] if h[b] > max(g1, h[q])]
-                out.append(w and x["up"][q] and _order(x, q, g1, wick, min(near) if near else None, x["hi1"][q], f"{name} swept, close through the gap of the fall", w, dead=g0, even=True, gap=(g0, g1)))
-                break
-        else:
-            _wait(x, i, WAIT, f"{name} swept, waiting for a close through the gap above", wick)
-    return out
+    return [_inverted(x, i, name, lambda q: x["up"][q]) for i, name, _ in x["sweeps_wide"] if x["up"][i]]
 
 
 def fvg_intraday(x):
@@ -549,6 +553,64 @@ def key_level(x):
     return out
 
 
+def _shift_gap(x, i, name, ok, half=True, at=""):
+    got = _shifted(x, i, x["l"][i], WAIT, f"{name} swept{at}, waiting for the structure shift and a gap")
+    if not got:
+        return None
+    k, a, b, wick = got
+    w = _window(x, k, WINDOWS)
+    return w and ok(k) and _order(x, k, (a + b) / 2, wick, None, x["hi1"][k], f"{name} swept{at}, structure shift, gap", w, dead=wick, half=half, gap=(a, b))
+
+
+def _pullback(x, i, name, ok, half=True, at=""):
+    """After a sweep and a structure shift: a rising candle once price has given back 62% of the move, still above 79%."""
+    o, h, l, c = x["o"], x["h"], x["l"], x["c"]
+    goal, broke, wick, top, touched = _last_high(x, i), False, x["l"][i], x["h"][i], False
+    for q in range(i + 1, _until(x, i, 2 * WAIT) + 1):
+        if l[q] < wick:
+            if broke or c[q] < wick:
+                return None
+            wick = l[q]
+        touched = touched or broke and l[q] <= top - PULLBACK[0] * (top - wick)
+        if touched:
+            if c[q] < top - PULLBACK[1] * (top - wick):
+                return None
+            if c[q] > o[q]:
+                w = _window(x, q, WINDOWS)
+                return w and ok(q) and _order(x, q, c[q], wick, None, x["hi1"][q], f"{name} swept{at}, structure shift, 62 to 79% pullback", w, limit=False, half=half)
+        else:
+            top = max(top, h[q])
+        broke = broke or c[q] > goal
+    _wait(x, i, 2 * WAIT, f"{name} swept{at}, waiting for the structure shift and a 62% pullback", wick)
+    return None
+
+
+def _at_key_level(entry, trend=False):
+    """A setup of the "Entry models" cards: a resting low is swept inside a 4-hour or daily support, then `entry`. `trend`: only in a 1-hour uptrend."""
+    def setup(x):
+        l, out, marks = x["l"], [], levels(x, (("h4", "4H"), ("d1", "Daily")))
+        if not marks:
+            return out
+        start, end, lo, hi = (np.array([v[a] for v in marks]) for a in range(4))
+        h1 = np.where(x["h1"]["done"] > 0, x["h1"]["s"]["trend"][np.maximum(x["h1"]["done"] - 1, 0)], 0)
+
+        def ok(q):
+            return not trend or h1[q] == 1
+        for i, name, _ in x["sweeps_wide"]:
+            near = 0.5 * x["atr"][i]
+            hit = np.nonzero((start < i) & (end >= i) & (l[i] <= hi + near) & (l[i] >= lo - 2 * near))[0] if ok(i) else []
+            if not len(hit):
+                continue
+            at = " at " + ", ".join(list(dict.fromkeys(marks[j][4] for j in hit))[:2])
+            got = entry(x, i, name, ok, half=True, at=at)
+            if got and x["sp"][got["at"]] <= KEY_COST * (got["entry"] - got["stop"]):
+                out.append(got)
+        return out
+    setup.entry = entry                          # the strategy book shows its code too
+    return setup
+
+
+unicorn.entry, inversion.entry = _breaker, _inverted
 INTRADAY, KEY = "FVG Intraday", "Key Level Reversal"
 SETUPS = {
     "ICT 2022 Model": (ict_2022, "In an uptrend, a resting low (previous day, Asian, London or equal lows) is swept, a strong 5-minute push leaves a fair value gap and closes above the last lower high. Buy at the middle of the gap, stop under the sweep. Half out at 1R, the rest at the 1-hour high."),
@@ -561,6 +623,10 @@ SETUPS = {
     "Inversion FVG": (inversion, "After a sweep, a 5-minute candle closes above the one gap the fall had left. Buy when price comes back to it, stop under the sweep. Half out at the nearest 5-minute high, then the stop moves to the entry; the rest at the 1-hour high."),
     INTRADAY: (fvg_intraday, "For 50 to 100 pips within 4 hours. With the 1-hour and 4-hour trend, a strong 5-minute push leaves a fair value gap; price touches it and a rising candle closes above it. Buy at that close, stop under the push. Half out at 50 pips, then the stop moves to the entry; the rest at the 1-hour high, at most 100 pips. Only in the London and New York windows, and only while the pair moves enough for 50 pips. For gold a pip is $0.10 here, so $5 to $10."),
     KEY: (key_level, "In a 1-hour uptrend, price pulls back 61.8 to 79% of the 1-hour swing (Fibonacci) to a support: a 1-hour or 4-hour order block, fair value gap, swing low or broken high, or the previous day's low. A 15-minute hammer, bullish engulfing or morning star there is the entry. Stop under the pattern, half out at 1R, the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
+    "Sweep MSS FVG": (_at_key_level(_shift_gap), "A resting low is swept inside a support of the 4-hour or daily chart (order block, fair value gap, low, broken high, previous day's low). A strong 5-minute push then closes above the last lower high (market structure shift) and leaves a fair value gap. Buy at the middle of the gap, stop under the sweep. Half out at 1R, the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
+    "Sweep OTE": (_at_key_level(_pullback, trend=True), "A resting low is swept inside a support of the 4-hour or daily chart (order block, fair value gap, low, broken high, previous day's low). Price closes above the last lower high and then gives back 62 to 79% of the move (optimal trade entry). Buy when a rising candle closes there, stop under the sweep. Only in a 1-hour uptrend. Half out at 1R, the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
+    "Sweep IFVG": (_at_key_level(_inverted), "A resting low is swept inside a support of the 4-hour or daily chart (order block, fair value gap, low, broken high, previous day's low). A 5-minute candle then closes above the one gap the fall had left (inverted fair value gap). Buy when price comes back to it, stop under the sweep. Half out at the nearest 5-minute high, then the stop moves to the entry; the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
+    "Sweep Breaker Block": (_at_key_level(_breaker), "A resting low is swept inside a support of the 4-hour or daily chart (order block, fair value gap, low, broken high, previous day's low). Price closes above the last rising 15-minute candle before the fall (now a breaker) and leaves a gap that overlaps it. Buy when price dips into the overlap and closes above it, stop under both. Half out at 1R, the rest at the 1-hour high, at least 2R. London and New York windows, spread at most 10% of the risk."),
 }
 
 
