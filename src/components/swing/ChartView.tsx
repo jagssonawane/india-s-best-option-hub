@@ -299,7 +299,7 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
         </div>
       </div>
       <div className="note">
-        OB: order block, the last opposite candle before a strong move out of a quiet range · breaker, inverted FVG: one that price closed through, now working the other way · FVG: fair value gap, prices skipped in a fast move up (↑) or down (↓) ·
+        OB: order block, the last opposite candle before a strong move out of a quiet range · breaker: one that price closed through, now working the other way · FVG: fair value gap, prices skipped in a fast move up (↑) or down (↓); it goes once a candle closes inside it or price has filled it ·
         paler: price has been there · BOS: break of structure, the trend goes on · CHoCH: it may turn; with a +, the old trend had already failed to go further · PDH, PWH, PMH: high of the previous day, week, month (L: low) · EQH, EQL: equal highs or
         lows · BSL, SSL: a swing whose stops are still waiting · Sweep, Grab: they were run and price closed back · CISD: it then closed through the candles that ran them · SMT: a related market did not follow. None of these is a signal by itself: in our tests of shares and currency pairs each lost money after costs or earned no more than a random entry with the same stop.
       </div>

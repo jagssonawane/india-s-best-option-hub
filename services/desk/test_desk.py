@@ -476,6 +476,20 @@ def test_larger_timeframe_levels_and_signals_never_look_ahead_and_selling_mirror
     assert seen > 20
 
 
+def test_a_gap_is_gone_once_a_candle_closed_inside_it():
+    seen = 0
+    for seed in range(3):
+        for side in (1, -1):
+            x = P.build(walk(seed), side, levels=False)
+            for tf, (name, *_) in htf.TFS.items():
+                k = x[name]
+                for z in (z for z in htf._side(x, tf)["zones"] if z["kind"] == "fvg"):
+                    middle = int(np.nonzero(x["t"][k["first"]] == z["time"])[0][0])
+                    assert (k["c"][middle + 2:int(k["done"][-1])] >= z["hi"]).all()
+                    seen += 1
+    assert seen
+
+
 def test_a_wick_through_a_swing_neither_breaks_it_nor_replaces_it():
     """Gold, 11 to 16 December 2026: a wick under the swing low, then a close under it. That close is the break."""
     c = [20, 19, 17, 14, 16, 18, 15, 13.5, 12, 14, 15, 11]

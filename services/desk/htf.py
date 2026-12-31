@@ -74,7 +74,7 @@ def _side(x, tf):
         hit = np.nonzero(l[i + 1:end + 1] <= hi)[0]
         touch = i + 1 + int(hit[0]) if len(hit) else None
         closes = k["c"][j + 1:k["closed"]]
-        dead = (closes < lo).any() or kind == "fvg" and (l[i + 1:] <= lo).any() or x["t"][-1] > x["t"][i] + LIFE * size * 60
+        dead = (closes < (hi if kind == "fvg" else lo)).any() or kind == "fvg" and (l[i + 1:] <= lo).any() or x["t"][-1] > x["t"][i] + LIFE * size * 60
         if not dead:
             zones.append({"kind": kind, "lo": lo, "hi": hi, "time": int(x["t"][k["first"][first]]), "tested": touch is not None})
         if touch is not None:

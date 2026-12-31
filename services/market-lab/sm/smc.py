@@ -18,7 +18,7 @@ def _hm(t):
 
 
 NAMES = {"BOS": "BOS", "CHOCH": "CHoCH", "CHOCH+": "CHoCH+", "INIT": "Break", "GRAB": "Grab", "SWEEP": "Sweep", "CISD": "CISD", "SMT": "SMT"}
-GROUPS = {"obs": ("OB", "BB", "PB"), "fvgs": ("FVG", "IFVG", "BPR"), "sds": ("SD",)}
+GROUPS = {"obs": ("OB", "BB", "PB"), "fvgs": ("FVG", "BPR"), "sds": ("SD",)}
 WORDS = {"OB": "Order block", "BB": "Breaker block", "PB": "Propulsion block", "FVG": "FVG", "IFVG": "Inverted FVG", "BPR": "Balanced range", "SD": "Supply or demand zone"}
 
 
@@ -44,6 +44,12 @@ def alive(zones, now):
         if not any(map(same, out)):
             out.append(z)
     return out
+
+
+def filled(b, z):
+    """A gap is used up once a candle closed inside it, or price went all the way through. A wick that only dips in leaves it."""
+    near = z.hi if z.dir > 0 else z.lo
+    return z.filled is not None or any(z.dir * (c - near) < 0 for c in b.c[z.at + 1:])
 
 
 def before(daily, d, day):
@@ -104,9 +110,9 @@ def read(df, swing=3, daily=None, forming=False, other=None):
         if z.touched is not None:                                # how deep price has been in it
             x["left"] = round(max(z.lo, min(b.l[z.touched:])) if z.dir > 0 else min(z.hi, max(b.h[z.touched:])), 2)
         return x
-    live = alive([z for z in r["zones"] if z.kind != "BAG"], n - 1)
+    live = alive([z for z in r["zones"] if z.kind not in ("BAG", "IFVG") and not (z.kind in GROUPS["fvgs"] and filled(b, z))], n - 1)
     both = [z for z in live if z.kind == "BPR"]                 # it stands for the gap it fills most of
-    live = [z for z in live if z.kind not in ("FVG", "IFVG") or not any(min(z.hi, x.hi) - max(z.lo, x.lo) > 0.5 * (z.hi - z.lo) for x in both)]
+    live = [z for z in live if z.kind != "FVG" or not any(min(z.hi, x.hi) - max(z.lo, x.lo) > 0.5 * (z.hi - z.lo) for x in both)]
     zones = {g: sorted((fmt(z) for z in live if z.kind in kinds), key=lambda z: abs(z["dist_pct"])) for g, kinds in GROUPS.items()}
     out["order_blocks"], out["fvgs"], out["supply_demand"] = (zones[g][:3] for g in GROUPS)
     rg = r["range"]

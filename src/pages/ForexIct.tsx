@@ -51,7 +51,7 @@ const KEY = [
   ["BOS", "Break of structure: a candle closed past the last swing in the direction of the trend. Dashed line, from the swing to the candle that broke it."],
   ["CHoCH", "Change of character: a candle closed past the swing that held the trend, so the trend turned. Solid line."],
   ["OB ↑ ↓", "Order block: the last opposite candle before the move that broke the structure. ↑ is for buying, ↓ for selling."],
-  ["FVG ↑ ↓", "Fair value gap: prices that a strong move skipped. A pale zone has been touched before and is weaker."],
+  ["FVG ↑ ↓", "Fair value gap: prices that a strong move skipped. A pale zone has been touched before and is weaker. It goes once a candle closes inside it or price has filled it."],
   ["PDH, PDL", "High and low of the previous day. PWH and PWL are those of the previous week."],
   ["high, low", "Swings nobody has traded through yet. Stops rest behind them, so price is often drawn there (liquidity)."],
   ["50%, OTE", "Middle of the current swing, and the 62 to 79% pullback into it where entries in the trend's direction are best."],

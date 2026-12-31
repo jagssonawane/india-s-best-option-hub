@@ -137,7 +137,7 @@ read from closed candles, and nothing is known before the close that confirms it
 | Order block | 6 candles at most 2.5 ATR high, a close out of them and 1.5 ATR within 3 candles. The box is the last opposite candle |
 | Breaker, inverted FVG | An order block or gap that a close went through: it now works the other way, once |
 | Propulsion block | A return to an order block that holds its middle, then a move of 1 ATR within 5 candles. Ends with its order block |
-| FVG | Wicks of candles 1 and 3 do not meet, candle 2 has the largest body and that colour, height 0.1 ATR or more. Jumps between sessions do not count |
+| FVG | Wicks of candles 1 and 3 do not meet, candle 2 has the largest body and that colour, height 0.1 ATR or more. Jumps between sessions do not count. Charts drop a gap or balanced range once a candle closes inside it or a wick has gone all the way through; inverted ones are not drawn, only named among the day's events. The tests below used the older end, a close beyond it |
 | Balanced range, breakaway | Two opposite gaps that overlap within 30 candles; a gap untouched for 10 candles with a breaker, inverted FVG or balanced range beside it |
 | Supply and demand | A move of 1.5 ATR, up to 6 small candles at most 1.5 ATR high, then 1.5 ATR back the other way. The box is the small candles |
 | Liquidity | High and low of the previous day, week and month; equal highs or lows (0.1 ATR, 5 to 100 candles and 1 ATR between them); the nearest swings not yet reached (BSL, SSL) |

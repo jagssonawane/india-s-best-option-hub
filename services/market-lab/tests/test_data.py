@@ -38,11 +38,13 @@ class SmartMoneyRead(unittest.TestCase):
         up = flat + [(10, 11, 9, 10), (11, 15, 11, 15), (15, 16, 14, 15)]              # gap 11 to 14
         gaps = lambda rows: [(g["kind"], g["dir"], g["lo"], g["hi"], g["tested"], g.get("left")) for g in smc.read(self.frame(rows, "D"))["chart"]["fvgs"]]
         self.assertEqual(gaps(up), [("FVG", 1, 11, 14, False, None)])
-        back = up + [(15, 15, 12, 13), (13, 15, 13, 14)]
+        back = up + [(15, 15, 12, 14.5), (14.5, 15, 13, 14)]                            # two wicks into it, closes at its edge or above
         self.assertEqual(gaps(back), [("FVG", 1, 11, 14, True, 12)])
         self.assertEqual(gaps([(-o, -l, -h, -c) for o, h, l, c in back]), [("FVG", -1, -14, -11, True, -12)])
-        self.assertEqual(gaps(up + [(15, 15, 10, 13)])[0][:2], ("FVG", 1))              # only a close ends it
-        self.assertEqual(gaps(up + [(15, 15, 10, 10.5)])[0][:4], ("IFVG", -1, 11, 14))  # and then it works the other way
+        for last in [(15, 15, 12, 13), (15, 15, 10, 10.5), (15, 15, 11, 15)]:            # a close inside, one beyond, a wick through all of it
+            self.assertEqual(gaps(up + [last]), [])
+            self.assertEqual(gaps(up + [last, (15, 17, 14.5, 16)]), [])                 # it does not come back
+            self.assertEqual(gaps([(-o, -l, -h, -c) for o, h, l, c in up + [last]]), [])
 
     def test_an_unfinished_candle_concludes_nothing(self):
         rows = [(100, 101, 99, 100)] * 12 + [(100, 104, 100, 103)] + [(100, 101, 99, 100)] * 8 + [(100, 110, 100, 109)]
