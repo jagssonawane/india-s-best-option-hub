@@ -42,6 +42,9 @@ export function namedLevels(levels: readonly PriceLevel[]): (PriceLevel & { labe
 export const PATTERN_FLAGS: Record<string, string> = {
   "Bullish engulfing": "BE", "Bearish engulfing": "BE", Hammer: "H", "Shooting star": "SS", "Morning star": "MS", "Evening star": "ES",
   "Piercing line": "PL", "Dark cloud cover": "DC", "Three white soldiers": "3W", "Three black crows": "3C",
+  "Rising three methods": "3M", "Falling three methods": "3M", "Three inside up": "3I", "Three inside down": "3I", "Three outside up": "3O", "Three outside down": "3O",
+  "Bullish kicker": "K", "Bearish kicker": "K", "Tweezer bottom": "TW", "Tweezer top": "TW", "Bullish harami": "HA", "Bearish harami": "HA", "Dragonfly doji": "DD", "Gravestone doji": "GD",
+  "Inverted hammer": "IH", "Hanging man": "HM", "Doji after a fall": "D", "Doji after a rise": "D", "Bullish marubozu": "MZ", "Bearish marubozu": "MZ",
 };
 export const RECENT_PATTERNS = 6;
 export const shownPatterns = (list: readonly Pattern[], all: boolean) => (all ? list : list.slice(-RECENT_PATTERNS));

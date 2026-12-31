@@ -20,7 +20,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { Candle, LabChart, LabTf, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
+import type { Candle, LabChart, LabTf, Shape, Trade, TradesAnswer, Zone } from "@/lib/swing/api";
 import { StudyLayer } from "@/components/chart/studyLayer";
 import { AVERAGE_INKS } from "@/components/chart/averageInks";
 import { pivotLevels, studyLines, type Studies } from "@/lib/chart/studies";
@@ -56,6 +56,8 @@ interface Scene {
   all: boolean;
   trades: TradesAnswer | null;
   hot: Trade | null;
+  /** A chart pattern, drawn on daily candles. */
+  shape?: Shape | null;
   /** The levels in `read` belong to this larger timeframe ("4H"), not to the candles shown: they keep their own times and prices. */
   plot?: { label: string; bias: number; range: { lo: number; hi: number; time?: number } | null; fit: boolean; digits: number };
   /** Forex session windows, shaded behind the candles. */
@@ -118,7 +120,7 @@ class Overlay implements ISeriesPrimitive<Time> {
   }
   private paint(x: CanvasRenderingContext2D, w: number, h: number) {
     if (!this.scene || !this.at) return;
-    const { data, layers, all, trades, hot, plot, words, ink } = this.scene;
+    const { data, layers, all, trades, hot, shape, plot, words, ink } = this.scene;
     const { chart, series } = this.at;
     const scale = chart.timeScale();
     const px = (t: number) => scale.timeToCoordinate(t as UTCTimestamp);
@@ -273,6 +275,38 @@ class Overlay implements ISeriesPrimitive<Time> {
       }
     }
 
+    if (shape && shape.sym === data.sym && data.tf === "1d") {
+      const token = shape.side > 0 ? "up" : "down";
+      const spot = ([t, p]: [number, number]) => [scale.logicalToCoordinate(candleAt(data.candles, t) as Logical), py(p)] as const;
+      const join = (list: [number, number][], ink4: string, dash: number[], width: number) =>
+        list.slice(1).forEach((to, i) => {
+          const [[x1, y1], [x2, y2]] = [spot(list[i]), spot(to)];
+          if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) line(x1, y1, x2, y2, ink4, dash, width);
+        });
+      const candle = shape.kind === "candle";
+      if (candle) {
+        const [[x1, y1], [x2, y2]] = [spot(shape.points[0]), spot(shape.points[1])];
+        const half = scale.options().barSpacing / 2;
+        if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+          x.fillStyle = ink(token, 0.18);
+          x.fillRect(x1 - half, y1 - 4, x2 - x1 + 2 * half, y2 - y1 + 8);
+        }
+      } else if (shape.kind !== "line") join(shape.points, "blue", [], 1.5);
+      join(shape.edge, token, [], 2);
+      for (const p of candle ? [] : shape.points) {
+        const [cx, cy] = spot(p);
+        if (cx === null || cy === null) continue;
+        x.fillStyle = ink("blue");
+        x.beginPath();
+        x.arc(cx, cy, 3.5, 0, 2 * Math.PI);
+        x.fill();
+      }
+      const end = spot(shape.edge[1])[0] ?? edge;
+      level(shape.line, end, token, candle ? (shape.side > 0 ? "Confirms above" : "Confirms below") : shape.state === "broke" ? "Broke at" : "Line", [6, 4], true);
+      level(shape.stop, end, "muted", "Stop", [6, 4]);
+      level(shape.target, end, "blue", "Height target", [6, 4]);
+    }
+
     if (layers.trades && trades?.sym === data.sym) {
       // Signed as the trade's own gain: a sale's target lies under its entry and is still a profit.
       const from = (t: Trade, price: number) => {
@@ -359,6 +393,9 @@ function livePrices(s: Scene | null): number[] {
   );
 }
 
+/** Stop and target of a pattern stay in view like those of a trade. */
+const shapePrices = (s: Scene | null) => (s?.shape && s.shape.sym === s.data.sym && s.data.tf === "1d" ? [s.shape.stop, s.shape.target].filter((v) => v !== null) : []);
+
 export interface SmartChartProps extends Omit<Scene, "ink"> {
   /** The candle being formed, from the newest price. */
   live: Candle | null;
@@ -371,7 +408,7 @@ export interface SmartChartProps extends Omit<Scene, "ink"> {
   goTo: Trade | null;
 }
 
-export function SmartChart({ data, layers, all, trades, hot, plot, sessions, words, live, goTo, studies, averages, digits = 2 }: SmartChartProps) {
+export function SmartChart({ data, layers, all, trades, hot, shape, plot, sessions, words, live, goTo, studies, averages, digits = 2 }: SmartChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const ink = useInk();
   const api = useRef<{ chart: IChartApi; candles: ISeriesApi<"Candlestick">; vwap: ISeriesApi<"Line">; marks: ISeriesMarkersPluginApi<Time>; lines: StudyLayer; overlay: Overlay; volume: ISeriesApi<"Histogram"> } | null>(null);
@@ -389,7 +426,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
       borderVisible: false,
       autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } | null } | null) => {
         const r = original();
-        const extra = [...livePrices(overlay.scene), ...plotPrices(overlay.scene)];
+        const extra = [...livePrices(overlay.scene), ...plotPrices(overlay.scene), ...shapePrices(overlay.scene)];
         if (!r?.priceRange || !extra.length) return r;
         return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...extra), maxValue: Math.max(r.priceRange.maxValue, ...extra) } };
       },
@@ -455,7 +492,7 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    a.overlay.show({ data, layers, all, trades, hot, plot, sessions, words, ink });
+    a.overlay.show({ data, layers, all, trades, hot, shape, plot, sessions, words, ink });
     const read = data.read?.chart;
     a.vwap.setData(layers.vwap ? (read?.vwap ?? []).map((v) => ({ time: v.time as UTCTimestamp, value: v.value })) : []);
     const have = new Set(data.candles.map((c) => c.time));
@@ -471,7 +508,17 @@ export function SmartChart({ data, layers, all, trades, hot, plot, sessions, wor
       for (const p of shownPatterns(data.signs?.patterns ?? [], all))
         if (have.has(p.time)) marks.push({ time: p.time as UTCTimestamp, position: p.side > 0 ? "belowBar" : "aboveBar", color: ink(p.side > 0 ? "up" : "down"), shape: "square", size: 0.6, text: PATTERN_FLAGS[p.name] ?? p.name });
     a.marks.setMarkers(marks.sort((p, q) => Number(p.time) - Number(q.time)));
-  }, [data, layers, all, trades, hot, plot, sessions, words, ink]);
+  }, [data, layers, all, trades, hot, shape, plot, sessions, words, ink]);
+
+  const first = shape && shape.sym === data.sym && data.tf === "1d" ? Math.min(shape.points[0][0], shape.edge[0][0]) : null;
+  useEffect(() => {
+    if (first === null) return;
+    const n = data.candles.length;
+    const w = Math.max(200, (box.current?.clientWidth ?? 0) - AXIS_W);
+    const from = Math.max(0, Math.min(candleAt(data.candles, first) - 12, n - VISIBLE["1d"]));
+    api.current?.chart.timeScale().setVisibleLogicalRange({ from, to: n + ((n - from) * gutter(w)) / (w - gutter(w)) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first, data.sym, data.tf]);
 
   useEffect(() => {
     if (!goTo) return;

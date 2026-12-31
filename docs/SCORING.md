@@ -243,6 +243,25 @@ every long-only result is flattered.
 | 52-week high | 55% | 16% | 1.2% in 8 weeks |
 | 24-month high | 59% | 29% | 1.9% in 6 months, median below 0 |
 
+**Chart patterns** (`lab/shapes.py`, page "Chart patterns"). Swing points are the extreme of 5 candles on each side (weekly 3, monthly 2), so a pattern is known that many candles after its last corner.
+Trend line: falling or flat over at least 3 swing highs, no close above it before; breakdowns are the same upside down. Double bottom, head and shoulders: after a fall or rise, at least 4 normal candle
+ranges high, lows within 15% (shoulders 25%) of the height. Cup: 12 to 50% deep, at least 35 days, 8 weeks or 6 months long, 40% of closes in its lowest third, after a rise of 20%; the handle keeps half.
+Test on 237 stocks, 2015 to 2026, rules fixed beforehand (the cup's roundness is measured on closes since a first version found almost none): in at the next open after the break, out after 20 days, 8 weeks
+or 6 months, before costs, against the average of the same stocks. Standard error in brackets, counted by month. For a pattern that points down, a minus is what it promises.
+
+| Pattern | Daily | Weekly | Monthly |
+|---|---|---|---|
+| Trend line breakout | -0.46% (0.13), 10,721 | -0.75% (0.36), 3,435 | +1.20% (2.21), 694 |
+| Trend line breakdown | -0.24% (0.11), 12,901 | -0.59% (0.44), 4,375 | -4.86% (1.39), 813 |
+| Cup and handle | -0.69% (0.66), 275 | +1.31% (1.30), 108 | too few |
+| Head and shoulders | -0.09% (0.42), 921 | -0.50% (0.93), 219 | too few |
+| Inverse head and shoulders | -0.15% (0.46), 893 | +0.30% (1.15), 242 | too few |
+| Double top | -0.94% (0.58), 379 | too few | too few |
+| Double bottom | -1.25% (0.64), 501 | -3.68% (1.54), 80 | too few |
+
+No pattern that points up beat the average stock reliably. The monthly breakdown was behind in both halves (-5.7% to 2020, -3.4% since), a reason to be careful with such a stock, not a tested short sale.
+Neighbouring 6-month spans overlap, so its true error is larger than the one shown.
+
 **Swing rules.** The 23 rules of the strategy screener and 5 new ones (internal bar strength, Double 7, weekly breakout, monthly breakout, quiet
 pullback), a trade against the market before costs. Ahead in both halves: monthly breakout +1.06%, VCP +0.64% (17 of 19 years), weekly breakout +0.48%,
 quiet pullback +0.47%, 3 down days +0.28%. The dip buyers (RSI 2, Double 7, bar strength) lost money after costs. As ten positions with the market filter:
@@ -296,6 +315,44 @@ changed at the next close, cash while the market is under its 200-day average. 1
 
 **Candle patterns** (`patterns()`): bought at the next open for 10 days. After bullish ones stocks did 0.3 to 0.9% worse than the market, after bearish ones 0.1 to 0.4%
 worse too. So they are shown on the chart and used in no signal.
+
+The scanner (page "Chart patterns", "Candlesticks") knows 30. A pattern is confirmed by a close beyond its high (bearish: low) and leaves the list after a close beyond the other end. Test on 237 stocks,
+2015 to 2026, bought at the next open without waiting for the confirmation, for 10 days, 4 weeks or 3 months, before costs, against the average of the same stocks (standard error by month, number seen):
+
+| Pattern | Daily | Weekly | Monthly |
+|---|---|---|---|
+| Bullish engulfing | -0.15% (0.07), 8,818 | -0.04% (0.29), 2,015 | -2.16% (1.20), 370 |
+| Bearish engulfing | -0.06% (0.06), 15,706 | +0.01% (0.19), 3,911 | +0.22% (1.06), 1,005 |
+| Hammer | -0.05% (0.08), 10,561 | -0.87% (0.28), 2,482 | -1.75% (1.37), 419 |
+| Shooting star | -0.07% (0.07), 15,736 | +0.07% (0.23), 4,034 | +0.33% (1.04), 1,116 |
+| Morning star | -0.10% (0.09), 7,399 | -0.26% (0.38), 1,632 | -1.35% (1.34), 410 |
+| Evening star | +0.05% (0.09), 6,149 | +0.27% (0.29), 1,756 | +0.42% (1.37), 444 |
+| Piercing line | -0.05% (0.13), 3,382 | -0.30% (0.49), 779 | -4.16% (4.00), 148 |
+| Dark cloud cover | -0.07% (0.10), 6,499 | +0.14% (0.31), 1,891 | +0.58% (1.22), 512 |
+| Three white soldiers | -0.54% (0.37), 511 | +0.15% (1.17), 164 | +4.48% (4.67), 56 |
+| Three black crows | +0.13% (0.28), 1,244 | +1.36% (0.86), 181 | too few |
+| Rising three methods | +0.42% (0.54), 226 | -1.30% (1.06), 74 | too few |
+| Falling three methods | +0.45% (0.53), 244 | +1.35% (1.55), 58 | too few |
+| Three inside up | -0.31% (0.20), 1,445 | -1.26% (0.81), 206 | too few |
+| Three inside down | +0.02% (0.33), 659 | -0.49% (0.91), 99 | too few |
+| Three outside up | -0.16% (0.13), 3,704 | +0.76% (0.59), 1,031 | -0.71% (1.63), 216 |
+| Three outside down | +0.03% (0.09), 7,474 | -0.05% (0.31), 1,791 | +1.09% (1.40), 517 |
+| Bullish kicker | -0.33% (0.57), 147 | too few | too few |
+| Bearish kicker | -1.33% (0.95), 135 | too few | too few |
+| Tweezer bottom | -0.03% (0.06), 15,284 | -0.14% (0.20), 4,067 | -2.73% (0.83), 1,013 |
+| Tweezer top | -0.07% (0.06), 15,835 | -0.16% (0.23), 3,799 | -0.34% (0.76), 890 |
+| Bullish harami | +0.01% (0.08), 10,187 | -0.50% (0.28), 2,004 | -2.78% (1.20), 375 |
+| Bearish harami | -0.05% (0.10), 5,914 | +0.63% (0.31), 1,508 | +2.48% (1.58), 391 |
+| Dragonfly doji | +0.13% (0.53), 507 | -0.74% (0.71), 201 | too few |
+| Gravestone doji | +0.01% (0.41), 738 | +0.20% (0.75), 276 | +7.43% (4.25), 66 |
+| Inverted hammer | +0.04% (0.16), 2,906 | -0.74% (0.44), 676 | -1.86% (2.25), 126 |
+| Hanging man | +0.11% (0.16), 2,485 | -0.35% (0.36), 889 | -0.38% (1.71), 274 |
+| Doji after a fall | -0.02% (0.06), 23,508 | +0.17% (0.23), 4,422 | -0.62% (1.04), 745 |
+| Doji after a rise | +0.07% (0.05), 27,019 | +0.38% (0.16), 6,406 | +0.39% (0.68), 1,614 |
+| Bullish marubozu | -0.02% (0.20), 2,343 | +2.81% (1.60), 792 | +5.14% (2.95), 299 |
+| Bearish marubozu | -0.34% (0.19), 2,533 | +0.38% (0.54), 554 | -0.97% (2.77), 66 |
+
+None beat the average stock clearly on daily candles. Among 90 results a few stand out by chance alone, so the single good or bad ones prove nothing.
 
 **Support and resistance** (`levels()`): prices where swings of 5 candles on each side turned at least twice in a year of daily candles, within 0.75 of a normal day's
 range, and the year's high and low. Not tested as entries.

@@ -24,6 +24,7 @@ from sx import universe as U
 from lab import live as LV
 from lab import swing_live as SW
 from lab import research as RS
+from lab import shapes as SH
 from lab.strategies import STRATEGIES
 
 ROOT = Path(__file__).resolve().parent
@@ -438,6 +439,9 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/lab/signs":
                 s = SW.STATE["signs"]
                 return self.send_json({**s, "meta": {**M.meta("Yahoo daily candles", s["time"]), "state": "eod"}} if s else {"error": "The stocks are being scanned. This takes about a minute after the engine starts."})
+            if u.path == "/api/lab/shapes":
+                s = SH.result() or {"day": None}
+                return self.send_json({**s, "meta": {**M.meta("Yahoo daily candles", s.get("time")), "state": "eod"}})
             if u.path == "/api/lab/swing":
                 s = SW.summary()
                 return self.send_json({**s, "meta": {**M.meta("Yahoo daily bars", (s.get("live") or {}).get("time")), "state": "eod"}})
@@ -482,6 +486,7 @@ def boot():
     threading.Thread(target=F.run, kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=LV.run, kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=SW.run, kwargs={"log": log}, daemon=True).start()
+    threading.Thread(target=SH.run, kwargs={"log": log}, daemon=True).start()
 
 
     def slow():

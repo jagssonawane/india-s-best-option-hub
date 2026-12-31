@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { installResizeObserver } from "@/components/positions/testUtils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import SwingIndexTrades from "@/pages/SwingIndexTrades";
+import ChartPatterns from "@/pages/ChartPatterns";
 import SwingLab from "@/pages/SwingLab";
 
 const strategy = { exit_name: "3R or 40 days", n: 2707, win: 52.1, days: 30.7, net: 3.76, excess: 0.59, OOS_exc: 0.62, years: { "2024": 1.7 } };
@@ -79,6 +80,26 @@ describe("swing pages", () => {
     fireEvent.click(screen.getByRole("radio", { name: "1 day" }));
     expect(screen.getByText("No stock is near this high now.")).toBeInTheDocument();
     expect(screen.getByText("Left the list this month: TCS.")).toBeInTheDocument();
+  });
+
+  it("lists chart patterns by candle length, pattern and state, and waits for the evening", async () => {
+    const row = { sym: "BHEL", sector: "Capital Goods", close: 454, kind: "cup", name: "Cup and handle", side: 1, state: "near", ago: null, line: 464, dist_pct: 2.2, atr: 0.4, stop: 430, target: 530, touches: 2, candles: 80, vol: null, points: [], edge: [] };
+    const line = { ...row, sym: "TCS", kind: "line", name: "Trend line breakdown", side: -1, state: "broke", ago: 1, dist_pct: -1.5, touches: 4 };
+    const { unmount } = open(<ChartPatterns />, { "lab/shapes": { day: "2026-12-30", checked: 499, meta: lab.meta, tf: { "1d": [line, row], "1w": [], "1M": [] }, candles: { "1d": [{ ...row, sym: "INFY", kind: "candle", name: "Bullish harami", state: "forming", ago: 0, target: null }], "1w": [], "1M": [] } } });
+    const table = within(await screen.findByRole("region", { name: "Stocks with a chart pattern" }));
+    expect(table.getByRole("link", { name: "BHEL" })).toHaveAttribute("href", expect.stringContaining("shape=1d%3Acup%3A1"));
+    expect(table.getByRole("row", { name: /TCS.*4 touches.*Broke.*1 day ago.*1.5% past/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Cup and handle/ }));
+    expect(screen.queryByRole("link", { name: "TCS" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Candlesticks" }));
+    expect(screen.getByRole("row", { name: /INFY.*Bullish harami.*Waiting.*last day/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Bullish harami/ }));
+    expect(screen.getByText(/seen 10,187 times/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "1 week" }));
+    expect(screen.getByText("No stock shows this now.")).toBeInTheDocument();
+    unmount();
+    open(<ChartPatterns />, { "lab/shapes": { day: null, meta: lab.meta } });
+    expect(await screen.findByText(/first scan runs this evening after 18:00/)).toBeInTheDocument();
   });
 
   it("counts only closed paper trades", async () => {

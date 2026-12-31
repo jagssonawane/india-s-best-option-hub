@@ -16,6 +16,7 @@ const ROUTES = {
   "lab/trades": { sym: SYM, tf: TF, strat: TEXT, exit: /^\w{1,12}$/ },
   "lab/swing": {},
   "lab/signs": {},
+  "lab/shapes": {},
   "lab/summary": {},
   "lab/journal": {},
   "horizon": { range: RANGE },

@@ -1,6 +1,6 @@
 /** One stock or index as Market Lab's pop-up shows it: chart, today's events, research note, levels and trades. */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ENGINE_OFF, useLab, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
+import { ENGINE_OFF, useLab, type BreakTf, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type Shapes, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
 import { CROSS_15, CROSS_EXITS, INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
 import { AverageKey } from "@/components/chart/AverageKey";
@@ -58,6 +58,8 @@ export interface View {
   trades?: boolean;
   strat?: string;
   exit?: string;
+  /** The chart pattern to draw, as in ChartOptions. */
+  shape?: string;
 }
 
 function Source({ meta }: { meta?: LabMeta }) {
@@ -90,10 +92,12 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const index = isIndex(symbol);
   const tf: LabTf = TFS.find(([k]) => k === view.tf)?.[0] ?? (index ? "5m" : "1d");
   const trades = !!view.trades;
-  const [off, setOff] = useState(readOff);
+  // A pattern opens on bare candles; what is switched on then is not remembered.
+  const [off, setOff] = useState(() => (view.shape ? LAYERS.map(([k]) => k) : readOff()));
   const toggle = (k: Layer) => {
     const next = off.includes(k) ? off.filter((x) => x !== k) : [...off, k];
     setOff(next);
+    if (view.shape) return;
     try {
       localStorage.setItem(OFF_KEY, JSON.stringify(next));
     } catch {
@@ -109,6 +113,9 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const lab = useLab<SwingLab>("lab/swing", undefined, { enabled: trades && !index });
   const summary = useLab<{ list: string[] }>("lab/summary", undefined, { enabled: trades && index });
   const answer = useLab<TradesAnswer>("lab/trades", { sym: symbol, tf, strat: view.strat, exit: view.exit }, { enabled: trades, every: 60_000 });
+  const shapes = useLab<Shapes>("lab/shapes", undefined, { enabled: !!view.shape });
+  const [shapeTf, kind, side] = (view.shape ?? "").split(":");
+  const shape = (kind === "candle" ? shapes.data?.candles : shapes.data?.tf)?.[shapeTf as BreakTf]?.find((s) => s.sym === symbol && s.kind === kind && String(s.side) === side) ?? null;
   const note = useLab<Research>("research", { sym: symbol }, { enabled: !index });
 
   // The forming candle belongs to the candles it was made from: on another length or stock it would be a wrong one.
@@ -218,7 +225,7 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
         <div style={{ minWidth: 0 }}>
           <div className="mcw">
             {d ? (
-              <SmartChart data={d} layers={layers} all={all} trades={answer.data ?? null} hot={hot} live={live} goTo={goTo} studies={studies} averages={averages} />
+              <SmartChart data={d} layers={layers} all={all} trades={answer.data ?? null} hot={hot} live={live} goTo={goTo} shape={shape} studies={studies} averages={averages} />
             ) : (
               <div className="wait">
                 {chart.error ? (
@@ -231,6 +238,14 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               </div>
             )}
           </div>
+          {shape ? (
+            <div className="evs">
+              <span className={shape.side > 0 ? "up" : "down"}>{shape.name}</span>
+              <span>
+                found on {{ "1d": "daily", "1w": "weekly", "1M": "monthly" }[shapeTf]} candles{tf === "1d" ? "" : ". Choose 1D to see it drawn"}
+              </span>
+            </div>
+          ) : null}
           {d?.read ? (
             <div className="evs">
               <span className="muted" style={{ border: "none", paddingLeft: 0 }}>
@@ -305,7 +320,7 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
       </div>
       {layers.patterns ? (
         <div className="note">
-          A pattern needs a rise or a fall before it, and is not a reason to buy by itself: on daily candles since 2007, stocks did 0.3 to 0.9% worse than the market on average in the 10 days after a bullish one.
+          A pattern is not a reason to buy or sell by itself: on daily candles since 2015, stocks did no better than the average stock in the 10 days after any of them.
         </div>
       ) : null}
       <div className="note">Scroll or pinch to zoom · drag to move · switch each layer above · the last candle updates every 3 seconds in trading hours, until you close the chart.</div>

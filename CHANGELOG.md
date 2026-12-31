@@ -2,6 +2,9 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- New page "Chart patterns": stocks with a trend line break, cup and handle, head and shoulders, double top or double bottom on daily, weekly and monthly candles, each drawn on its chart.
+  "Candlesticks" on the same page lists 30 candlestick patterns with the price that confirms each; the stock chart's "Candle patterns" know the 20 new ones too.
+  The swing engine works them out once every trading evening from 18:00 IST. None is a buy signal by itself (`docs/SCORING.md`).
 - Forex playbook, backtester and chart: four strategies from an "Entry models" card, "Sweep MSS FVG", "Sweep OTE", "Sweep IFVG" and "Sweep Breaker Block". Each needs a sweep at a 4-hour or
   daily level first. None has a proven profit (`docs/SCORING.md`), so they are announced for starred pairs only.
 - Stock and forex charts: a fair value gap disappears once a candle closes inside it or price has filled it, and is no longer redrawn as an inverted gap. The strategies' entry rules are unchanged.

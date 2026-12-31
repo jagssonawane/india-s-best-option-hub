@@ -53,7 +53,7 @@ export function ChartPopup({ board }: { board?: SmLive }) {
           <ChartView
             symbol={symbol}
             onSymbol={(s) => navigate(withChart(location, s, { trades: params.has("trades") }), { replace: true, state: location.state })}
-            view={{ tf: params.get("tf") ?? undefined, trades: params.has("trades"), strat: params.get("strat") ?? undefined, exit: params.get("exit") ?? undefined }}
+            view={{ tf: params.get("tf") ?? undefined, trades: params.has("trades"), strat: params.get("strat") ?? undefined, exit: params.get("exit") ?? undefined, shape: params.get("shape") ?? undefined }}
             onView={onView}
             full={full}
             onFull={setFull}

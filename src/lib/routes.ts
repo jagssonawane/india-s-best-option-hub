@@ -246,6 +246,18 @@ export const ROUTES: RouteDef[] = [
     lazy: pageLoader("StrategyScreener"),
   },
   {
+    path: "/chart-patterns",
+    title: "Chart patterns",
+    navLabel: "Chart patterns",
+    group: "Swing trading",
+    icon: "ChartPatterns",
+    keywords: ["trend line", "trendline", "breakout", "breakdown", "cup and handle", "head and shoulders", "double top", "double bottom", "neckline", "candlestick", "doji", "harami", "hammer", "engulfing", "marubozu", "weekly", "monthly", "screener"],
+    badge: "New",
+    description: "Stocks with a trend line break, cup and handle, head and shoulders, double top, double bottom or candlestick pattern, scanned every evening.",
+    page: "ChartPatterns",
+    lazy: pageLoader("ChartPatterns"),
+  },
+  {
     path: "/swing-lab",
     title: "Swing lab",
     navLabel: "Swing lab",

@@ -51,7 +51,13 @@ def breakout(k, look):
 
 
 PAIRS = {"Engulfing": ("Bullish engulfing", "Bearish engulfing"), "Pin": ("Hammer", "Shooting star"), "Star": ("Morning star", "Evening star"),
-         "Pierce": ("Piercing line", "Dark cloud cover"), "Three": ("Three white soldiers", "Three black crows")}
+         "Pierce": ("Piercing line", "Dark cloud cover"), "Three": ("Three white soldiers", "Three black crows"),
+         "Methods": ("Rising three methods", "Falling three methods"), "Inside": ("Three inside up", "Three inside down"), "Outside": ("Three outside up", "Three outside down"),
+         "Kicker": ("Bullish kicker", "Bearish kicker"), "Tweezer": ("Tweezer bottom", "Tweezer top"), "Harami": ("Bullish harami", "Bearish harami"),
+         "Dragonfly": ("Dragonfly doji", "Gravestone doji"), "Inverted": ("Inverted hammer", "Hanging man"), "Doji": ("Doji after a fall", "Doji after a rise"),
+         "Marubozu": ("Bullish marubozu", "Bearish marubozu")}
+ORDER = ("Methods", "Three", "Star", "Outside", "Inside", "Kicker", "Engulfing", "Pierce", "Tweezer", "Harami", "Dragonfly", "Pin", "Inverted", "Doji", "Marubozu")     # the first that fits names the candle
+CANDLES = {"Methods": 5, "Three": 3, "Star": 3, "Outside": 3, "Inside": 3, "Kicker": 2, "Engulfing": 2, "Pierce": 2, "Tweezer": 2, "Harami": 2}     # of the others: 1
 
 
 def _turns(o, h, l, c):
@@ -67,19 +73,40 @@ def _turns(o, h, l, c):
     steady = lambda a, b, x: (b > a) & (b - a >= 0.4 * atr) & (x - b <= 0.3 * (b - a))
     out["Three"] = steady(o, c, h) & steady(o1, c1, shift(h)) & steady(o2, c2, shift(h, 2)) & (c > c1) & (c1 > c2)
     out["Three"] &= shift(c, 3) < shift(c, 8)                 # the fall came before the three candles
-    return {k: x & (fell if k != "Three" else True) for k, x in out.items()}
+    out["Three"] &= up
+    size = np.maximum(h - l, 1e-9)
+    inside = (c1 < o1) & (b1 >= 0.6 * atr) & up & (o >= c1) & (c <= o1) & (body <= 0.5 * b1)
+    out["Harami"] = inside
+    out["Tweezer"] = (c1 < o1) & up & (abs(l - shift(l)) <= 0.1 * atr) & (np.maximum(body, b1) >= 0.4 * atr)
+    out["Dragonfly"] = (body <= 0.1 * size) & (h - np.maximum(o, c) <= 0.1 * size) & (size >= 0.8 * atr)
+    out["Inverted"] = (h - np.maximum(o, c) >= 2 * body) & (np.minimum(o, c) - l <= 0.1 * size) & (body > 0.1 * size) & (size >= 0.8 * atr)
+    out["Doji"] = (body <= 0.1 * size) & (size >= 0.6 * atr)
+    before = {k: fell for k in out if k != "Three"}
+    out["Inside"] = (shift(1.0 * (inside & fell), 1, 0) == 1) & up & (c > o2)                                     # both are finished by the candle after
+    out["Outside"] = (shift(1.0 * (out["Engulfing"] & fell), 1, 0) == 1) & up & (c > c1)
+    out["Kicker"] = (c1 < o1) & (b1 >= 0.6 * atr) & up & (body >= 0.6 * atr) & (o >= o1) & (l > c1)
+    out["Marubozu"] = up & (body >= 0.9 * size) & (body >= 1.2 * atr)
+    o4, c4, h4, l4 = (shift(x, 4) for x in (o, c, h, l))
+    rest = [(shift(h, j) <= h4) & (shift(l, j) >= l4) & (shift(body, j) <= 0.5 * (c4 - o4)) for j in (1, 2, 3)]
+    out["Methods"] = (c4 - o4 >= 0.8 * atr) & rest[0] & rest[1] & rest[2] & (shift(c) < c4) & up & (body >= 0.6 * atr) & (c > c4)
+    return {k: x & before.get(k, True) for k, x in out.items()}
 
 
 def patterns(k):
     """[(candle number, name, 1 or -1)], at most one a candle: the one of most candles wins."""
+    return [(i, PAIRS[kind][0 if side > 0 else 1], side) for i, kind, side in kinds(k)]
+
+
+def kinds(k):
     o, h, l, c = (k[x].values.astype(float) for x in ("open", "high", "low", "close"))
     if len(c) < 20:
         return []
     out = {}
     for side, got in ((1, _turns(o, h, l, c)), (-1, _turns(-o, -l, -h, -c))):
-        for kind in ("Three", "Star", "Engulfing", "Pierce", "Pin"):
+        for kind in ORDER:
             for i in np.nonzero(got[kind])[0]:
-                out.setdefault(int(i), (PAIRS[kind][0 if side > 0 else 1], side))
+                if int(i) not in out or ORDER.index(kind) < ORDER.index(out[int(i)][0]):
+                    out[int(i)] = kind, side
     return [(i, *out[i]) for i in sorted(out)]
 
 

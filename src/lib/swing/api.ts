@@ -185,6 +185,41 @@ export interface Signs {
   mkt_up: boolean;
   meta: LabMeta;
 }
+export type ShapeKind = "line" | "cup" | "head" | "double" | "candle";
+export interface Shape {
+  sym: string;
+  sector: string;
+  close: number;
+  kind: ShapeKind;
+  name: string;
+  /** 1 points up, -1 down. */
+  side: 1 | -1;
+  /** Through its line in one of the last 3 candles, through it in a candle that is not finished, within one normal range of it, or further away. */
+  state: "broke" | "above" | "near" | "forming";
+  ago: number | null;
+  /** Price of the line now, or where it was broken. */
+  line: number;
+  dist_pct: number;
+  atr: number;
+  stop: number;
+  /** None for a candlestick pattern. */
+  target: number | null;
+  touches: number;
+  candles: number;
+  vol: number | null;
+  /** Its corners and both ends of its line: [time, price]. Of a candlestick pattern: its start and highest price, its end and lowest price. */
+  points: [number, number][];
+  edge: [number, number][];
+}
+export interface Shapes {
+  /** Missing before the first evening scan. */
+  day: string | null;
+  checked?: number;
+  tf?: Record<BreakTf, Shape[]>;
+  /** Candlestick patterns of the last 3 finished candles. */
+  candles?: Record<BreakTf, Shape[]>;
+  meta: LabMeta;
+}
 export interface Quote {
   ltp: number | null;
   prev: number | null;

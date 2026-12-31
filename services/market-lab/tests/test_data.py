@@ -315,7 +315,25 @@ class Signs(unittest.TestCase):
         self.assertEqual(signs.patterns(d)[-1], (25, "Bullish engulfing", 1))
         up = 300 - d[["open", "low", "high", "close"]].set_axis(["open", "high", "low", "close"], axis=1)
         self.assertEqual(signs.patterns(up.assign(volume=1.0))[-1], (25, "Bearish engulfing", -1))
-        self.assertEqual(signs.patterns(candles(fall + [[104, 104.3, 100, 104.2]]))[-1][1], "Hammer")
+        self.assertEqual(signs.patterns(candles(fall + [[104, 104.3, 100, 104.2]]))[-1][1], "Dragonfly doji")
+
+    def test_the_other_patterns(self):
+        fall = [[130 - i, 130.5 - i, 128.5 - i, 129 - i] for i in range(25)]                # the last one opens at 106 and closes at 105
+        big = [105, 105.2, 100.8, 101]
+        for rows, name, mirror in (([[104, 104.3, 100, 103.4]], "Hammer", "Shooting star"),
+                                   ([[103.4, 107, 103.3, 104.2]], "Inverted hammer", "Hanging man"),
+                                   ([[104, 105.5, 102.5, 104.05]], "Doji after a fall", "Doji after a rise"),
+                                   ([big, [102, 103.2, 101.8, 103]], "Bullish harami", "Bearish harami"),
+                                   ([big, [102, 103.2, 101.8, 103], [103, 105.8, 102.8, 105.5]], "Three inside up", "Three inside down"),
+                                   ([big, [100.9, 105.8, 100.7, 105.5], [105.5, 107, 105.2, 106.8]], "Three outside up", "Three outside down"),
+                                   ([big, [101.5, 103.6, 100.8, 103.4]], "Tweezer bottom", "Tweezer top"),
+                                   ([big, [105.5, 108.2, 105.4, 108]], "Bullish kicker", "Bearish kicker"),
+                                   ([[101, 105.9, 100.9, 105.8]], "Bullish marubozu", "Bearish marubozu"),
+                                   ([[101, 105.3, 100.8, 105], [104.5, 104.8, 103.5, 104], [104, 104.3, 103, 103.5], [103.5, 104, 102.8, 103.2], [103.3, 106.5, 103.1, 106.2]], "Rising three methods", "Falling three methods")):
+            d = candles(fall + rows)
+            self.assertEqual(signs.patterns(d)[-1][1:], (name, 1))
+            up = pd.DataFrame({"open": -d.open + 300, "high": -d.low + 300, "low": -d.high + 300, "close": -d.close + 300}, index=d.index).assign(volume=1.0)
+            self.assertEqual(signs.patterns(up)[-1][1:], (mirror, -1))
 
     def test_levels_lie_on_their_side_of_the_price(self):
         got = signs.levels(self.walk())

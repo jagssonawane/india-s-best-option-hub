@@ -310,6 +310,12 @@ export const SwingIcon = createIcon("SwingIcon", <>
   <path d="M3.5 21h17" {...soft} />
 </>);
 
+/** Chart patterns: a cup with its handle under the line it has to break. */
+export const ChartPatternsIcon = createIcon("ChartPatternsIcon", <>
+  <path d="M4 8c0 6 2 9 5.5 9S15 14 15 8c1 2.5 2 3.5 3 3.5s2-1.5 2.5-4" />
+  <path d="M3.5 5h17" {...soft} />
+</>);
+
 /** Strategy screener: a funnel of setups with the one that passed. */
 export const StrategyScreenerIcon = createIcon("StrategyScreenerIcon", <>
   <path d="M4 5h16l-6 7v6.5l-4-2V12z" />

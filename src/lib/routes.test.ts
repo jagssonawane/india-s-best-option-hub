@@ -40,7 +40,7 @@ describe("ROUTES registry", () => {
       "/ecosystem",
       "/one-cliq", "/orders", "/personalise", "/service-health",
       "/smart-money", "/sector-map",
-      "/swing-lab", "/swing-lab/index-journal", "/strategy-screener", "/forex", "/forex-screener", "/forex-smart-money", "/forex-playbook", "/forex-ict", "/forex-backtest",
+      "/swing-lab", "/swing-lab/index-journal", "/strategy-screener", "/chart-patterns", "/forex", "/forex-screener", "/forex-smart-money", "/forex-playbook", "/forex-ict", "/forex-backtest",
       "/forex-calendar", "/sector-performance", "/news-scanner", "/strategies", "/telegram", "/portfolio", "/portfolio-reports", "/stock-journal",
     ];
     expect(ROUTES.map((r) => r.path).sort()).toEqual([...expected].sort());
@@ -149,7 +149,7 @@ describe("suggestions", () => {
     expect(suggestRoutes("/option", { limit: 1 })).toHaveLength(1);
   });
 
-  it.each(["/this-page-does-not-exist", "/foo/bar", "/test", "/api/v1/users", "/random-stuff", "/login", "/charts"])(
+  it.each(["/this-page-does-not-exist", "/foo/bar", "/test", "/api/v1/users", "/random-stuff", "/login"])(
     "suggests nothing for %s rather than an unrelated page",
     (input) => {
       expect(suggestRoutes(input)).toEqual([]);

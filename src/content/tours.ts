@@ -185,6 +185,16 @@ export const TOURS: Record<string, PageTour> = {
       { title: "Stocks with a setup", at: '[aria-label="Stocks with a setup"]', purpose: "The list with entry, stop, risk, past record and company figures.", helps: "Compare risk and record first, then debt, profit growth and P/E. Click a stock for its chart." },
     ],
   },
+  "/chart-patterns": {
+    who: "Swing traders who read chart shapes and want a list to check",
+    with: ["/swing-lab", "/strategy-screener"],
+    steps: [
+      { title: "Chart patterns", at: HEADER, purpose: "Trend line breaks, four classic patterns and 30 candlestick patterns on about 500 stocks, worked out once every trading evening.", helps: "Saves you looking through 500 charts. Every pattern is found by the same fixed rule, not by eye." },
+      { title: "Patterns", purpose: "Choose chart shapes or candlesticks, daily, weekly or monthly candles, how far the pattern has come, and which patterns to list.", helps: "\u201cThrough, not closed\u201d means the week or month is not over yet, so the break can still fail." },
+      { title: "The list", at: '[aria-label="Stocks with a chart pattern"]', purpose: "The line that has to break, the distance to it, a stop and the pattern's height as a target. Click a stock to see it drawn.", helps: "Compare the distance to the stop with the distance to the target before anything else." },
+      { title: "How they are found, and what they earned", purpose: "Each rule in plain words, with its result since 2015.", helps: "Most of these patterns earned no more than the average stock. Use them to find charts, not as a buy signal." },
+    ],
+  },
   "/swing-lab": {
     who: "Swing traders who want tested rules, not tips",
     with: ["/strategy-screener", "/paper-trading"],
