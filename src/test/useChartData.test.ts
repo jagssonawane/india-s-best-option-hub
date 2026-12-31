@@ -104,9 +104,9 @@ describe("istDaysAgo", () => {
 
 describe("rangeToParams", () => {
   it("asks for each candle size within what Yahoo and Dhan serve in one request", () => {
-    const maxDays: Record<string, number> = { "1": 7, "5": 59, "15": 59, "60": 89 };
+    const maxDays: Record<string, number> = { "1": 7, "5": 59, "15": 59, "60": 89, D: 2000 };
     const got = CANDLE_TIMEFRAMES.map((t) => rangeToParams(t));
-    expect(got.map((p) => p.interval)).toEqual(["1", "5", "15", "60"]);
+    expect(got.map((p) => p.interval)).toEqual(["1", "5", "15", "60", "D"]);
     for (const p of got) expect(p.daysBack).toBeLessThanOrEqual(maxDays[p.interval]);
   });
 });

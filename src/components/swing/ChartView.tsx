@@ -1,7 +1,7 @@
 /** One stock or index as Market Lab's pop-up shows it: chart, today's events, research note, levels and trades. */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ENGINE_OFF, useLab, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
-import { INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
+import { CROSS_15, CROSS_EXITS, INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
 import { cn } from "@/lib/utils";
 import { AverageKey } from "@/components/chart/AverageKey";
 import { useAverages } from "@/components/chart/useAverages";
@@ -20,7 +20,7 @@ const TFS: [LabTf, string][] = [
   ["5m", "5m"],
   ["15m", "15m"],
   ["60m", "1H"],
-  ["1d", "D"],
+  ["1d", "1D"],
 ];
 const LAYERS: [Layer, string][] = [
   ["ob", "Order block"],
@@ -51,8 +51,6 @@ function readOff(): Layer[] {
 
 /** The swing system whose trades are drawn when no strategy is chosen. */
 const SYSTEM = "VCP tightening break";
-/** The one rule for stocks on 15-minute candles; the others read daily ones. */
-export const CROSS_15 = "EMA 40/75 cross";
 
 /** What the reader chose; a missing choice means the default. */
 export interface View {
@@ -137,11 +135,13 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const tone = (change ?? 0) >= 0 ? "up" : "down";
   const strategies = (index ? summary.data?.list : lab.data?.list) ?? [];
   // A name that is not in the list has no trades to draw: the engine then answers with its own system.
-  const strat = trades && !index && (!view.strat || (lab.data && !lab.data.list.includes(view.strat))) ? SYSTEM : view.strat;
+  const strat = trades && !index && (!view.strat || (view.strat !== CROSS_15 && lab.data && !lab.data.list.includes(view.strat))) ? SYSTEM : view.strat;
   // Averages of other candles than the rule's own would be other lines.
   const own = index ? tf !== "1d" : strat === CROSS_15 ? tf === "15m" : tf === "1d";
   const averages = useAverages(index || strat === CROSS_15 ? "intraday" : "swing", own ? strat : undefined);
-  const exits = index ? INTRADAY_EXITS : (lab.data?.exits ?? {});
+  const exits = index ? INTRADAY_EXITS : strat === CROSS_15 ? CROSS_EXITS : (lab.data?.exits ?? {});
+  // The 15-minute rule has its own candles and exits.
+  const pick = (s?: string) => onView({ strat: s, ...(!index && (s === CROSS_15 || strat === CROSS_15) ? { tf: s === CROSS_15 ? "15m" : "1d", exit: undefined } : {}) });
 
   return (
     <div className={cn("box", tone === "down" && "neg")}>
@@ -194,8 +194,9 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
         </button>
         {trades ? (
           <span className="tctl">
-            <select aria-label="Strategy whose trades are drawn" value={view.strat ?? ""} onChange={(e) => onView({ strat: e.target.value || undefined })}>
+            <select aria-label="Strategy whose trades are drawn" value={view.strat ?? ""} onChange={(e) => pick(e.target.value || undefined)}>
               <option value="">{index ? "★ Nifty intraday · Index ORB" : "★ Swing system · VCP"}</option>
+              {index ? null : <option value={CROSS_15}>15 minutes · {CROSS_15}</option>}
               {strategies.map((s) => (
                 <option key={s} value={s}>
                   {index ? "Intraday" : "Swing"} · {s}

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { num } from "@/components/stockScan/format";
 import { Segmented } from "@/components/strategy/Segmented";
-import { CROSS_15 } from "@/components/swing/ChartView";
+import { CROSS_15 } from "@/lib/swing/calc";
 import { ChartLink } from "@/components/swing/ChartPopup";
 import { LabState, Panel, Pct } from "@/components/swing/parts";
 import { Badge } from "@/components/ui/badge";

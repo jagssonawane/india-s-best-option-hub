@@ -147,7 +147,7 @@ async function resolveSecurityId(symbol: string): Promise<{ securityId: string; 
 }
 
 /** Chart choices named after their candle size; the others ("1W", "1M", …) are date ranges. */
-export const CANDLE_TIMEFRAMES = ["1 min", "5 min", "15 min", "1 hour"] as const;
+export const CANDLE_TIMEFRAMES = ["1 min", "5 min", "15 min", "1 hour", "1 day"] as const;
 const isCandleTimeframe = (range: string) => (CANDLE_TIMEFRAMES as readonly string[]).includes(range);
 
 // ── Map a UI time range to candle interval + lookback days ──
@@ -164,6 +164,7 @@ function paramsOf(range: string): { interval: string; daysBack: number } {
     case "5 min": return { interval: "5", daysBack: 15 };
     case "15 min": return { interval: "15", daysBack: 30 };
     case "1 hour": return { interval: "60", daysBack: 89 };
+    case "1 day": return { interval: "D", daysBack: 730 };
     case "1W": return { interval: "15", daysBack: 10 };
     case "1M": return { interval: "60", daysBack: 31 };
     case "3M": return { interval: "D", daysBack: 92 };

@@ -4,6 +4,7 @@ import { FileChartColumn } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { PortfolioBar } from "@/components/portfolio/PortfolioBar";
+import { ReportChart } from "@/components/portfolio/ReportChart";
 import { ReportTable } from "@/components/portfolio/ReportTable";
 import { SlabSelect } from "@/components/portfolio/TaxTab";
 import { usePortfolio } from "@/components/portfolio/usePortfolio";
@@ -69,6 +70,7 @@ export default function PortfolioReports() {
               </TabsList>
             </div>
           </Tabs>
+          <ReportChart report={report} year={year} />
           <ReportTable report={report} period={year} />
         </>
       ) : (

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useDesk, type FxChart, type FxChartTf, type FxLive } from "@/lib/desk/api";
 
-export const CHART_TFS = [{ value: "1m", label: "1m" }, { value: "5m", label: "5m" }, { value: "15m", label: "15m" }, { value: "60m", label: "1H" }, { value: "4h", label: "4H" }, { value: "1d", label: "D" }] as const;
+export const CHART_TFS = [{ value: "1m", label: "1m" }, { value: "5m", label: "5m" }, { value: "15m", label: "15m" }, { value: "60m", label: "1H" }, { value: "4h", label: "4H" }, { value: "1d", label: "1D" }] as const;
 export const clock = (t: number | string) => new Date(Number(t) * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false });
 export const OLD: Record<string, string> = {
   "mt5-bridge-off": "the MetaTrader daemon is not running, so they are not refreshing",

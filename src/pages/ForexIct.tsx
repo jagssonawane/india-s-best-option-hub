@@ -36,9 +36,9 @@ import "@/components/swing/smart-money.css";
 const HTFS = [
   { value: "60m", label: "1H" },
   { value: "4h", label: "4H" },
-  { value: "1d", label: "Daily" },
+  { value: "1d", label: "1D" },
 ] as const;
-const LABEL: Record<HtfTf, string> = { "60m": "1H", "4h": "4H", "1d": "D" };
+const LABEL: Record<HtfTf, string> = { "60m": "1H", "4h": "4H", "1d": "1D" };
 const LAYERS: [Layer, string][] = [
   ["ob", "Order blocks"],
   ["fvg", "Fair value gaps"],

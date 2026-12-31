@@ -29,11 +29,12 @@ export function usePortfolio() {
   const { hh, mm } = nowIST();
   const minute = hh * 60 + mm;
   const weekend = [0, 6].includes(new Date(`${today}T00:00:00Z`).getUTCDay());
-  const stocks = useStocks(symbols, !weekend && minute >= 555 && minute <= 935);
+  const live = !weekend && minute >= 555 && minute <= 935;
+  const stocks = useStocks(symbols, live);
   const info = stocks.data ?? NONE;
   const ledger = useMemo(() => buildLedger(chosen, info, today), [chosen, info, today]);
   const txns = useMemo(() => chosen.flatMap((p) => p.txns), [chosen]);
   const update = (id: string, change: (p: Portfolio) => Portfolio) => save({ ...state, portfolios: state.portfolios.map((p) => (p.id === id ? change(p) : p)) });
-  return { state, save, update, chosen, one: chosen.length === 1 ? chosen[0] : null, today, stocks, info, ledger, txns };
+  return { state, save, update, chosen, one: chosen.length === 1 ? chosen[0] : null, today, live, stocks, info, ledger, txns };
 }
 export type PortfolioView = ReturnType<typeof usePortfolio>;

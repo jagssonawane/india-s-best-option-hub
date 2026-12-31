@@ -7,11 +7,13 @@ import time
 import numpy as np
 import pandas as pd
 
+import sources
 from sm import market as M
 from . import bars as B
 from . import signs as G
 from . import swing as S
 from . import swing_pf as P
+from .strategies import ema_40_75
 
 CAND = {"strat": "VCP tightening break", "exit": "rr3_40", "k": 10,
         "label": "VCP tightening break · Nifty above 200-DMA · 3R / 40 days",
@@ -123,6 +125,65 @@ def trades_for(sym, strat=None, exit_mode=None, nifty=None):
             "summary": {"n": len(rs), "win": round(100 * np.mean([x > 0 for x in rs]), 1) if rs else None,
                         "avgR": round(float(np.mean(rs)), 3) if rs else None, "totR": round(float(np.sum(rs)), 1) if rs else 0,
                         "pct": round(float(np.sum([x["pct"] for x in closed])), 1) if closed else 0}}
+
+
+CROSS = "EMA 40/75 cross"
+CROSS_EXITS = {"rr2": "2R or the opposite cross", "cross": "the opposite cross", "trail3": "3-ATR trailing stop", "trail6": "6-ATR trailing stop"}
+CROSS_COST = 0.0012     # both ways as futures: delivery shares cannot be sold short
+
+
+def cross_trades(sym, exit_mode=None, df=None):
+    """The 15-minute EMA 40/75 cross of a stock, buys and sells, on the 60 days of candles its chart shows: in at the next open."""
+    exit_mode = exit_mode if exit_mode in CROSS_EXITS else "rr2"
+    d = sources.candles(sym + ".NS", "15m", "60d")[0] if df is None else df
+    d = d[d.index + pd.Timedelta(minutes=15) <= pd.Timestamp.now("UTC")]        # finished candles only
+    n = len(d)
+    if n < 320:
+        return {"trades": [], "note": "Not enough 15-minute candles for the 75 EMA."}
+    o, h, l, c = (d[k].values.astype(float) for k in ("open", "high", "low", "close"))
+    pc = np.r_[c[0], c[:-1]]
+    atr = pd.Series(np.maximum(h, pc) - np.minimum(l, pc)).rolling(14).mean().values
+    ts = d.index.as_unit("s").asi8
+    sig = {s: ema_40_75({"c": s * c, "l": l if s > 0 else -h, "atr": atr}) for s in (1, -1)}
+    out = []
+    for i in range(300, n):
+        s = 1 if sig[1][0][i] else -1 if sig[-1][0][i] else 0
+        if not s:
+            continue
+        ie = i + 1
+        e, stop = (o[ie] if ie < n else c[i]), s * sig[s][1][i]
+        r = (e - stop) * s
+        if r <= 0:
+            continue
+        t = {"side": s, "p_in": round(float(e), 2), "stop": round(float(stop), 2), "target": round(float(e + 2 * r * s), 2) if exit_mode == "rr2" else None}
+        if ie == n:
+            out.append({**t, "t_in": int(ts[i]) + 900, "status": "SIGNAL"})
+            continue
+        sl, best, px, j = stop, e, None, ie
+        for j in range(ie, n):
+            if j > ie and sig[-s][0][j - 1]:
+                px = o[j]
+            elif (l[j] <= sl) if s > 0 else (h[j] >= sl):               # the stop first when a candle holds both
+                px = min(sl, o[j]) if s > 0 else max(sl, o[j])
+            elif t["target"] and (h[j] >= t["target"] if s > 0 else l[j] <= t["target"]):
+                px = t["target"]
+            if px is not None:
+                break
+            if exit_mode.startswith("trail"):
+                best = max(best, h[j]) if s > 0 else min(best, l[j])
+                new = best - s * int(exit_mode[5:]) * atr[j]
+                sl = max(sl, new) if s > 0 else min(sl, new)
+        live = px is None
+        px = c[j] if live else px
+        net = (px / e - 1) * s - CROSS_COST
+        out.append({**t, "t_in": int(ts[ie]), "t_out": int(ts[j]), "p_out": round(float(px), 2), "R": round(float(net * e / r), 2), "pct": round(float(net * 100), 2), "status": "OPEN" if live else "CLOSED"})
+        if live:
+            out[-1]["stop"] = round(float(sl), 2)
+    done = [t for t in out if t["status"] == "CLOSED"]
+    rs = [t["R"] for t in done]
+    return {"sym": sym, "tf": "15m", "strat": CROSS, "exit": exit_mode, "exit_name": CROSS_EXITS[exit_mode], "swing": True, "candidate": False, "cost_pct": round(CROSS_COST * 100, 2), "trades": out,
+            "days_held": [round((t["t_out"] - t["t_in"]) / 86400, 1) for t in done],
+            "summary": {"n": len(rs), "win": round(100 * sum(x > 0 for x in rs) / len(rs), 1) if rs else None, "avgR": round(sum(rs) / len(rs), 3) if rs else None, "totR": round(sum(rs), 1), "pct": round(sum(t["pct"] for t in done), 1)}}
 
 
 def scan(log=print):

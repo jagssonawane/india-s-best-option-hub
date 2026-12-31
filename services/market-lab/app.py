@@ -429,6 +429,8 @@ class Handler(SimpleHTTPRequestHandler):
             # Strategy Lab
             if u.path == "/api/lab/trades":
                 sym = q.get("sym", "NIFTY").upper()
+                if sym not in LV.B.INDICES and q.get("strat") == SW.CROSS:
+                    return self.send_json(SW.cross_trades(sym, q.get("exit")) if q.get("tf") == "15m" else {"trades": [], "note": "This rule reads 15-minute candles. Choose 15m above to see its trades."})
                 if sym not in LV.B.INDICES:          # stocks: swing system only
                     return self.send_json(SW.trades_for(sym, q.get("strat") or None, q.get("exit") or None))
                 if q.get("tf") == "1d":

@@ -24,3 +24,14 @@ it("gives price changes, ratios and sector medians, and leaves out what is not k
   });
   expect(stocks[1]).toMatchObject({ symbol: "BANK", roce: null, sectorRoce: null, roe: 25, change: { w1: -10 } });
 });
+
+it("gives closes on the days of NIFTY, with today's price, and refuses a bad day", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const sql = `${decodeURIComponent(String(url))} ${init?.body ?? ""}`;
+    return new Response(lines(sql.includes("candles_1d") ? [["AAA", ["2026-12-29"], [10]], ["NIFTY", ["2026-12-29", "2026-12-30"], [100, 101]]] : [["AAA", "2026-12-31", 12], ["NIFTY", "2026-12-31", 102]]), { status: 200 });
+  }));
+  const out = await createHoldingsReader({ url: "http://db" })(parseHoldingsQuery({ symbols: ["AAA", "ZZZ"], closesFrom: "2026-12-29" }));
+  vi.unstubAllGlobals();
+  expect(out).toEqual({ days: ["2026-12-29", "2026-12-30", "2026-12-31"], nifty: [100, 101, 102], closes: { AAA: [10, null, 12] } });
+  expect(() => parseHoldingsQuery({ closesFrom: "2026-13-40" })).toThrow("closesFrom");
+});

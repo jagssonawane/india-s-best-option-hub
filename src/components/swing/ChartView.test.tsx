@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { useLab } from "@/lib/swing/api";
@@ -29,4 +29,18 @@ it("never puts the forming candle of one length on the chart of another", () => 
   const later = shown.filter((s) => s.tf === "15m");
   expect(later.at(-1)?.live).toBe(T);
   expect(later.every((s) => s.live === null || s.live === T)).toBe(true);
+});
+
+it("offers the 15-minute cross for a stock, and moves the chart to its candles and back", () => {
+  vi.mocked(useLab).mockImplementation(((route: string) => ({ data: route === "lab/swing" ? { list: ["Golden cross"], exits: { time5: "5 days" } } : undefined, error: null, refetch: vi.fn() })) as never);
+  const onView = vi.fn();
+  const view = (strat?: string) => <MemoryRouter><ChartView symbol="TCS" onSymbol={vi.fn()} onView={onView} title={null} full={false} onFull={vi.fn()} view={{ trades: true, strat }} /></MemoryRouter>;
+  const { rerender } = render(view());
+  const list = screen.getByLabelText("Strategy whose trades are drawn");
+  fireEvent.change(list, { target: { value: "EMA 40/75 cross" } });
+  expect(onView).toHaveBeenLastCalledWith({ strat: "EMA 40/75 cross", tf: "15m", exit: undefined });
+  rerender(view("EMA 40/75 cross"));
+  expect(screen.getByRole("option", { name: "6-ATR trailing stop" })).toBeInTheDocument();
+  fireEvent.change(list, { target: { value: "Golden cross" } });
+  expect(onView).toHaveBeenLastCalledWith({ strat: "Golden cross", tf: "1d", exit: undefined });
 });

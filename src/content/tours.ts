@@ -585,6 +585,7 @@ export const TOURS: Record<string, PageTour> = {
     steps: [
       { title: "Portfolio", at: HEADER, purpose: "All your shares, from one broker or several. Make one portfolio for each account or person, or look at all together.", helps: "\u201cAdd trades\u201d reads your broker's CSV files, asks a connected broker, or takes a single trade. Portfolio options has a demo portfolio to try the pages with." },
       { title: "Holdings", tab: "Holdings", purpose: "What you own, its gain, and whether a sale today would be long-term.", helps: "The days that are left tell you when waiting lowers the tax." },
+      { title: "Trend", tab: "Trend", purpose: "The value of your account day by day, its gains and falls, and its return against NIFTY. With \u201cAll portfolios\u201d each one has its own colour and a row in the comparison.", helps: "Look at the return, not at the value: money you add raises the value but is no gain." },
       { title: "Company check", tab: "Company check", purpose: "Company score, fundamental strength, price change from a day to a year, and ratios such as P/E and ROCE.", helps: "Choose a stock to open its chart with levels and the full research note." },
       { title: "Transactions", tab: "Transactions", purpose: "Every purchase and sale. Shares from a holdings list ask for their purchase date here.", helps: "With all dates the gains, the tax and the yearly return are right." },
       { title: "Tax", tab: "Tax", purpose: "This year's capital gains tax, losses you could use, gains that are still free, and lots that are soon long-term.", helps: "Look at it in February, while there is time to act before 31 March." },
@@ -596,7 +597,7 @@ export const TOURS: Record<string, PageTour> = {
     who: "Anyone who files a tax return",
     with: ["/portfolio"],
     steps: [
-      { title: "Portfolio reports", at: HEADER, purpose: "Eight ready tables: gains, tax, profit by stock and month, holdings, sectors, dividends and transactions.", helps: "Choose the financial year on the right and save the table as CSV for your accountant." },
+      { title: "Portfolio reports", at: HEADER, purpose: "Eight ready tables, each with a chart: gains, tax, profit by stock and month, holdings, sectors, dividends and transactions.", helps: "Choose the financial year on the right and save the table as CSV for your accountant." },
     ],
   },
   "/stock-journal": {

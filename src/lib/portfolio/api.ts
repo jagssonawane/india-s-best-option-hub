@@ -6,22 +6,27 @@ import { getActiveBroker, getBrokerInfo } from "@/lib/brokerConfig";
 import { getPreferences } from "@/lib/preferences";
 import { fetchBrokerProxy } from "@/lib/marketApi";
 import { fromBroker, fromDhanHistory, type Read } from "./import";
+import type { Closes } from "./history";
 import type { InfoMap, StockInfo } from "./ledger";
 
-/** One row a stock: its facts, or with `figures` its price changes and ratios (company.ts). */
-export async function postStocks<T>(q: { symbols?: string[]; isins?: string[]; figures?: true }): Promise<T[]> {
-  if (SAMPLE_DATA_MODE) return [];
+async function post<T>(q: { symbols?: string[]; isins?: string[]; figures?: true; closesFrom?: string }): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${PROXY_BASE}/api/x/engine/holdings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q), credentials: "omit" });
   } catch {
     throw new Error("The proxy is not running, so prices, splits and dividends are missing.");
   }
-  const body = (await res.json().catch(() => null)) as { data?: { stocks: T[] }; meta?: { reason?: string } } | null;
+  const body = (await res.json().catch(() => null)) as { data?: T; meta?: { reason?: string } } | null;
   if (res.status === 404) throw new Error("Restart the app: the running proxy is older than this page, so prices, splits and dividends are missing.");
   if (!res.ok || !body?.data) throw new Error(body?.meta?.reason ?? "Prices, splits and dividends could not be read.");
-  return body.data.stocks;
+  return body.data;
 }
+/** One row a stock: its facts, or with `figures` its price changes and ratios (company.ts). */
+export const postStocks = async <T>(q: { symbols?: string[]; isins?: string[]; figures?: true }): Promise<T[]> => (SAMPLE_DATA_MODE ? [] : (await post<{ stocks: T[] }>(q)).stocks);
+
+/** Daily closes for the trend charts (history.ts). */
+export const useCloses = (symbols: string[], from: string, live: boolean) =>
+  useQuery({ queryKey: ["portfolio-closes", symbols, from], queryFn: () => post<Closes>({ symbols, closesFrom: from }), enabled: symbols.length > 0 && !SAMPLE_DATA_MODE, staleTime: 240_000, refetchInterval: live ? 300_000 : false, placeholderData: (d) => d, retry: false });
 export const fetchStocks = async (q: { symbols?: string[]; isins?: string[] }): Promise<InfoMap> => new Map((await postStocks<StockInfo>(q)).map((s) => [s.symbol, s]));
 
 /** Refreshed every 5 minutes in the trading hours of NSE, as often as the database gets new candles. */

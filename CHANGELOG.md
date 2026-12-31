@@ -2,6 +2,9 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Portfolio: a "Trend" tab with the account value day by day, gain or loss of each day, week or month, return against NIFTY, falls from the highest point, the stocks behind the gain, a month table and a comparison of several portfolios. Every portfolio report has a chart.
+- Price charts of the option chain, watchlist and scanners: a "1 day" button with two years of daily candles. The stock and forex charts call theirs "1D" instead of "D".
+- Stock chart: the EMA 40/75 cross is in the strategy list, with its trades on 15-minute candles, buys and sells, and four exits: 2R, the opposite cross, or a stop trailing 3 or 6 ATR.
 - Stock and forex charts: order blocks, fair value gaps, structure and liquidity are read by stricter rules, from closed candles only, and more is drawn: breaker and propulsion
   blocks, inverted, balanced and breakaway gaps, CHoCH+, high and low of the previous week and month, equal highs and lows, grabs, sweeps, CISD and SMT. "Supply and demand" and
   "Premium and discount" are new switches, off at first. A level counts as swept only if price closed back. `docs/SCORING.md` has the rules and their test: none is a signal by itself.

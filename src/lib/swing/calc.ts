@@ -237,4 +237,7 @@ export const sectorHref = (name: string) => `/sector-map?name=${encodeURICompone
 export const stockHref = (symbol: string) => `/sector-map?symbol=${encodeURIComponent(symbol)}`;
 
 /** Exit rules of the intraday index system, by the engine's names. */
+/** The one rule for stocks on 15-minute candles; the others read daily ones. */
+export const CROSS_15 = "EMA 40/75 cross";
+export const CROSS_EXITS: Record<string, string> = { rr2: "2R or the opposite cross", cross: "Opposite cross", trail3: "3-ATR trailing stop", trail6: "6-ATR trailing stop" };
 export const INTRADAY_EXITS: Record<string, string> = { rr15: "Target 1.5R", rr2: "Target 2R", rr3: "Target 3R", trail: "Trailing stop", eod: "Hold to 15:15" };

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addHoldings, addTrades, fromBroker, fromDhanHistory, readBrokerCsv, withSymbols, type TradeRow } from "./import";
 import { demoPortfolio } from "./demo";
 import { closedTrades, DEFAULT_RULES, groupTrades, openRisk, stockTrades, streakOf } from "./journal";
+import { byStock, falls, growth, lookBack, niftyGrowth, startOf, steps, summary, together, trackOf, type Closes } from "./history";
 import { buildLedger, isEquity, longFrom, type StockInfo } from "./ledger";
 import { buildReports, holdingsOf, xirr } from "./reports";
 import { mergeTxns, parsePortfolios, type Portfolio, type Txn } from "./store";
@@ -185,5 +186,48 @@ describe("demo portfolio", () => {
     expect(new Set(l.gains.map((g) => g.term))).toEqual(new Set(["intraday", "short", "long"]));
     expect(l.gains.some((g) => g.net < 0 && g.term === "long") && l.gains.some((g) => !g.equity)).toBe(true);
     for (const r of buildReports({ ledger: l, info: i, txns: demo.txns, today: TODAY, year: "all" })) expect(r.rows.length, r.id).toBeGreaterThan(0);
+  });
+});
+
+describe("history", () => {
+  const days = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21"];
+  const c = (closes: Closes["closes"]): Closes => ({ days, nifty: [100, 100, 110, 99, 99, 110], closes });
+  const track = (txns: Txn[], closes: Closes, i = map()) => trackOf({ id: "p", name: "P" }, ledger(txns, i), closes);
+  const total = (v: number[]) => v.reduce((a, x) => a + x, 0);
+
+  it("follows the value, and money put in or taken out is no gain", () => {
+    const x = track([t("A", "BUY", 10, 100, days[1], { charges: 10 }), t("A", "BUY", 10, 120, days[3]), t("A", "SELL", 5, 130, days[4], { charges: 5 })], c({ A: [90, 110, 120, 120, 130, 117] }));
+    expect(x.value).toEqual([0, 1100, 1200, 2400, 1950, 1755]);
+    expect(startOf(x)).toBe(1);
+    expect(growth(x, 1)[1]).toBeCloseTo(1200 / 1005 * 100 - 100, 6); // the charges of the shares sold later count on their sale
+    const l = ledger([t("A", "BUY", 10, 100, days[1], { charges: 10 }), t("A", "BUY", 10, 120, days[3]), t("A", "SELL", 5, 130, days[4], { charges: 5 })]);
+    expect(total(x.gain)).toBeCloseTo(15 * 117 - total(l.lots.map((k) => (k.price + k.charge) * k.qty)) + total(l.gains.map((g) => g.net)), 6); // as the reports have it
+    const s = summary(x, c({}), 1);
+    expect(s.net + s.gain).toBeCloseTo(s.value, 6);
+    expect(s.worst?.day).toBe(days[5]);
+    expect(steps(x, c({}), 1, "week").map((w) => w.key)).toEqual(["2026-12-14", "2026-12-21"]);
+    expect(steps(x, c({}), 1, "week").reduce((a, w) => a + w.gain, 0)).toBeCloseTo(total(x.gain), 6);
+  });
+  it("sees no jump on a bonus day, keeps the last price of a stock that did not trade, and counts dividends", () => {
+    const i = map(info("A", { actions: [{ day: days[3], kind: "split", value: 2 }, { day: days[4], kind: "dividend", value: 1 }] }));
+    const x = track([t("A", "BUY", 10, 200, days[0])], c({ A: [100, 100, null, 100, 100, 100] }), i);
+    expect(x.value).toEqual([2000, 2000, 2000, 2000, 2000, 2000]);
+    expect(x.gain).toEqual([0, 0, 0, 0, 20, 0]);
+  });
+  it("counts shares without a purchase date from the first close, and an intraday trade on its day", () => {
+    const x = track([t("A", "BUY", 10, 50, days[2], { dateUnknown: true }), t("B", "BUY", 1, 10, days[3]), t("B", "SELL", 1, 14, days[3]), t("C", "BUY", 1, 10, days[0])], c({ A: [90, 110, 120, 120, 130, 117], B: [9, 9, 9, 9, 9, 9] }));
+    expect(x.gain).toEqual([0, 0, 0, 4, 100, -130]);
+    expect(x.cost[2]).toBe(500);
+    expect(x.unpriced).toEqual(["C"]);
+  });
+  it("looks back with today's shares, adds portfolios up and measures falls", () => {
+    const closes = c({ A: [null, 100, 120, 90, 90, 135] });
+    const x = lookBack({ id: "p", name: "P" }, ledger([t("A", "BUY", 1, 500, days[5])]), map(), closes, days[0]);
+    expect(growth(x, 0).at(-1)).toBeCloseTo(35, 6);
+    expect(summary(x, closes, 0).fall).toBeCloseTo(-25, 6);
+    expect(together([x, { ...x, id: "q" }]).value.at(-1)).toBe(270);
+    expect(byStock(together([x, { ...x, id: "q" }]), 0)).toEqual([{ symbol: "A", gain: 70 }]);
+    expect(niftyGrowth(closes, 2)[0]).toBeCloseTo(10, 6);
+    expect(falls([10, -1, 21])[1]).toBeCloseTo(-10, 6);
   });
 });

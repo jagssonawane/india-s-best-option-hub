@@ -10,6 +10,7 @@ import { HoldingsTable } from "@/components/portfolio/HoldingsTable";
 import { PortfolioBar, showDemo } from "@/components/portfolio/PortfolioBar";
 import { StockAlerts, type AlertDraft } from "@/components/portfolio/StockAlerts";
 import { TaxTab } from "@/components/portfolio/TaxTab";
+import { TrendTab } from "@/components/portfolio/TrendTab";
 import { TransactionsTable } from "@/components/portfolio/TransactionsTable";
 import { usePortfolio } from "@/components/portfolio/usePortfolio";
 import { signedINR } from "@/components/positions/helpers";
@@ -24,7 +25,7 @@ import { DEMO_ID } from "@/lib/portfolio/demo";
 import { holdingsOf, xirr } from "@/lib/portfolio/reports";
 import { cn } from "@/lib/utils";
 
-const TABS = ["holdings", "company", "transactions", "tax", "ai", "alerts"];
+const TABS = ["holdings", "trend", "company", "transactions", "tax", "ai", "alerts"];
 const tone = (v: number) => (v > 0 ? "bullish" : v < 0 ? "bearish" : "muted");
 
 export default function Portfolio() {
@@ -123,6 +124,7 @@ export default function Portfolio() {
             <div className="-mx-1 overflow-x-auto px-1">
               <TabsList>
                 <TabsTrigger value="holdings">Holdings</TabsTrigger>
+                <TabsTrigger value="trend">Trend</TabsTrigger>
                 <TabsTrigger value="company">Company check</TabsTrigger>
                 <TabsTrigger value="transactions">Transactions</TabsTrigger>
                 <TabsTrigger value="tax">Tax</TabsTrigger>
@@ -146,6 +148,9 @@ export default function Portfolio() {
                   <EmptyState title="Everything is sold">The results are in the reports.</EmptyState>
                 )}
               </Panel>
+            </TabsContent>
+            <TabsContent value="trend" className="mt-0">
+              <TrendTab view={view} />
             </TabsContent>
             <TabsContent value="company" className="mt-0">
               <CompanyTab holdings={holdings} />

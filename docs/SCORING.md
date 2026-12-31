@@ -263,6 +263,18 @@ futures (delivery costs 0.34%). "Above the market" is against all of them in equ
 
 Buys earn what the market earned; in 2026 they lost. On 54 forex pairs (15 minutes, February to December 2026, with the daily trend, spread paid) it lost 0.09R a trade over 775 trades.
 
+On gold (XAUUSD, 15 minutes, 7 August 2025 to 31 December 2026, 366 trades both ways, always in at the next open, recorded spread paid, no overnight fee; stops walked through 5-minute candles), dollars an ounce:
+
+| Exit | Net | Profit factor | First half | Second half | Better than the same trades shifted in time |
+|---|---|---|---|---|---|
+| Opposite cross only | +1,875 | 1.28 | +1,678 | +197 | 93% |
+| Stop beyond 20 candles | +1,207 | 1.19 | +1,242 | -34 | 75% |
+| Trailing 2 ATR | -531 | 0.80 | -578 | +47 | 8% |
+| Trailing 3 ATR | -416 | 0.88 | -335 | -81 | 17% |
+| Trailing 6 ATR | +1,164 | 1.21 | +1,280 | -117 | 80% |
+
+Five trades made 93% of the first row's profit, and the first quarter of 2026 more than all of it. A close trailing stop cuts the few long moves that pay for the rest.
+
 **Monthly momentum** (`momentum()` in `lab/swing_live.py`): the 20 biggest rises over 12 months without the newest, ranked at the last close of the month,
 changed at the next close, cash while the market is under its 200-day average. 19.3% a year, worst fall 47%, 8 of 19 years down; 13.9% against 4.0% up to 2016,
 24.4% against 14.7% after. The test used the 500 stocks' own average as the filter; the page uses NIFTY and today's Nifty 500 and F&O stocks.

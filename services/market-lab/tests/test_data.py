@@ -377,3 +377,20 @@ class PdfSetups(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_cross_trades_go_both_ways_and_a_trail_only_tightens():
+    from lab import swing_live as SW
+    n = 1000
+    c = 100 + 8 * np.sin(np.arange(n) / 60)
+    d = pd.DataFrame({"open": np.r_[c[0], c[:-1]], "high": c + .3, "low": c - .3, "close": c, "volume": 1}, index=pd.date_range("2026-01-01", periods=n, freq="15min", tz="UTC"))
+    a = {k: SW.cross_trades("X", k, d) for k in SW.CROSS_EXITS}
+    t = a["cross"]["trades"]
+    assert [x["side"] for x in t] == [t[0]["side"] * (-1) ** i for i in range(len(t))] and len(t) >= 4
+    x, y = t[0], t[1]
+    i = list(d.index.as_unit("s").asi8).index(y["t_in"])
+    assert x["t_out"] == y["t_in"] and x["p_out"] == y["p_in"] == round(d["open"].iloc[i], 2)          # out where the other side goes in
+    assert abs(x["pct"] - ((x["p_out"] / x["p_in"] - 1) * 100 * x["side"] - .12)) < .02
+    assert all((x["target"] - x["p_in"]) * x["side"] > 0 for x in a["rr2"]["trades"])
+    assert all(p["t_out"] <= q["t_out"] <= r["t_out"] for p, q, r in zip(a["trail3"]["trades"], a["trail6"]["trades"], t))
+    assert SW.cross_trades("X", None, d.iloc[:200])["note"]

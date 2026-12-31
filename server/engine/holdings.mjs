@@ -26,6 +26,10 @@ export function parseHoldingsQuery(body) {
     return [...new Set((list ?? []).filter((s) => typeof s === "string" && re.test(s)))];
   };
   const q = { symbols: pick(body?.symbols, SYMBOL_RE), isins: pick(body?.isins, ISIN_RE), figures: body?.figures === true };
+  if (body?.closesFrom !== undefined) {
+    if (typeof body.closesFrom !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.closesFrom) || Number.isNaN(Date.parse(body.closesFrom))) throw new EngineInputError("closesFrom must be a day like 2024-01-31");
+    q.closesFrom = body.closesFrom < "2000-01-01" ? "2000-01-01" : body.closesFrom;
+  }
   if (q.symbols.length + q.isins.length > MAX_HOLDINGS) throw new EngineInputError(`At most ${MAX_HOLDINGS} stocks`);
   return q;
 }
@@ -65,6 +69,24 @@ export function createHoldingsReader(db) {
     };
   }
 
+  /** Daily closes on the trading days of NIFTY, with today's last price while the market runs. A day without a trade is null. */
+  async function closes({ symbols, closesFrom }) {
+    const params = { s: stringArray([...new Set([...symbols, "NIFTY"])]), from: closesFrom };
+    const ask = async (sql) => jsonLines(await query(`${sql} FORMAT JSONCompactEachRow`, { params, timeoutMs: 60_000 }));
+    const [saved, live] = await Promise.all([
+      ask("SELECT symbol, groupArray(toString(day)), groupArray(round(close, 2)) FROM (SELECT symbol, day, close FROM candles_1d FINAL WHERE symbol IN {s:Array(String)} AND day >= {from:Date32} ORDER BY symbol, day) GROUP BY symbol"),
+      ask("SELECT symbol, toString(toDate(max(ts), 'Asia/Kolkata')), argMax(close, ts) FROM candles_1m WHERE symbol IN {s:Array(String)} AND ts >= toStartOfDay(now(), 'Asia/Kolkata') GROUP BY symbol"),
+    ]);
+    const of = new Map(saved.map(([symbol, days, prices]) => [symbol, new Map(days.map((d, i) => [d, prices[i]]))]));
+    for (const [symbol, day, price] of live) {
+      if (!of.has(symbol)) of.set(symbol, new Map());
+      if (!of.get(symbol).has(day)) of.get(symbol).set(day, price);
+    }
+    const days = [...(of.get("NIFTY")?.keys() ?? [])];
+    const row = (symbol) => days.map((d) => of.get(symbol)?.get(d) ?? null);
+    return { days, nifty: row("NIFTY"), closes: Object.fromEntries(symbols.filter((s) => of.has(s)).map((s) => [s, row(s)])) };
+  }
+
   async function read({ symbols, isins }) {
     if (!symbols.length && !isins.length) return { stocks: [] };
     const params = { s: stringArray(symbols), i: stringArray(isins) };
@@ -92,5 +114,5 @@ export function createHoldingsReader(db) {
       }),
     };
   }
-  return (q) => (q.figures ? figures(q) : read(q));
+  return (q) => (q.closesFrom ? closes(q) : q.figures ? figures(q) : read(q));
 }

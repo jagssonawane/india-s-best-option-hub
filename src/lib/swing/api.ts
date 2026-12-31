@@ -227,6 +227,7 @@ export interface SetupState {
 }
 export interface TradesAnswer {
   sym?: string;
+  tf?: string;
   trades: Trade[];
   note?: string;
   swing?: boolean;

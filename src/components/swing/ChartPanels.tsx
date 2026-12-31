@@ -176,6 +176,7 @@ const when = (t: number, daily?: boolean) =>
 export function Trades({ answer, from, onHover, onPick }: { answer: TradesAnswer; from: number; onHover: (t: Trade | null) => void; onPick: (t: Trade) => void }) {
   const s = answer.summary;
   const held = answer.days_held ?? [];
+  const fast = answer.tf === "15m";
   const facts: [string, string, string?][] = s
     ? [
         ["Trades", String(s.n)],
@@ -193,7 +194,7 @@ export function Trades({ answer, from, onHover, onPick }: { answer: TradesAnswer
   return (
     <>
       <div className="tt">
-        <span>{answer.swing ? "Swing system" : "Nifty intraday"}</span>
+        <span>{fast ? "15-minute candles" : answer.swing ? "Swing system" : "Nifty intraday"}</span>
         <span>{answer.cost_pct ? `after ${answer.cost_pct}% costs` : ""}</span>
       </div>
       {answer.note ? (
@@ -227,7 +228,7 @@ export function Trades({ answer, from, onHover, onPick }: { answer: TradesAnswer
                 onClick={() => onPick(t)}
               >
                 <span>
-                  {when(t.t_in, answer.swing)} <b className={t.side > 0 ? "up" : "down"}>{t.side > 0 ? "Long" : "Short"}</b>
+                  {when(t.t_in, answer.swing && !fast)} <b className={t.side > 0 ? "up" : "down"}>{t.side > 0 ? "Long" : "Short"}</b>
                 </span>
                 <span>
                   {t.status === "CLOSED" ? (
@@ -250,7 +251,7 @@ export function Trades({ answer, from, onHover, onPick }: { answer: TradesAnswer
           </div>
           {answer.swing ? (
             <div className="warn" style={{ background: "var(--ml-upbg)", color: "var(--ml-up)" }}>
-              Backtest of fixed rules on your own data, after delivery costs. Past results do not predict future returns. Not a recommendation: decide for yourself.
+              Backtest of fixed rules on {fast ? "the last 60 days, after futures costs" : "your own data, after delivery costs"}. Past results do not predict future returns. Not a recommendation: decide for yourself.
             </div>
           ) : (
             <div className="warn">Nifty intraday: paper trading only. It was about break-even over 3 years after costs.</div>

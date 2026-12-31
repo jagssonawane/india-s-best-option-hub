@@ -15,7 +15,7 @@
  *   POST hub                    part of the notification settings (server/engine/hub.mjs), chats: [on, …]
  *   POST backtests              { title, summary }   a finished backtest, for the evening message
  *   POST stock-alerts           { alerts: [{ id, symbol, kind, value, note, enabled }] } of the portfolio page (stockAlerts.mjs)
- *   POST holdings               { symbols, isins }   names, prices, splits and dividends of these stocks, or with `figures: true` price changes and ratios; changes nothing
+ *   POST holdings               { symbols, isins }   names, prices, splits and dividends of these stocks, or with `figures: true` price changes and ratios, or with `closesFrom: day` their daily closes; changes nothing
  *   POST option-trades          { on }   whether new signals are traded; open trades are followed to their end
  *   POST enable                 { enabled }
  *   POST telegram               { id?, name?, token?, chatId: "id, id" } | { clear: true, id? }   a bot (token is never echoed);
