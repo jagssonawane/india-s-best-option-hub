@@ -9,7 +9,7 @@ import { fromBroker, fromDhanHistory, type Read } from "./import";
 import type { Closes } from "./history";
 import type { InfoMap, StockInfo } from "./ledger";
 
-async function post<T>(q: { symbols?: string[]; isins?: string[]; figures?: true; closesFrom?: string }): Promise<T> {
+async function post<T>(q: { symbols?: string[]; isins?: string[]; figures?: true; closesFrom?: string; candlesFrom?: string }): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${PROXY_BASE}/api/x/engine/holdings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q) });
@@ -27,6 +27,11 @@ export const postStocks = async <T>(q: { symbols?: string[]; isins?: string[]; f
 /** Daily closes for the trend charts (history.ts). */
 export const useCloses = (symbols: string[], from: string, live: boolean) =>
   useQuery({ queryKey: ["portfolio-closes", symbols, from], queryFn: () => post<Closes>({ symbols, closesFrom: from }), enabled: symbols.length > 0 && !SAMPLE_DATA_MODE, staleTime: 240_000, refetchInterval: live ? 300_000 : false, placeholderData: (d) => d, retry: false });
+/** Day, open, high, low, close, volume. */
+export type DayCandle = [day: string, open: number, high: number, low: number, close: number, volume: number];
+/** Saved daily candles, oldest first. They change once a day, so nothing asks again while the page is open. */
+export const useCandles = (symbols: string[], from: string) =>
+  useQuery({ queryKey: ["portfolio-candles", symbols, from], queryFn: async () => (await post<{ candles: Record<string, DayCandle[]> }>({ symbols, candlesFrom: from })).candles, enabled: symbols.length > 0 && !SAMPLE_DATA_MODE, staleTime: 3_600_000, placeholderData: (d) => d, retry: false });
 export const fetchStocks = async (q: { symbols?: string[]; isins?: string[] }): Promise<InfoMap> => new Map((await postStocks<StockInfo>(q)).map((s) => [s.symbol, s]));
 
 /** Refreshed every 5 minutes in the trading hours of NSE, as often as the database gets new candles. */

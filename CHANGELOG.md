@@ -2,6 +2,10 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Portfolio: Holdings has a Chart view with a daily candle chart for each stock (volume, 20 and 50-day averages), and a small trend line for each stock in the table. One dropdown sets 1, 3 or 6 months or a year. From saved daily candles, not live.
+- Forex backtester: "All strategies" tests every forex strategy on one pair over the last two years, on 1m, 5m, 15m, 30m, 1H, 4H and 1D candles side by side: trades, won, lost and
+  profit or loss. You set the maximum loss per trade in pips or dollars (0 keeps each strategy's own stop) and a trailing stop: to the entry once 1R ahead, a fixed distance or an ATR
+  distance. A click on a strategy shows all its trades on the chart. The earlier test is under "One strategy". After an update run `npm run desk:bridge` once.
 - New page "Chart patterns": stocks with a trend line break, cup and handle, head and shoulders, double top or double bottom on daily, weekly and monthly candles, each drawn on its chart.
   "Candlesticks" on the same page lists 30 candlestick patterns with the price that confirms each; the stock chart's "Candle patterns" know the 20 new ones too.
   The swing engine works them out once every trading evening from 18:00 IST. None is a buy signal by itself (`docs/SCORING.md`).

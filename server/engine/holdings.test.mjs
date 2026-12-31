@@ -25,6 +25,17 @@ it("gives price changes, ratios and sector medians, and leaves out what is not k
   expect(stocks[1]).toMatchObject({ symbol: "BANK", roce: null, sectorRoce: null, roe: 25, change: { w1: -10 } });
 });
 
+it("gives saved daily candles only, and refuses a bad day", async () => {
+  const bar = ["2026-12-30", 10, 12, 9, 11, 500];
+  const fetch = vi.fn(async () => new Response(lines([["AAA", [bar]]]), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  const out = await createHoldingsReader({ url: "http://db" })(parseHoldingsQuery({ symbols: ["AAA", "ZZZ"], candlesFrom: "2026-12-29" }));
+  vi.unstubAllGlobals();
+  expect(out).toEqual({ candles: { AAA: [bar] } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(() => parseHoldingsQuery({ candlesFrom: "yesterday" })).toThrow("candlesFrom");
+});
+
 it("gives closes on the days of NIFTY, with today's price, and refuses a bad day", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const sql = `${decodeURIComponent(String(url))} ${init?.body ?? ""}`;

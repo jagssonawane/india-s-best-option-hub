@@ -26,9 +26,11 @@ export function parseHoldingsQuery(body) {
     return [...new Set((list ?? []).filter((s) => typeof s === "string" && re.test(s)))];
   };
   const q = { symbols: pick(body?.symbols, SYMBOL_RE), isins: pick(body?.isins, ISIN_RE), figures: body?.figures === true };
-  if (body?.closesFrom !== undefined) {
-    if (typeof body.closesFrom !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.closesFrom) || Number.isNaN(Date.parse(body.closesFrom))) throw new EngineInputError("closesFrom must be a day like 2024-01-31");
-    q.closesFrom = body.closesFrom < "2000-01-01" ? "2000-01-01" : body.closesFrom;
+  for (const key of ["closesFrom", "candlesFrom"]) {
+    const day = body?.[key];
+    if (day === undefined) continue;
+    if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) throw new EngineInputError(`${key} must be a day like 2024-01-31`);
+    q[key] = day < "2000-01-01" ? "2000-01-01" : day;
   }
   if (q.symbols.length + q.isins.length > MAX_HOLDINGS) throw new EngineInputError(`At most ${MAX_HOLDINGS} stocks`);
   return q;
@@ -87,6 +89,13 @@ export function createHoldingsReader(db) {
     return { days, nifty: row("NIFTY"), closes: Object.fromEntries(symbols.filter((s) => of.has(s)).map((s) => [s, row(s)])) };
   }
 
+  /** Saved daily candles, oldest first: [day, open, high, low, close, volume]. Nothing of a running day. */
+  async function candles({ symbols, candlesFrom }) {
+    if (!symbols.length) return { candles: {} };
+    const rows = await query("SELECT symbol, groupArray((toString(day), round(open, 2), round(high, 2), round(low, 2), round(close, 2), toFloat64(volume))) FROM (SELECT * FROM candles_1d FINAL WHERE symbol IN {s:Array(String)} AND day >= {from:Date32} ORDER BY symbol, day) GROUP BY symbol FORMAT JSONCompactEachRow", { params: { s: stringArray(symbols), from: candlesFrom }, timeoutMs: 60_000 });
+    return { candles: Object.fromEntries(jsonLines(rows)) };
+  }
+
   async function read({ symbols, isins }) {
     if (!symbols.length && !isins.length) return { stocks: [] };
     const params = { s: stringArray(symbols), i: stringArray(isins) };
@@ -114,5 +123,5 @@ export function createHoldingsReader(db) {
       }),
     };
   }
-  return (q) => (q.closesFrom ? closes(q) : q.figures ? figures(q) : read(q));
+  return (q) => (q.candlesFrom ? candles(q) : q.closesFrom ? closes(q) : q.figures ? figures(q) : read(q));
 }

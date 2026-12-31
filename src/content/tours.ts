@@ -274,8 +274,8 @@ export const TOURS: Record<string, PageTour> = {
     who: "Forex traders who want to test a rule before risking money",
     with: ["/forex-screener", "/strategies"],
     steps: [
-      { title: "Forex backtester", at: HEADER, purpose: "Runs one strategy over the candles saved from your MetaTrader 5 and shows what it would have earned.", helps: "A strategy that lost in the past needs a good reason before you trade it." },
-      { title: "Settings", at: '[aria-label="Backtest settings"]', purpose: "Pair, candle length, lots, spread, stop and target in pips, and whether to buy, sell or both.", helps: "Raise the spread by a pip and run again. If the profit is gone, the strategy is too tight for real trading." },
+      { title: "Forex backtester", at: HEADER, purpose: "Tests every strategy on one pair over two years of MetaTrader 5 candles, or one strategy in detail, and shows what it would have earned.", helps: "A strategy that lost in the past needs a good reason before you trade it." },
+      { title: "Settings", at: '[aria-label="Backtest settings"]', purpose: "Pair, timeframe, the most a trade may lose (0 keeps the strategy's own stop), trailing stop, lots and spread.", helps: "Raise the spread by a pip and run again. If the profit is gone, the strategy is too tight for real trading." },
     ],
   },
   "/forex-calendar": {
@@ -594,7 +594,7 @@ export const TOURS: Record<string, PageTour> = {
     with: ["/portfolio-reports", "/stock-journal"],
     steps: [
       { title: "Portfolio", at: HEADER, purpose: "All your shares, from one broker or several. Make one portfolio for each account or person, or look at all together.", helps: "\u201cAdd trades\u201d reads your broker's CSV files, asks a connected broker, or takes a single trade. Portfolio options has a demo portfolio to try the pages with." },
-      { title: "Holdings", tab: "Holdings", purpose: "What you own, its gain, and whether a sale today would be long-term.", helps: "The days that are left tell you when waiting lowers the tax." },
+      { title: "Holdings", tab: "Holdings", purpose: "What you own, its price trend and gain, and whether a sale today would be long-term.", helps: "The days that are left tell you when waiting lowers the tax. \u201cChart view\u201d shows a daily candle chart of every stock." },
       { title: "Trend", tab: "Trend", purpose: "The value of your account day by day, its gains and falls, and its return against NIFTY. With \u201cAll portfolios\u201d each one has its own colour and a row in the comparison.", helps: "Look at the return, not at the value: money you add raises the value but is no gain." },
       { title: "Company check", tab: "Company check", purpose: "Company score, fundamental strength, price change from a day to a year, and ratios such as P/E and ROCE.", helps: "Choose a stock to open its chart with levels and the full research note." },
       { title: "Transactions", tab: "Transactions", purpose: "Every purchase and sale. Shares from a holdings list ask for their purchase date here.", helps: "With all dates the gains, the tax and the yearly return are right." },
