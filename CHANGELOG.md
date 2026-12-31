@@ -2,6 +2,7 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Docker: with `LAN_PASSWORD` in `.env`, a phone or another computer on the home network can open the site on port 4005, behind that password.
 - Portfolio: a "Trend" tab with the account value day by day, gain or loss of each day, week or month, return against NIFTY, falls from the highest point, the stocks behind the gain, a month table and a comparison of several portfolios. Every portfolio report has a chart.
 - Price charts of the option chain, watchlist and scanners: a "1 day" button with two years of daily candles. The stock and forex charts call theirs "1D" instead of "D".
 - Stock chart: the EMA 40/75 cross is in the strategy list, with its trades on 15-minute candles, buys and sells, and four exits: 2R, the opposite cross, or a stop trailing 3 or 6 ATR.

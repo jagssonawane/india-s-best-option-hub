@@ -460,6 +460,7 @@ npm run docker      # docker compose up -d --build, then open http://localhost:4
 
 This starts the site with its proxy, the swing engine and the desk service (strategy screener and all forex pages). Stop
 `npm run dev` first: both use the same ports and the same data folders. `docker compose down` stops it; your data stays.
+To open it from a phone on your home network, set `LAN_PASSWORD` in `.env`, run `docker compose up -d terminal` and go to `http://<this computer's address>:4005`.
 
 - **Forex prices**: MetaTrader 5 cannot run in a container. On a Mac, run `npm run desk:mt5` and `npm run desk:bridge` once each. The
   second installs a small daemon that connects while MetaTrader is open, starts at every login, and never opens MetaTrader itself.

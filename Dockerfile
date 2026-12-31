@@ -100,6 +100,13 @@ http.createServer((req, res) => {
   createReadStream(file).on("error", () => res.destroy()).pipe(res);
 }).listen(PORT, "0.0.0.0", () => console.log(`  Static: http://0.0.0.0:${PORT} (dist)`));
 
+// Other devices on the home network: only with LAN_PASSWORD (.env), on a port of its own.
+if (process.env.LAN_PASSWORD) {
+  const { createGate } = await import("./server/lan/gate.mjs");
+  createGate({ password: process.env.LAN_PASSWORD, page: `http://127.0.0.1:${PORT}`, proxy: `http://127.0.0.1:${process.env.PROXY_PORT || 4002}` })
+    .listen(4005, "0.0.0.0", () => console.log("  Home network: port 4005, with password"));
+}
+
 const proxy = spawn(process.execPath, ["proxy-server.mjs"], { stdio: "inherit", env: process.env });
 proxy.on("exit", (code, signal) => { console.error(`proxy exited (${signal || code}); stopping container`); process.exit(code || 1); });
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { proxy.kill(sig); process.exit(0); });
@@ -108,7 +115,7 @@ EOF
 RUN mkdir -p /app/.cache && chown node:node /app/.cache
 
 USER node
-EXPOSE 4001 4002
+EXPOSE 4001 4002 4005
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD wget -qO- "http://127.0.0.1:${PROXY_PORT}/health" >/dev/null && wget -qO- "http://127.0.0.1:${PORT}/healthz" >/dev/null || exit 1

@@ -40,7 +40,8 @@ export interface PortfolioState {
 }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-export const newId = () => crypto.randomUUID().slice(0, 8);
+// Not randomUUID: browsers offer it only on localhost and https, not to a phone on the home network.
+export const newId = () => crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, "0");
 export const emptyPortfolios = (): PortfolioState => ({ version: 1, portfolios: [{ id: "main", name: "My portfolio", txns: [], events: {} }], active: "main" });
 
 function readTxn(x: Partial<Txn> | null): Txn | null {

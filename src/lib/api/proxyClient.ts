@@ -28,6 +28,8 @@ export interface ProxyEnvelope<T> {
 }
 
 function readProxyBase(): string {
+  // Set by server/lan/gate.mjs, which serves the page and the proxy to other devices on one address.
+  if (typeof document !== "undefined" && document.querySelector('meta[name="proxy-base"][content="same-origin"]')) return window.location.origin;
   let env: string | undefined;
   try {
     env = import.meta.env?.VITE_PROXY_URL as string | undefined;

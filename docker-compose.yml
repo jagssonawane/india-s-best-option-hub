@@ -34,6 +34,8 @@ services:
       # Bound to localhost only: the proxy can hold your broker token.
       - "127.0.0.1:4001:4001"
       - "127.0.0.1:4002:4002"
+      # Other devices on the home network. Nothing listens here until .env has LAN_PASSWORD (server/lan/gate.mjs).
+      - "4005:4005"
     read_only: true
     tmpfs:
       - /tmp
