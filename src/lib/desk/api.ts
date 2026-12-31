@@ -525,7 +525,7 @@ export interface SectorTable {
 }
 
 async function deskPost<T>(route: string, body: unknown): Promise<T> {
-  const res = await fetch(`${PROXY_BASE}/api/desk/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "omit" });
+  const res = await fetch(`${PROXY_BASE}/api/desk/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const answer = (await res.json().catch(() => null)) as { data: T | null; meta?: { reason?: string }; error?: string } | null;
   if (!answer?.data) throw new Error(answer?.meta?.reason ?? answer?.error ?? "The desk service did not answer");
   return answer.data;

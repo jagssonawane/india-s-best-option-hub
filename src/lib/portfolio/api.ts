@@ -12,7 +12,7 @@ import type { InfoMap, StockInfo } from "./ledger";
 async function post<T>(q: { symbols?: string[]; isins?: string[]; figures?: true; closesFrom?: string }): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${PROXY_BASE}/api/x/engine/holdings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q), credentials: "omit" });
+    res = await fetch(`${PROXY_BASE}/api/x/engine/holdings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q) });
   } catch {
     throw new Error("The proxy is not running, so prices, splits and dividends are missing.");
   }

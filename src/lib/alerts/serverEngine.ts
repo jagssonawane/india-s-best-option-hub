@@ -277,7 +277,6 @@ async function call<T>(route: string, init?: { method?: "GET" | "POST"; body?: u
       headers: method === "POST" ? { "Content-Type": "application/json", ...credHeaders() } : undefined,
       body: method === "POST" ? JSON.stringify(init?.body ?? {}) : undefined,
       keepalive: init?.keepalive,
-      credentials: "omit",
     });
   } catch {
     const c = classifyEngineResponse(null, null);
@@ -333,7 +332,7 @@ export async function fetchScanRecords(q: { scanner: string; level: string; requ
 export async function fetchStoredCandles(q: { symbols: readonly string[]; interval: string; from: string; to: string }, signal?: AbortSignal): Promise<Record<string, ColumnarCandlesDTO> | null> {
   if (sampleMode()) return null;
   try {
-    const res = await fetch(`${proxyBase()}/api/x/engine/candles?${new URLSearchParams({ ...q, symbols: q.symbols.join() })}`, { credentials: "omit", signal });
+    const res = await fetch(`${proxyBase()}/api/x/engine/candles?${new URLSearchParams({ ...q, symbols: q.symbols.join() })}`, { signal });
     return res.ok ? ((await res.json()) as { data: { series: Record<string, ColumnarCandlesDTO> } }).data.series : null;
   } catch (e) {
     if (signal?.aborted) throw e;

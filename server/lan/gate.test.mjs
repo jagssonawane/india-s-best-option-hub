@@ -1,5 +1,6 @@
 // @vitest-environment node
 import http from "node:http";
+import { globSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { createGate } from "./gate.mjs";
@@ -56,4 +57,10 @@ it("stops guessing after ten wrong passwords and refuses a short one", async () 
   for (let i = 0; i < 10; i++) await login("wrong");
   expect((await login(PASSWORD)).status).toBe(429);
   expect(() => createGate({ password: "short", page: gate, proxy: gate })).toThrow();
+});
+
+it("is not locked out by the page itself: its proxy calls send the cookie", () => {
+  const files = globSync("src/**/*.{ts,tsx}").filter((f) => /proxyBase\(\)|PROXY_BASE/.test(readFileSync(f, "utf8")));
+  expect(files.length).toBeGreaterThan(5);
+  expect(files.filter((f) => /credentials: "omit"/.test(readFileSync(f, "utf8")))).toEqual([]);
 });
