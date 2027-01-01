@@ -1,7 +1,24 @@
 /** Formatting, sorting and CSV helpers of the scanner and rotation pages. */
 import { MINUS, formatNumberIN, formatPct } from "@/lib/options";
+import type { IntradayStatus } from "../../../server/engine/shared/intradayScan.mjs";
 
 export const PANEL = "rounded-tile border border-separator bg-card shadow-card";
+
+/** What the intraday scans call each state. */
+export const SCAN_STATUS: Record<
+  IntradayStatus,
+  { label: string; variant: "bullish" | "bearish" | "info" | "warning" | "neutral" }
+> = {
+  candidate: { label: "Candidate", variant: "neutral" },
+  watching: { label: "Watching", variant: "info" },
+  signal: { label: "Signal", variant: "warning" },
+  target: { label: "Target reached", variant: "bullish" },
+  stopped: { label: "Stopped", variant: "bearish" },
+  skipped: { label: "Skipped", variant: "neutral" },
+  closed: { label: "Closed 15:15", variant: "neutral" },
+  invalid: { label: "Invalid", variant: "neutral" },
+  no_signal: { label: "No signal", variant: "neutral" },
+};
 
 export const toneOf = (v: number | null | undefined) =>
   !v ? "text-muted-foreground" : v > 0 ? "text-bullish" : "text-bearish";

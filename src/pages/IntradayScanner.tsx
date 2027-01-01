@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ChartCandlestick, Check, Download, Minus, Play, RefreshCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
+import { SignalBoard } from "@/components/stockScan/SignalBoard";
 import { SignalBacktest } from "@/components/stockScan/SignalBacktest";
 import { AiScan } from "@/components/desk/AiScan";
 import { PageHeader } from "@/components/PageHeader";
@@ -11,7 +12,7 @@ import { PublishButton } from "@/components/desk/PublishButton";
 import { StockChart } from "@/components/StockChart";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { RowActions } from "@/components/screener/RowActions";
-import { PANEL, num, pct, rupees, toCsv, toneOf } from "@/components/stockScan/format";
+import { PANEL, SCAN_STATUS, num, pct, rupees, toCsv, toneOf } from "@/components/stockScan/format";
 import { Disclaimer, LoadError, LoadProgress, MissingNote, Stat } from "@/components/stockScan/parts";
 import { Segmented } from "@/components/strategy/Segmented";
 import { ChartPopup } from "@/components/swing/ChartPopup";
@@ -29,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Disclosure } from "@/components/ui/section-toggle";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import {
@@ -70,7 +72,6 @@ import {
   type DayScan,
   type IntradayRow,
   type IntradayScanner as Scanner,
-  type IntradayStatus,
 } from "../../server/engine/shared/intradayScan.mjs";
 
 const PAGE_ROWS = 100;
@@ -87,20 +88,6 @@ function useFnoStocks(): readonly string[] {
 }
 
 const REFRESH_MS = 5 * 60_000;
-const STATUS: Record<
-  IntradayStatus,
-  { label: string; variant: "bullish" | "bearish" | "info" | "warning" | "neutral" }
-> = {
-  candidate: { label: "Candidate", variant: "neutral" },
-  watching: { label: "Watching", variant: "info" },
-  signal: { label: "Signal", variant: "warning" },
-  target: { label: "Target reached", variant: "bullish" },
-  stopped: { label: "Stopped", variant: "bearish" },
-  skipped: { label: "Skipped", variant: "neutral" },
-  closed: { label: "Closed 15:15", variant: "neutral" },
-  invalid: { label: "Invalid", variant: "neutral" },
-  no_signal: { label: "No signal", variant: "neutral" },
-};
 
 /** Today once the first candle can be complete, else the last finished session. */
 function latestDay(scanner: Scanner): string {
@@ -445,7 +432,7 @@ export default function IntradayScanner() {
         shown.map((r) => [
           r.day,
           r.symbol,
-          STATUS[r.status].label,
+          SCAN_STATUS[r.status].label,
           r.signalAt && clock(r.signalAt),
           r.entry?.toFixed(2),
           r.stop?.toFixed(2),
@@ -471,7 +458,98 @@ export default function IntradayScanner() {
   }, [board.data, shownKey, intraday.data, daily.data]);
   const offBoard = stage ? shownKey.split(",").filter((s) => s && !stage.stocks.some((x) => x.sym === s)) : [];
   const openSmart = useOpenChart();
-  const smartOpen = new URLSearchParams(useLocation().search).has("chart");
+  const [params, setParams] = useSearchParams();
+  const smartOpen = params.has("chart");
+  const asBoard = params.get("view") === "board";
+  const [tab, setTab] = useState("smart");
+
+  const summary = [
+    {
+      label: days.length === 1 ? formatDateIST(days[0]) : `${days.length} sessions`,
+      value: `${signals.length} signal${signals.length === 1 ? "" : "s"}`,
+      hint: `${rows.length} on the watchlist`,
+    },
+    { label: "Won after charges", value: paid.length ? `${won} of ${paid.length}` : num(null) },
+    { label: "Net result", value: paid.length ? rupees(net) : num(null), tone: toneOf(net), hint: "₹10,000 in each signal" },
+    {
+      label: "Average move",
+      value: signals.length ? pct(signals.reduce((a, r) => a + (r.resultPct ?? 0), 0) / signals.length) : num(null),
+      hint: up ? "Before charges" : "Fall counts as a gain, before charges",
+    },
+  ];
+  const ai = listedSymbols.length ? (
+    <AiScan
+      key={`${scanner}${mode}${spanFrom}${spanTo}`}
+      symbols={listedSymbols}
+      scope={`Only the ${listedSymbols.length} stocks this scan found, on daily candles and company figures`}
+      onResult={setFound}
+    />
+  ) : null;
+  const smart = withBoard && shown.length ? (
+    <section aria-label="Smart money chart of the filtered stocks" className="space-y-2">
+      <h2 className="text-headline">
+        Smart money <span className="text-muted-foreground">only the stocks this scan lists</span>
+      </h2>
+      {stage && offBoard.length ? <p className="text-body-sm text-muted-foreground">Not on the smart-money board: {offBoard.join(", ")}.</p> : null}
+      {stage?.stocks.length ? (
+        <div className="ml screen">
+          <SmartStage d={stage} open={openSmart} paused={smartOpen} />
+        </div>
+      ) : (
+        <LabState label="Smart money" error={board.error} loading={board.isPending} onRetry={() => void board.refetch()} />
+      )}
+    </section>
+  ) : null;
+  const ownList = (
+    <>
+      <Label htmlFor={`${uid}-list`}>NSE symbols, separated by spaces, commas or new lines</Label>
+      <Textarea
+        id={`${uid}-list`}
+        rows={3}
+        value={pasted}
+        onChange={(e) => setPasted(e.target.value)}
+        placeholder="RELIANCE, TCS, INFY"
+      />
+      <p className="text-body-sm text-muted-foreground">
+        These are followed even when their opening does not meet the first condition. Clear the box to scan every
+        F&amp;O stock.
+      </p>
+      {unknown.length ? (
+        <p className="text-body-sm text-warning" role="status">
+          Not in the F&amp;O list, ignored: {unknown.join(", ")}
+        </p>
+      ) : null}
+    </>
+  );
+  const rules = (
+    <>
+      {up ? (
+        <>
+          <p>
+            Watch: the 09:15 to 09:30 candle closes above {level.toUpperCase()} and the stock is up on the day.
+            Signal: a later 15-minute candle closes above R2 and the VWAP, from 09:45 until 15:00. Stop: the low of
+            that candle. Target: R3. Stop and target are followed on 5-minute candles.
+          </p>
+          <p>
+            Checks: its sector is up 1% or more and not behind NIFTY; the price is above its 20-day average; no 10-day
+            high lies between the price and R3. When none fails, half is booked at R3 and the rest trails the
+            15-minute lows.
+          </p>
+        </>
+      ) : (
+        <p>
+          Watch: the first hour closes above the previous close with an upper wick more than twice the rest of its
+          range, and the stock then turns down on the day. Signal: a later 1-hour candle closes below S1 and the VWAP,
+          at 11:15, 12:15, 13:15 or 14:15. S2 and S3 are the goals, followed on 5-minute candles; there is no stop,
+          and the result runs to 15:15.
+        </p>
+      )}
+      <p>
+        Levels are floor pivots of the previous session. A stop and a target inside one candle count as the stop. Net
+        results use whole shares for ₹10,000 and discount-broker intraday charges.
+      </p>
+    </>
+  );
 
   return (
     <div className="space-y-3 pb-4">
@@ -485,20 +563,42 @@ export default function IntradayScanner() {
           )
         }
         actions={
-          <Segmented<Scanner>
-            ariaLabel="Scanner"
-            value={scanner}
-            onChange={setScanner}
-            options={[
-              { value: "r1r3", label: "R1 to R3 breakout" },
-              { value: "fire", label: "Fire and Forget" },
-            ]}
-            size="md"
-          />
+          <>
+            <Segmented
+              ariaLabel="View"
+              value={asBoard ? "board" : "table"}
+              onChange={(v) =>
+                setParams(
+                  (now) => {
+                    const next = new URLSearchParams(now);
+                    if (v === "board") next.set("view", v);
+                    else next.delete("view");
+                    return next;
+                  },
+                  { replace: true },
+                )
+              }
+              options={[
+                { value: "table", label: "Table" },
+                { value: "board", label: "Board" },
+              ]}
+              size="md"
+            />
+            <Segmented<Scanner>
+              ariaLabel="Scanner"
+              value={scanner}
+              onChange={setScanner}
+              options={[
+                { value: "r1r3", label: "R1 to R3 breakout" },
+                { value: "fire", label: "Fire and Forget" },
+              ]}
+              size="md"
+            />
+          </>
         }
       />
 
-      <div className={cn(PANEL, "flex flex-wrap items-end gap-3 p-3")}>
+      <div className={cn("flex flex-wrap items-end gap-3", !asBoard && cn(PANEL, "p-3"))}>
         <div className="space-y-1">
           <p className="text-label text-muted-foreground">Session</p>
           <Segmented
@@ -619,53 +719,28 @@ export default function IntradayScanner() {
 
       {span && days.length > 0 && !loading ? (
         <>
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Stat
-              label={days.length === 1 ? formatDateIST(days[0]) : `${days.length} sessions`}
-              value={`${signals.length} signal${signals.length === 1 ? "" : "s"}`}
-              hint={`${rows.length} on the watchlist`}
-            />
-            <Stat label="Won after charges" value={paid.length ? `${won} of ${paid.length}` : num(null)} />
-            <Stat
-              label="Net result"
-              value={paid.length ? rupees(net) : num(null)}
-              tone={toneOf(net)}
-              hint="₹10,000 in each signal"
-            />
-            <Stat
-              label="Average move"
-              value={
-                signals.length ? pct(signals.reduce((a, r) => a + (r.resultPct ?? 0), 0) / signals.length) : num(null)
-              }
-              hint={up ? "Before charges" : "Fall counts as a gain, before charges"}
-            />
-          </dl>
+          {asBoard ? (
+            <dl className="flex flex-wrap gap-x-8 gap-y-2">
+              {summary.map((x) => (
+                <div key={x.label}>
+                  <dt className="text-body-sm text-muted-foreground">{x.label}</dt>
+                  <dd className={cn("text-title", x.tone)}>{x.value}</dd>
+                  {x.hint ? <dd className="text-body-sm text-muted-foreground">{x.hint}</dd> : null}
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {summary.map((x) => (
+                <Stat key={x.label} {...x} />
+              ))}
+            </dl>
+          )}
           {(mode === "backtest" || saved) && !sample && !mixed && signals.length ? (
             <SignalBacktest key={`${scanner}${mode}${spanFrom}${spanTo}`} rows={signals} candles={saved ? undefined : byDay} name={`${scanner}_${spanFrom}_${spanTo}`} />
           ) : null}
-          {listedSymbols.length ? (
-            <AiScan
-              key={`${scanner}${mode}${spanFrom}${spanTo}`}
-              symbols={listedSymbols}
-              scope={`Only the ${listedSymbols.length} stocks this scan found, on daily candles and company figures`}
-              onResult={setFound}
-            />
-          ) : null}
-          {withBoard && shown.length ? (
-            <section aria-label="Smart money chart of the filtered stocks" className="space-y-2">
-              <h2 className="text-headline">
-                Smart money <span className="text-muted-foreground">only the stocks this scan lists</span>
-              </h2>
-              {stage && offBoard.length ? <p className="text-body-sm text-muted-foreground">Not on the smart-money board: {offBoard.join(", ")}.</p> : null}
-              {stage?.stocks.length ? (
-                <div className="ml screen">
-                  <SmartStage d={stage} open={openSmart} paused={smartOpen} />
-                </div>
-              ) : (
-                <LabState label="Smart money" error={board.error} loading={board.isPending} onRetry={() => void board.refetch()} />
-              )}
-            </section>
-          ) : null}
+          {asBoard ? null : ai}
+          {asBoard ? null : smart}
           <section className={PANEL} aria-label="Scan results">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <div className="flex gap-1.5">
@@ -675,8 +750,9 @@ export default function IntradayScanner() {
                 <Chip selected={filter === "signals"} meta={signals.length} onClick={() => setFilter("signals")}>
                   Signals
                 </Chip>
+                {asBoard && found ? <span className="self-center text-body-sm">Only stocks from the AI scan</span> : null}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {live ? <span className="text-body-sm text-muted-foreground">Refreshes every 5 minutes</span> : null}
                 <Button
                   size="sm"
@@ -696,7 +772,7 @@ export default function IntradayScanner() {
                 {shown.length ? (
                   <PublishButton
                     title={`NK F&O Screener, ${up ? "R1 to R3 breakout" : "Fire and Forget"}`}
-                    text={shown.slice(0, 20).map((r) => `${r.symbol}: ${STATUS[r.status].label}${r.entry === null ? "" : `, entry ${num(r.entry)}`}, last ${num(r.last)}`).join("\n") + (shown.length > 20 ? `\nand ${shown.length - 20} more` : "")}
+                    text={shown.slice(0, 20).map((r) => `${r.symbol}: ${SCAN_STATUS[r.status].label}${r.entry === null ? "" : `, entry ${num(r.entry)}`}, last ${num(r.last)}`).join("\n") + (shown.length > 20 ? `\nand ${shown.length - 20} more` : "")}
                   />
                 ) : null}
               </div>
@@ -709,6 +785,13 @@ export default function IntradayScanner() {
                   ? "No signal yet: the listed stocks have not met the entry rule."
                   : "No stock met the first condition."}
               </p>
+            ) : asBoard && days.length === 1 ? (
+              <SignalBoard
+                rows={shown.slice(0, limit)}
+                barsOf={(r) => byDay.get(r.day)?.get(r.symbol) ?? []}
+                onChart={setChart}
+                onReview={setReview}
+              />
             ) : (
               <Table>
                 <TableHeader>
@@ -755,7 +838,7 @@ export default function IntradayScanner() {
                         ) : null}
                       </TableCell>
                       <TableCell className="px-3 py-2">
-                        <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>
+                        <Badge variant={SCAN_STATUS[r.status].variant}>{SCAN_STATUS[r.status].label}</Badge>
                       </TableCell>
                       <TableCell className="px-3 py-2">{r.signalAt === null ? num(null) : clock(r.signalAt)}</TableCell>
                       <TableCell className="px-3 py-2 text-right">{num(r.entry)}</TableCell>
@@ -809,60 +892,52 @@ export default function IntradayScanner() {
         </>
       ) : null}
 
-      <SentAlerts types={NK_ALERTS} />
-      {saved ? null : (
-        <Disclosure section="intraday-list" summary="Scan my own list" bodyClassName={cn(PANEL, "space-y-1.5 p-4")}>
-          <Label htmlFor={`${uid}-list`}>NSE symbols, separated by spaces, commas or new lines</Label>
-          <Textarea
-            id={`${uid}-list`}
-            rows={3}
-            value={pasted}
-            onChange={(e) => setPasted(e.target.value)}
-            placeholder="RELIANCE, TCS, INFY"
-          />
-          <p className="text-body-sm text-muted-foreground">
-            These are followed even when their opening does not meet the first condition. Clear the box to scan every
-            F&amp;O stock.
-          </p>
-          {unknown.length ? (
-            <p className="text-body-sm text-warning" role="status">
-              Not in the F&amp;O list, ignored: {unknown.join(", ")}
-            </p>
+      {asBoard ? (
+        <Tabs value={tab === "smart" && !withBoard ? "ai" : tab} onValueChange={setTab}>
+          <div className="overflow-x-auto">
+            <TabsList variant="underline">
+              {withBoard ? <TabsTrigger value="smart">Smart money</TabsTrigger> : null}
+              <TabsTrigger value="ai">Scan using AI</TabsTrigger>
+              <TabsTrigger value="alerts">Alerts</TabsTrigger>
+              <TabsTrigger value="rules">Own list and rules</TabsTrigger>
+            </TabsList>
+          </div>
+          {withBoard ? (
+            <TabsContent value="smart">
+              {smart ?? <p className="text-body text-muted-foreground">Drawn once the scan has found stocks.</p>}
+            </TabsContent>
           ) : null}
-        </Disclosure>
+          {/* Kept while hidden: its answer goes on filtering the stocks above. */}
+          <TabsContent value="ai" forceMount className="data-[state=inactive]:hidden">
+            {ai ?? <p className="text-body text-muted-foreground">The AI sorts the stocks a scan has found. There are none yet.</p>}
+          </TabsContent>
+          <TabsContent value="alerts" className="flex flex-col gap-3">
+            <AlertsPanel level={level} require={require} />
+            <SentAlerts types={NK_ALERTS} />
+          </TabsContent>
+          <TabsContent value="rules" className="flex max-w-prose flex-col gap-6">
+            {saved ? null : <div className="flex flex-col gap-2">{ownList}</div>}
+            <div className="flex flex-col gap-2 text-body">{rules}</div>
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <>
+          <SentAlerts types={NK_ALERTS} />
+          {saved ? null : (
+            <Disclosure section="intraday-list" summary="Scan my own list" bodyClassName={cn(PANEL, "space-y-1.5 p-4")}>
+              {ownList}
+            </Disclosure>
+          )}
+          <Disclosure
+            section="intraday-rules"
+            summary="The rules"
+            bodyClassName={cn(PANEL, "space-y-1.5 p-4 text-body-sm text-muted-foreground")}
+          >
+            {rules}
+          </Disclosure>
+          <AlertsPanel level={level} require={require} />
+        </>
       )}
-      <Disclosure
-        section="intraday-rules"
-        summary="The rules"
-        bodyClassName={cn(PANEL, "space-y-1.5 p-4 text-body-sm text-muted-foreground")}
-      >
-        {up ? (
-          <>
-            <p>
-              Watch: the 09:15 to 09:30 candle closes above {level.toUpperCase()} and the stock is up on the day.
-              Signal: a later 15-minute candle closes above R2 and the VWAP, from 09:45 until 15:00. Stop: the low of
-              that candle. Target: R3. Stop and target are followed on 5-minute candles.
-            </p>
-            <p>
-              Checks: its sector is up 1% or more and not behind NIFTY; the price is above its 20-day average; no 10-day
-              high lies between the price and R3. When none fails, half is booked at R3 and the rest trails the
-              15-minute lows.
-            </p>
-          </>
-        ) : (
-          <p>
-            Watch: the first hour closes above the previous close with an upper wick more than twice the rest of its
-            range, and the stock then turns down on the day. Signal: a later 1-hour candle closes below S1 and the VWAP,
-            at 11:15, 12:15, 13:15 or 14:15. S2 and S3 are the goals, followed on 5-minute candles; there is no stop,
-            and the result runs to 15:15.
-          </p>
-        )}
-        <p>
-          Levels are floor pivots of the previous session. A stop and a target inside one candle count as the stop. Net
-          results use whole shares for ₹10,000 and discount-broker intraday charges.
-        </p>
-      </Disclosure>
-      <AlertsPanel level={level} require={require} />
       <Disclaimer />
       <AiReviewDialog symbol={review} onClose={() => setReview(null)} />
       <ChartPopup board={board.data} />

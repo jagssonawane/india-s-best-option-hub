@@ -3,6 +3,7 @@
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
 - NK F&O Screener: its option paper trades moved to Paper trading (own tab, open positions, closed trades), Positions (Paper) and the Journal (Paper), each with its strategy's name and a price read once a minute. They are no longer on the screener's own page.
+- NK F&O Screener: a second view, "Board" (switch at the top right, or `?view=board`): open signals first, then waiting and finished stocks, and beside them the chosen stock's day with its levels, numbers and the reason for each check. Smart money, the AI scan, alerts and rules are tabs below. "Table" stays the default.
 - NK F&O Screener: R1 to R3 lists the stocks whose first 15 minutes closed above R1 (it was R2). A signal still needs a later 15-minute close above R2.
 - Fixed: those trades trailed their stop from the first small gain and could sell at a loss as "Trailing stop". The 5% stop now stays until the trailing one locks in a profit.
 - Strike page: a candle chart of the option's own price from Zerodha (1m, 5m, 15m, 1h, 1D, with volume). It is read when you open a strike, change the candle size or press Refresh, never by a timer. In the option chain: right-click a strike, or "Chart" in its side panel.
