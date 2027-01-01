@@ -4,10 +4,18 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeHub } from "./hub.mjs";
+import { visible } from "./shared/alertView.mjs";
 import { createEngine, BROWSER_IDLE_MS } from "./engine.mjs";
 import { contractQuote, marketFromChain } from "./market.mjs";
 import { handleEngineRoute } from "./routes.mjs";
 import { createEngineStore, createTriggerLog } from "./store.mjs";
+
+/** A message as its reader sees it: without tags and with ordinary spaces. */
+const seen = (body) => {
+  const out = { ...body };
+  for (const k of ["text", "caption"]) if (out.parse_mode === "HTML" && typeof out[k] === "string") out[k] = visible(out[k]).replaceAll("\u00a0", " ");
+  return out;
+};
 
 const OPEN = Date.parse("2026-12-17T05:00:00Z"); // Thursday 10:30 IST
 const TOKEN = "123456789:AAH-very_secret_token_value_0123456789xyz";
@@ -26,7 +34,7 @@ function setup({ holidays = [] } = {}) {
   const ce = { v: 100 };
   const sent = [];
   const fetchImpl = vi.fn(async (url, init) => {
-    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    sent.push({ url: String(url), body: seen(JSON.parse(init.body)) });
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   });
   const store = createEngineStore(join(dir, "engine"));
@@ -72,7 +80,7 @@ describe("Telegram bots", () => {
     const post = (body) => handleEngineRoute(engine, { method: "POST", route: "telegram/publish", params: new URLSearchParams(), body });
     expect((await post({ bot: second, title: "EURUSD", text: "Buy" })).body.data.ok).toBe(true);
     expect((await post({ bot: second, title: "EURUSD", text: "Buy" })).body.data.ok).toBe(false);
-    expect(sent.map((s) => [s.url.includes(SECOND), s.body.chat_id, s.body.text])).toEqual([[true, "-1005", "EURUSD\nBuy"]]);
+    expect(sent.map((s) => [s.url.includes(SECOND), s.body.chat_id, s.body.text])).toEqual([[true, "-1005", "EURUSD\n\nBuy"]]);
     expect((await post({ bot: "nope", title: "x", text: "y" })).status).toBe(400);
     expect((await post({ bot: "", title: "x", text: "" })).status).toBe(400);
   });
@@ -98,7 +106,7 @@ describe("ICT/SMC buy alerts", () => {
     x.clock.t += 6 * 60_000;
     await engine.ictTick();
     expect(x.sent).toHaveLength(1);
-    expect(x.sent[0].body.text).toContain("EURUSD: Order block\nBuy 1.10000, stop 1.09000, target 1.12000");
+    expect(x.sent[0].body.text).toContain("EURUSD Buy 1.10000\nStop 1.09000 (−0.9%)\nTarget 1.12000 (+1.8%)\nOrder block");
     expect(x.sent[0].body.text).not.toContain("GBPUSD");
     answer = { busy: true };
     x.clock.t += 6 * 60_000;
@@ -121,7 +129,7 @@ describe("forex playbook", () => {
     await engine.playbookTick(); // the same candle again, now that the copy is done
     expect(x.sent).toHaveLength(1);
     const { text } = x.sent[0].body;
-    for (const part of ["EURUSD buy, Unicorn", "Buy limit 1.10000, cancel at", "Stop 1.09900 (10 pips)", "Half out at 1.10100, the rest at 1.10300 (3R)", "Medium signal: 1H up, 4H down. 0.01 lots risk $1.00", "35 past trades, 37.1% won, average +0.27R", "Stand aside: US news at"]) expect(text).toContain(part);
+    for (const part of ["EURUSD buy, Unicorn", "Buy limit 1.10000", "cancel at", "Stop 1.09900 (10 pips)", "Half out 1.10100 · Rest out 1.10300 (3R)", "Strength Medium · Trend 1H up, 4H down", "Risk $1.00 at 0.01 lots", "35 past trades, 37.1% won, average +0.27R", "Stand aside: US news at"]) expect(text).toContain(part);
     expect((await engine.playbookTick()).ran).toBe(false); // one look per candle
     x.clock.t += 5 * 60_000;
     await engine.playbookTick();
@@ -279,7 +287,7 @@ describe("engine routes", () => {
   });
 });
 
-const titles = (sent) => sent.map((s) => s.body.text.split(" (")[0]);
+const titles = (sent) => sent.map((s) => s.body.text.split(/ · |\n/)[0]);
 
 describe("scanner alerts", () => {
   const DAY = "2026-12-17";
@@ -300,6 +308,18 @@ describe("scanner alerts", () => {
     return { ...x, engine, getCandles, five };
   }
 
+  it("sends the alert without formatting when Telegram refuses the formatted one", async () => {
+    const bodies = [];
+    const fetchImpl = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      return body.parse_mode ? new Response(JSON.stringify({ ok: false, description: "Bad Request: can't parse entities" }), { status: 400 }) : new Response(JSON.stringify({ ok: true }));
+    };
+    const { engine } = scanSetup({ fetchImpl });
+    expect((await engine.testTelegram()).ok).toBe(true);
+    expect(bodies.map((b) => [b.parse_mode, b.text.split(" · ")[0]])).toEqual([["HTML", "<b>Option Hub test</b>"], [undefined, "Option Hub test"]]);
+  });
+
   it("is off until switched on, then sends each signal once, also after a restart", async () => {
     const { engine, sent, clock, getCandles, make } = scanSetup();
     expect((await engine.scanTick()).ran).toBe(false);
@@ -307,7 +327,7 @@ describe("scanner alerts", () => {
     engine.setScanners(BODY);
     expect((await engine.scanTick()).ran).toBe(true);
     expect(titles(sent)).toEqual(["R1 to R3 breakout: the 09:30 list", "R1 to R3 breakout: 1 new signal"]);
-    expect(sent[1].body.text).toContain("AAA 124.00 at 09:45");
+    expect(sent[1].body.text).toContain("AAA Buy 124.00 at 09:45");
     expect(await engine.scanTick()).toMatchObject({ ran: false, reason: "waiting" }); // same candle
     clock.t += 300_000;
     await engine.scanTick();
@@ -345,7 +365,7 @@ describe("scanner alerts", () => {
     let refuse = false;
     const fetchImpl = async (url, init) => {
       const method = String(url).split("/").at(-1);
-      calls.push({ method, body: method === "sendMessage" ? JSON.parse(init.body) : Object.fromEntries(init.body) });
+      calls.push({ method, body: seen(method === "sendMessage" ? JSON.parse(init.body) : Object.fromEntries(init.body)) });
       return refuse && method !== "sendMessage" ? { ok: false, status: 400, json: async () => ({ ok: false, description: "PHOTO_INVALID" }) } : { ok: true, status: 200, json: async () => ({ ok: true }) };
     };
     const drawCharts = vi.fn(async (charts) => charts.map(() => new Uint8Array([1])));
@@ -365,7 +385,7 @@ describe("scanner alerts", () => {
     x.engine.setHub({ pictures: true });
     await x.engine.scanTick();
     expect(calls.map((y) => y.method)).toEqual(["sendPhoto", "sendPhoto"]); // the list and the signal
-    expect(signal()[0].body.caption).toContain("AAA 124.00 at 09:45");
+    expect(signal()[0].body.caption).toContain("AAA Buy 124.00 at 09:45");
     const [listed] = drawCharts.mock.calls[0][0];
     expect(listed).toMatchObject({ symbol: "AAA", detail: expect.stringContaining("AAA 124.00") });
     const [chart] = drawCharts.mock.calls[1][0];
@@ -374,7 +394,7 @@ describe("scanner alerts", () => {
     x.five.push(c(t0 + 1800, 141, 125, 141));
     x.clock.t += 300_000;
     await x.engine.scanTick();
-    expect(calls.find((y) => y.body.caption?.includes("R3 reached: AAA"))?.method).toBe("sendPhoto");
+    expect(calls.find((y) => y.body.caption?.includes("AAA R3 reached"))?.method).toBe("sendPhoto");
 
     const L = { r2: 120, r3: 140, s1: 90, s2: 85, s3: 80 };
     const waiting = { symbol: "BBB", scanner: "fire", levels: L, signalAt: null, partialAt: null, endedAt: null, exit: null, entry: null, stop: null };
@@ -430,7 +450,7 @@ describe("scanner alerts", () => {
     five.push(c(t0 + 1800, 141, 125, 141));
     clock.t += 300_000;
     await engine.scanTick();
-    expect(sent.at(-2).body.text).toContain("R3 reached: AAA 140.00, +12.9% since the signal at 124.00");
+    expect(sent.at(-2).body.text).toContain("AAA R3 reached\nPrice 140.00 · Signal 124.00\nMove since +12.9%");
     expect(sent.at(-1).body.text).toMatch(/^R1 to R3 breakout: update 09:50[^]*1 running, 0 watching[^]*AAA 141.00/);
     for (let i = 7; i < 72; i++) five.push(c(t0 + i * 300, 141));
     clock.t = (t0 + 361 * 60) * 1000; // 15:16
@@ -550,7 +570,7 @@ describe("scanner alerts", () => {
     engine.setScanners(BODY);
     await engine.scanTick();
     expect(sent.find((s) => s.body.text.includes("new signal")).body.text).toContain("125 CE");
-    expect(sent.at(-1).body.text).toContain("AAA 125 CE above its R1 6.00, last 6.50");
+    expect(sent.at(-1).body.text).toContain("AAA 125 CE above its R1\nLast 6.50 · R1 6.00");
     five.push(c(t0 + 1800, 125));
     clock.t += 300_000;
     await engine.scanTick();

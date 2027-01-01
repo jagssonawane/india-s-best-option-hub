@@ -34,7 +34,8 @@ import { createOptionTrades } from "./optionTrades.mjs";
 import { createPerformance } from "./performance.mjs";
 import { evaluateStockAlerts, validateStockAlerts } from "./stockAlerts.mjs";
 import { chartOf, ideaChart, drawCharts as drawWithBrowser } from "./chartPicture.mjs";
-import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventText, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
+import { telegramHtml, visible } from "./shared/alertView.mjs";
+import { ALBUM_MAX, CAPTION_MAX, createNotifyGate, eventTime, maskChat, parseChats, sendTelegram, sendTelegramPhotos, sendWebhook, validateTelegram, validateWebhookUrl } from "./notify.mjs";
 
 export const DEFAULT_INTERVAL_MS = 30_000;
 /** The same list as LIVE_SOURCES in src/lib/preferences.ts. */
@@ -291,17 +292,20 @@ export function createEngine({
   /** The chats a message goes to: those switched on, of one bot or ("") of every bot. */
   const targets = (bot) => botList().filter((b) => !bot || b.id === bot).flatMap((b) => b.chats.filter((c) => c.on).map((c) => ({ token: b.token, chatId: c.id })));
 
-  /** One text to every chat that is switched on, under `photos` when there are any. A chat that gets no photo gets the text. */
-  async function toTelegram(text, bot = "", photos = []) {
+  /** One alert to every chat that is switched on, under `photos` when there are any. A chat that gets no photo gets the text. */
+  async function toTelegram(event, bot = "", photos = []) {
+    const text = telegramHtml(event, event.ts ? eventTime(event.ts) : "");
     const results = await Promise.all(
       targets(bot).map(async (t) => {
         if (photos.length) {
-          const fits = text.length <= CAPTION_MAX;
-          const out = await sendTelegramPhotos({ ...t, photos, caption: fits ? text : "" }, fetchImpl);
+          const fits = visible(text).length <= CAPTION_MAX;
+          const out = await sendTelegramPhotos({ ...t, photos, caption: fits ? text : "", html: true }, fetchImpl);
           if (!out.ok) runtime.pictureError = out.error; // cleared when the next pictures are drawn
           if (out.ok && fits) return out;
         }
-        return sendTelegram({ ...t, text }, fetchImpl);
+        const out = await sendTelegram({ ...t, text, html: true }, fetchImpl);
+        // An alert must not be lost over its looks.
+        return !out.ok && /parse entities/.test(out.error) ? sendTelegram({ ...t, text: visible(text) }, fetchImpl) : out;
       }),
     );
     return results.find((r) => !r.ok) ?? { ok: results.length > 0, ...(results.length ? {} : { error: "Every chat is switched off." }) };
@@ -353,7 +357,7 @@ export function createEngine({
     if (!botList().some((b) => !bot || b.id === bot)) return { ok: false, error: "Save a bot token and chat id first." };
     const t = now();
     const event = { ts: t, title: "Option Hub test", message: "Background alerts are connected. Alerts will arrive here while the app is closed.", kind: "test" };
-    const out = await toTelegram(eventText(event, true), bot);
+    const out = await toTelegram(event, bot);
     await log.append({ id: `test:${t}`, kind: "test", ruleId: "test", symbol: "", ts: t, title: event.title, message: event.message, tone: "info", delivery: { telegram: out.ok ? "sent" : "failed" }, error: out.ok ? undefined : out.error }).catch(() => undefined);
     return out;
   }
@@ -367,7 +371,7 @@ export function createEngine({
     const t = now();
     // The same text twice within a minute is a double click.
     if (gate.admit(`publish:${t}`, `publish:${bot}:${title}:${text}`, t) !== "ok") return { ok: false, error: "This was just sent, or too many messages went out. Wait a minute." };
-    const out = await toTelegram(`${title}\n${text}`, bot);
+    const out = await toTelegram({ title, message: text }, bot);
     await log.append({ id: `publish:${t}`, kind: "publish", ruleId: "publish", symbol: "", ts: t, title, message: text, tone: "info", delivery: { telegram: out.ok ? "sent" : "failed" }, error: out.ok ? undefined : out.error }).catch(() => undefined);
     return out;
   }
@@ -391,9 +395,8 @@ export function createEngine({
         if (wantTelegram) delivery.telegram = verdict;
         if (wantWebhook) delivery.webhook = verdict;
       } else {
-        const text = eventText(event);
         const [tg, wh] = await Promise.all([
-          wantTelegram ? pictures().then((photos) => toTelegram(text, pref.bot, photos)) : null,
+          wantTelegram ? pictures().then((photos) => toTelegram(event, pref.bot, photos)) : null,
           wantWebhook ? sendWebhook(s.webhookUrl, event, fetchImpl) : null,
         ]);
         if (tg) delivery.telegram = tg.ok ? "sent" : "failed";

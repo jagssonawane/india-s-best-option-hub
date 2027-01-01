@@ -62,9 +62,12 @@ export function validateWebhookUrl(raw) {
 
 const isDiscord = (url) => /^https:\/\/(?:[a-z]+\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(url);
 
+/** IST time of an event, "12:02". */
+export const eventTime = (ts) => new Date(ts).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+
 /** Plain text of an event, as the browser's webhook "text" field. A list gets its title on its own line. */
 export function eventText(e, test = false) {
-  const t = new Date(e.ts).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+  const t = eventTime(e.ts);
   if (e.type?.startsWith("scan_")) return `${e.title} (${t} IST)\n${e.message}`;
   return `${test ? "[TEST] " : ""}${e.title}: ${e.message} (${t} IST)`;
 }
@@ -80,17 +83,17 @@ async function timed(fetchImpl, url, init, timeoutMs = SEND_TIMEOUT_MS) {
 }
 
 /**
- * Send one Telegram message. Resolves { ok: true } or { ok: false, error } and never throws; the
+ * Send one Telegram message; `html` says that `text` is telegramHtml(), already short enough. Resolves { ok: true } or { ok: false, error } and never throws; the
  * token never appears in the result (Telegram's own error text is passed through `redact`).
  */
-export const sendTelegram = ({ token, chatId, text }, fetchImpl = globalThis.fetch) =>
+export const sendTelegram = ({ token, chatId, text, html = false }, fetchImpl = globalThis.fetch) =>
   callTelegram({ token, chatId }, "sendMessage", () => ({
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: String(chatId).trim(), text: String(text).slice(0, 4000), disable_web_page_preview: true }),
+    body: JSON.stringify({ chat_id: String(chatId).trim(), text: html ? text : String(text).slice(0, 4000), ...(html ? { parse_mode: "HTML" } : {}), disable_web_page_preview: true }),
   }), SEND_TIMEOUT_MS, fetchImpl);
 
 /** Send 1 to 10 JPEGs as one message, with `caption` (≤ 1024 letters) under it. Same result as sendTelegram. */
-export const sendTelegramPhotos = ({ token, chatId, photos, caption = "" }, fetchImpl = globalThis.fetch) =>
+export const sendTelegramPhotos = ({ token, chatId, photos, caption = "", html = false }, fetchImpl = globalThis.fetch) =>
   callTelegram({ token, chatId }, photos.length > 1 ? "sendMediaGroup" : "sendPhoto", () => {
     const form = new FormData();
     form.set("chat_id", String(chatId).trim());
@@ -98,10 +101,11 @@ export const sendTelegramPhotos = ({ token, chatId, photos, caption = "" }, fetc
     if (photos.length === 1) {
       form.set("photo", file(photos[0]), "chart.jpg");
       if (caption) form.set("caption", caption);
+      if (caption && html) form.set("parse_mode", "HTML");
     } else {
       photos.forEach((p, i) => form.set(`p${i}`, file(p), `chart${i}.jpg`));
       // A caption on the first picture only is shown under the whole album.
-      form.set("media", JSON.stringify(photos.map((_, i) => ({ type: "photo", media: `attach://p${i}`, ...(i === 0 && caption ? { caption } : {}) }))));
+      form.set("media", JSON.stringify(photos.map((_, i) => ({ type: "photo", media: `attach://p${i}`, ...(i === 0 && caption ? { caption, ...(html ? { parse_mode: "HTML" } : {}) } : {}) }))));
     }
     return { body: form };
   }, PHOTO_TIMEOUT_MS, fetchImpl);

@@ -27,6 +27,7 @@ import {
   type EngineDelivery,
   type EngineLogEntry,
 } from "@/lib/alerts/serverEngine";
+import { AlertBody } from "./AlertBody";
 
 const REFRESH_MS = 60_000;
 
@@ -292,7 +293,7 @@ export function BackgroundEngineCard() {
                           {when(e.ts)}{e.browserOpen === false && e.kind !== "test" ? " · app closed" : ""}
                         </span>
                       </div>
-                      <div className="whitespace-pre-line text-muted-foreground">{e.message}</div>
+                      <AlertBody e={e} />
                       <div className="mt-0.5">
                         <DeliveryChips e={e} />
                       </div>
