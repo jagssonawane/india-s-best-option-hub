@@ -1,6 +1,6 @@
 /** The option paper trades the engine makes for the screener's signals, and what each strategy earned with them. */
 import { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ScrollRegion } from "@/components/ScrollRegion";
@@ -11,26 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchOptionTrades, setOptionTrades, type OptionTrade } from "@/lib/alerts/serverEngine";
-import { whileTrading } from "@/lib/marketData/policy";
-import { calcCharges, formatDateIST, formatTimeIST } from "@/lib/options";
+import { setOptionTrades, type OptionTrade } from "@/lib/alerts/serverEngine";
+import { formatDateIST, formatTimeIST } from "@/lib/options";
+import { STRATEGY_NAME, exitOf, netOf, traded, useOptionTrades, type Traded } from "@/lib/screenerTrades";
 import { cn } from "@/lib/utils";
 import { PANEL, num, pct, rupees, toneOf } from "./format";
 
-export type Traded = Exclude<OptionTrade, { status: "skipped" }>;
-const traded = (t: OptionTrade): t is Traded => t.status !== "skipped";
-const NAMES = { r1r3: "R1 to R3 breakout", fire: "Fire and Forget" } as const;
-const REASON = { stop: ["Stop loss", "bearish"], trail: ["Trailing stop", "info"], level: ["09:30 level broken", "bearish"], expiry: ["Expiry near", "neutral"], screener: ["Signal ended", "info"], time: ["Closed 15:15", "neutral"] } as const;
 const PAGE = 25;
 const cell = "whitespace-nowrap px-3 text-right font-num tabular-nums";
-
-/** Money made after charges, at the exit or, while it runs, at the newest price. Null without a price at its end. */
-export function netOf(t: Traded): number | null {
-  const out = t.status === "open" ? t.last : t.exit;
-  if (out === null) return null;
-  const fill = { type: t.type, qty: t.lot };
-  return (out - t.entry) * t.lot - calcCharges([{ ...fill, side: "BUY", price: t.entry }, { ...fill, side: "SELL", price: out }], { onDate: t.day }).total;
-}
 
 /** What the ended trades of a strategy earned, oldest first for the worst fall. */
 export function record(rows: readonly Traded[]) {
@@ -43,7 +31,7 @@ export function record(rows: readonly Traded[]) {
     fall = Math.min(fall, sum - top);
   }
   const paid = ended.reduce((a, t) => a + t.entry * t.lot, 0);
-  return { n: nets.length, won: nets.filter((n) => n > 0).length, stopped: ended.filter((t) => t.reason === "stop" || t.reason === "level").length, net: sum, fall, onPaid: paid ? (sum / paid) * 100 : null };
+  return { n: nets.length, won: nets.filter((n) => n > 0).length, stopped: ended.filter((t) => exitOf(t)[1] === "bearish").length, net: sum, fall, onPaid: paid ? (sum / paid) * 100 : null };
 }
 
 function State({ t }: { t: OptionTrade }) {
@@ -53,8 +41,7 @@ function State({ t }: { t: OptionTrade }) {
     const careful = t.watch.some(([tone]) => tone === "warning");
     return <Badge variant={careful ? "warning" : "info"}>{careful ? "Open, be careful" : "Open, hold"}</Badge>;
   }
-  if (!t.reason) return <Badge variant="warning">No result</Badge>;
-  const [label, tone] = REASON[t.reason];
+  const [label, tone] = exitOf(t);
   return <Badge variant={tone}>{label}</Badge>;
 }
 
@@ -70,7 +57,7 @@ function Row({ t }: { t: OptionTrade }) {
       <TableCell className="whitespace-nowrap px-3">
         <ChartLink symbol={t.symbol} tf="5m" /> <span className="font-num">{x ? `${x.strike} ${x.type}` : t.type}</span>
         <span className="block text-body-sm text-muted-foreground">
-          {NAMES[t.scanner]}
+          {STRATEGY_NAME[t.scanner]}
           {x ? `, ${formatDateIST(x.expiry)}` : ""}
           {x?.status === "open" && x.now ? ` (${x.now.left} sessions)` : ""}
         </span>
@@ -122,7 +109,7 @@ export function OptionPaper() {
   const [limit, setLimit] = useState(PAGE);
   const [busy, setBusy] = useState(false);
   const client = useQueryClient();
-  const q = useQuery({ queryKey: ["option-trades", days], queryFn: () => fetchOptionTrades(Number(days)), refetchInterval: whileTrading(60_000), retry: false });
+  const q = useOptionTrades(Number(days));
   const d = q.data;
   const all = useMemo(() => (d?.rows ?? []).filter(traded), [d]);
   const toggle = async (on: boolean) => {
@@ -137,7 +124,7 @@ export function OptionPaper() {
     <section className={cn(PANEL, "space-y-3 p-4")} aria-labelledby="option-paper">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="option-paper" className="font-display text-headline">
-          Paper trades in options
+          NK F&amp;O Screener trades
         </h2>
         <div className="flex flex-wrap items-center gap-4">
           {d ? (
@@ -150,9 +137,9 @@ export function OptionPaper() {
         </div>
       </div>
       <p className="max-w-[100ch] text-body-sm text-muted-foreground">
-        Every new signal of the background scan buys one lot, also with this page closed: a call for R1 to R3, a put for Fire and Forget, at the strike nearest to the price and the nearest expiry with more than four sessions left. The stop is {d?.stopPct ?? 5}% under the price paid; once
-        the option is in profit it follows {d?.stopPct ?? 5}% under its best price. It is also sold when a 15-minute candle of the stock closes under the low (call) or over the high (put) of the signal day&apos;s 09:30 candle, and at 15:15 four sessions before the
-        expiry. Until then it is carried to the next day. No real order is placed.
+        Every new signal of the background scan buys one lot, also with this page closed: a call for R1 to R3, a put for Fire and Forget, at the strike nearest to the price and the nearest expiry with more than four sessions left. The stop is {d?.stopPct ?? 5}% under the price paid and stays there
+        until the option is about 7.4% up. From then on it follows {d?.stopPct ?? 5}% under the best price, always above the price paid. It is also sold when a 15-minute candle of the stock closes under the low (call) or over the high (put) of the signal day&apos;s 09:30 candle, and at 15:15 four sessions before the
+        expiry. Until then it is carried to the next day. No real order is placed, and the cash of your paper account is not used.
       </p>
       {noPrices ? (
         <p className="text-body-sm text-warning">
@@ -185,7 +172,7 @@ export function OptionPaper() {
                   const money = (v: number) => (r.n ? <span className={toneOf(v)}>{rupees(v)}</span> : "–");
                   return (
                     <TableRow key={k} className={k === "all" ? "font-semibold" : undefined}>
-                      <TableCell className="whitespace-nowrap px-3">{k === "all" ? "Both" : NAMES[k]}</TableCell>
+                      <TableCell className="whitespace-nowrap px-3">{k === "all" ? "Both" : STRATEGY_NAME[k]}</TableCell>
                       <TableCell className={cell}>{r.n}</TableCell>
                       <TableCell className={cell}>{mine.filter((t) => t.status === "open").length}</TableCell>
                       <TableCell className={cell}>{r.n ? `${r.won} (${num((r.won / r.n) * 100, 0)}%)` : "–"}</TableCell>

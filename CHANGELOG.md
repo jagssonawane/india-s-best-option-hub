@@ -2,6 +2,10 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- NK F&O Screener: its option paper trades moved to Paper trading (own tab, open positions, closed trades), Positions (Paper) and the Journal (Paper), each with its strategy's name and a price read once a minute. They are no longer on the screener's own page.
+- NK F&O Screener: R1 to R3 lists the stocks whose first 15 minutes closed above R1 (it was R2). A signal still needs a later 15-minute close above R2.
+- Fixed: those trades trailed their stop from the first small gain and could sell at a loss as "Trailing stop". The 5% stop now stays until the trailing one locks in a profit.
+- Strike page: a candle chart of the option's own price from Zerodha (1m, 5m, 15m, 1h, 1D, with volume). It is read when you open a strike, change the candle size or press Refresh, never by a timer. In the option chain: right-click a strike, or "Chart" in its side panel.
 - Portfolio: shares without a purchase date show where they can have come from. When the cost is the issue price of the IPO, one button fills in the listing day; rights shares are taken out with their own day and price. A later bonus or split gets its own day. Reading the holdings again also removes undated shares that a bonus has since explained.
 - Fixed: a bonus and a split on one day (Bosch on 23 December 2026, Bajaj Finance in 2016 and 2025) are both counted in the portfolio. Before, such holdings had too few shares. NSE's list is read every evening.
 - Fixed: after a restart, share prices show the last saved copy when NSE is slow, instead of nothing.

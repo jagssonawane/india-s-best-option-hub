@@ -53,6 +53,7 @@ import {
 } from "@/lib/journal";
 import { DASH, formatINR, formatNumberIN, formatPct, istDateString } from "@/lib/options";
 import { loadPaper } from "@/lib/paperTrading";
+import { toFills, useScreenerTrades } from "@/lib/screenerTrades";
 import { cn } from "@/lib/utils";
 
 type View = JournalState["view"];
@@ -130,12 +131,13 @@ export default function Journal() {
   };
   const isSample = view === "sample";
 
+  const screener = useScreenerTrades(view === "paper").all;
   const fills = useMemo(() => {
     if (view === "sample") return sampleFills();
-    if (view === "paper") return fillsFromPaper(loadPaper());
+    if (view === "paper") return [...fillsFromPaper(loadPaper()), ...screener.flatMap(toFills)];
     return journal.fills;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- paperVersion re-reads the paper account
-  }, [view, journal.fills, paperVersion]);
+  }, [view, journal.fills, paperVersion, screener]);
 
   const matched = useMemo(
     () => matchRoundTrips(fills, { assumeExpiredWorthless: journal.assumeExpiredWorthless }),
@@ -169,7 +171,7 @@ export default function Journal() {
     </Badge>
   ) : view === "paper" ? (
     <Badge variant="info">
-      <Wallet aria-hidden="true" /> Paper account · simulated
+      <Wallet aria-hidden="true" /> Paper account and NK F&O Screener · simulated
     </Badge>
   ) : (
     <Badge variant="neutral">

@@ -11,6 +11,7 @@ import { ContractActions, ContractSwitcher, FactsPanel, MarketDepthPanel } from 
 import { EmptyState, Panel, PanelSkeleton, ProvenanceBadge, STAT_GROUP, Stat, type Provenance } from "@/components/contract/ContractUi";
 import { DailyHistory } from "@/components/contract/DailyHistory";
 import { GreeksCharts, IvChart, OiChart, PriceChart, VolumeChart } from "@/components/contract/IntradayCharts";
+import { StrikeCandles } from "@/components/contract/StrikeCandles";
 import { useContractData, type IntradayMode } from "@/components/contract/useContractData";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { classifyBuildup, dteLabel, formatCompactIN, formatDateIST, formatGreek, formatINR, formatNumberIN, formatPct, formatSigned, formatStrike, getExpiries, getMarketParams, greeks, isValidIsoDate, timeToExpiryYears, type Buildup } from "@/lib/options";
@@ -296,6 +297,8 @@ function ContractView({ k, shiftedFrom }: { k: ContractKey; shiftedFrom?: string
           help="Theta: rupees per calendar day per unit. Vega: rupees per one point of IV per unit."
         />
       </section>
+
+      <StrikeCandles k={k} />
 
       {d.intraday.isLoading || loadingQuote ? (
         <div className="grid gap-3 lg:grid-cols-2">

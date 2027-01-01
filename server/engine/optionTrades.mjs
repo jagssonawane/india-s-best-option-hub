@@ -3,7 +3,8 @@
  * for a buy signal and a put for a sell signal, sold at the bid. Rows live in option-trades.json, apart from the browser's paper book.
  *
  *   in    the strike nearest to the stock's price with a real quote, nearest expiry after today
- *   out   the option falls 5% under the price paid or, once in profit, 5% under its best price; or a 15-minute candle of the
+ *   out   the option falls 5% under the price paid; that stop stays until one 5% under the best price locks in a profit
+ *         (2% over the price paid, for the spread and the charges), and only then follows the price up; or a 15-minute candle of the
  *         stock closes back through the signal day's first one (09:15 to 09:30: under its low for a call, over its high for
  *         a put); or 15:15, four sessions before the expiry
  *
@@ -20,6 +21,8 @@ import { computeIVAndGreeks, daysBetween } from "../lib/blackScholes.mjs";
 import { istDateOf } from "./store.mjs";
 
 export const STOP_PCT = 5;
+/** The stop follows the price only from this far over the price paid: a trailing stop must not sell at a loss. */
+const LOCK_PCT = 2;
 /** A wider market would eat a good part of the stop by itself. */
 const MAX_SPREAD_PCT = 2;
 const STRIKES_TRIED = 3;
@@ -38,6 +41,11 @@ const round2 = (x) => Math.round(x * 100) / 100;
 
 const spreadOf = (q) => (q?.bid > 0 && q.ask >= q.bid ? ((q.ask - q.bid) / ((q.ask + q.bid) / 2)) * 100 : null);
 const firstStop = (r) => round2(r.entry * (1 - STOP_PCT / 100));
+/** From the entry and the best price alone, so that a trade bought under an older rule follows this one too. */
+const stopOf = (r) => {
+  const trail = round2(r.best * (1 - STOP_PCT / 100));
+  return trail >= r.entry * (1 + LOCK_PCT / 100) ? trail : firstStop(r);
+};
 
 /** Sessions after `day`, up to and with the expiry. */
 export function sessionsLeft(day, expiry) {
@@ -162,10 +170,16 @@ export function createOptionTrades({ store, getChain, getOptionDay, getQuotes, g
         const clear = spread !== null && spread <= CLEAR_SPREAD_PCT;
         const left = sessionsLeft(today, r.expiry);
         Object.assign(r, { last: round2(mid), lastAt: t, now: { spot: q.spot > 0 ? q.spot : null, left } });
+        r.stop = stopOf(r);
         const reason =
           mid <= r.stop && (clear || minute >= SETTLED) ? (r.stop > firstStop(r) ? "trail" : "stop") : r.broke ? "level" : left <= EXPIRY_SESSIONS && minute >= END ? "expiry" : null;
-        if (reason) return Object.assign(r, { status: "closed", reason, exit: q.bid > 0 ? q.bid : round2(mid), endedAt: t, note: reason === "level" ? r.broke : "", watch: [] });
-        if (clear && mid > r.best) Object.assign(r, { best: round2(mid), stop: Math.max(r.stop, round2(mid * (1 - STOP_PCT / 100))) });
+        if (reason) {
+          const exit = q.bid > 0 ? q.bid : round2(mid);
+          const jumped = reason === "trail" && exit < r.entry ? `The price jumped past the trailing stop at ${r.stop}` : "";
+          return Object.assign(r, { status: "closed", reason, exit, endedAt: t, note: reason === "level" ? r.broke : jumped, watch: [] });
+        }
+        if (clear && mid > r.best) r.best = round2(mid);
+        r.stop = stopOf(r);
         r.watch = watchList(r, { t, spread, banned: !!bans?.includes(r.symbol) });
       });
       error = quotes.some(Boolean) ? null : "No live option prices for the open trades";

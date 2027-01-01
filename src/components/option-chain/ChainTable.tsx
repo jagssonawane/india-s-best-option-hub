@@ -444,11 +444,11 @@ export const ChainTable = forwardRef<HTMLDivElement, ChainTableProps>(function C
               <Bell className="h-3.5 w-3.5" /> Set alert…
             </ContextMenuItem>
             <ContextMenuItem className="gap-2" onSelect={() => onOpenContract(menuRow.strike, focusedSide)}>
-              <FileSearch className="h-3.5 w-3.5" /> Open contract
+              <FileSearch className="h-3.5 w-3.5" /> Open chart and details
               <ContextMenuShortcut>{focusedSide}</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuItem className="gap-2 pl-8 text-muted-foreground" onSelect={() => onOpenContract(menuRow.strike, focusedSide === "CE" ? "PE" : "CE")}>
-              Open the {focusedSide === "CE" ? "PE" : "CE"} contract
+              Open the {focusedSide === "CE" ? "PE" : "CE"} chart
             </ContextMenuItem>
             <ContextMenuItem className="gap-2" onSelect={() => onOIAnalysis(menuRow.strike)}>
               <BarChart3 className="h-3.5 w-3.5" /> View in OI Analysis

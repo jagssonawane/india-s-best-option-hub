@@ -383,7 +383,8 @@ thumb and were not tested.
 - **Option:** a call for R1 to R3, a put for Fire and Forget. Nearest expiry with more than four sessions left; of the three strikes nearest to the price the first that
   traded today with a bid and ask within 2%. None for a stock in the F&O ban.
 - **Price:** in at the ask, out at the bid, net of charges. One lot, by NSE's lot-size file.
-- **Out:** whichever is first of: the middle of bid and ask is 5% under the price paid, or, once it was in profit, 5% under its best price; a
+- **Out:** whichever is first of: the middle of bid and ask is 5% under the price paid, or, once 5% under its best price is at least 2% over the price paid
+  (the option was up about 7.4%), 5% under that best price, so a trailing stop sells at a loss only when the price jumps past it (until 1 January 2027 it trailed from the first gain); a
   15-minute candle of the stock closes under the low (call) or over the high (put) of the signal day's 09:15 to 09:30 candle; 15:15 when four sessions
   or fewer are left to the expiry, before brokers ask for money for the delivery of the shares. Otherwise it is carried to the next day. The end of the
   screener's signal is shown and does not close it. Trades until 30 December 2026 also ended with the signal or at 15:15.

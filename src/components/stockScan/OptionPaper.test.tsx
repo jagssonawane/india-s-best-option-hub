@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { OptionPaper, netOf, record, type Traded } from "./OptionPaper";
+import { netOf, type Traded } from "@/lib/screenerTrades";
+import { OptionPaper, record } from "./OptionPaper";
 
 afterEach(() => vi.unstubAllGlobals());
 const ts = Date.parse("2026-12-30T04:16:00Z");

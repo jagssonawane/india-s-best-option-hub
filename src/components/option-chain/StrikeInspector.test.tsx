@@ -53,7 +53,7 @@ describe("StrikeInspector", () => {
     fireEvent.click(within(put).getByRole("button", { name: "Sell" }));
     expect(p.onTrade).toHaveBeenCalledWith(k, "PE", "SELL");
     const call = screen.getByRole("group", { name: new RegExp(`CE$`) });
-    fireEvent.click(within(call).getByRole("button", { name: /Contract/ }));
+    fireEvent.click(within(call).getByRole("button", { name: /Chart/ }));
     expect(p.onOpenContract).toHaveBeenCalledWith(k, "CE");
     fireEvent.click(within(call).getByRole("button", { name: /Alert/ }));
     expect(p.onAlert).toHaveBeenCalledWith(k, "CE");

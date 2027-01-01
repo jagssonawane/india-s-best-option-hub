@@ -48,6 +48,7 @@ import { useNow } from "@/hooks/useNow";
 import { brokerAsOfLabel } from "@/lib/brokerPortfolio";
 import { formatINR, formatTimeIST, getExpiries, getLotSize, getMarketParams } from "@/lib/options";
 import { PAPER_KEY, loadPaper } from "@/lib/paperTrading";
+import { isFresh, netOf, toTracked, useScreenerTrades } from "@/lib/screenerTrades";
 import {
   applyPositionUpdate,
   clearClosedPositions,
@@ -103,7 +104,13 @@ export default function PositionTracker() {
   const [paperPositions, setPaperPositions] = useState<TrackedPosition[]>(() => paperPositionsAsTracked(loadPaper()?.positions));
   const [paperRealised, setPaperRealised] = useState(0);
   const brokerRows: TrackedPosition[] = broker.tracker.rows;
-  const positions = isBroker ? brokerRows : isPaper ? paperPositions : manualPositions;
+  // The NK F&O Screener's trades come from the engine once a minute, with its price: the one their stop is checked against.
+  const screener = useScreenerTrades(isPaper);
+  const screenerRows = useMemo(() => new Map(screener.open.map((t) => [`screener:${t.id}`, { t, p: toTracked(t) }])), [screener.open]);
+  const positions = useMemo(
+    () => (isBroker ? brokerRows : isPaper ? [...paperPositions, ...[...screenerRows.values()].map((x) => x.p)] : manualPositions),
+    [isBroker, isPaper, brokerRows, paperPositions, screenerRows, manualPositions],
+  );
   const [closed, setClosed] = useState<ClosedPosition[]>(() => getClosedPositions());
 
   // Re-read the paper account when switching to it and whenever another tab saves it.
@@ -182,7 +189,7 @@ export default function PositionTracker() {
     if (isBroker) return;
     let changed = false;
     const next = positions.map((p) => {
-      if (p.cmpManual) return p;
+      if (p.cmpManual || screenerRows.has(p.id)) return p;
       const f = feeds[feedKey(p.symbol, positionExpiryIso(p))];
       if (!isRealFeed(f) || !f.expiryMatch) return p;
       const q = quoteFromChain(f.chain, p.strike, p.type);
@@ -191,7 +198,7 @@ export default function PositionTracker() {
       return applyPositionUpdate(p, { currentPrice: q.ltp });
     });
     if (changed) {
-      if (isPaper) setPaperPositions(next);
+      if (isPaper) setPaperPositions(next.filter((p) => !screenerRows.has(p.id)));
       else persist(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to new feed data only
@@ -217,13 +224,15 @@ export default function PositionTracker() {
       positions.map((p) => {
         const f = feeds[feedKey(p.symbol, positionExpiryIso(p))];
         if (isBroker) return { p, live: live[p.id], quoteSource: "broker" as QuoteSource, quoteAsOf: broker.positions?.asOf };
+        const own = screenerRows.get(p.id)?.t;
+        if (own) return { p, live: live[p.id], quoteSource: isFresh(own) ? "live" : "delayed", quoteAsOf: own.lastAt };
         let source: QuoteSource = "entry";
         if (p.cmpManual) source = "manual";
         else if (isRealFeed(f) && f.expiryMatch && quoteFromChain(f.chain, p.strike, p.type)?.ltp) source = feedSourceToQuote(f.source, f.isLive);
         else if (Math.abs(p.currentPrice - p.entryPrice) > 1e-9) source = "delayed";
         return { p, live: live[p.id], quoteSource: source, quoteAsOf: source === "live" || source === "delayed" ? f?.asOf : undefined };
       }),
-    [positions, feeds, live, isBroker, broker.positions?.asOf],
+    [positions, feeds, live, isBroker, broker.positions?.asOf, screenerRows],
   );
 
   const symbols = useMemo(() => Array.from(new Set(positions.map((p) => p.symbol))), [positions]);
@@ -240,7 +249,8 @@ export default function PositionTracker() {
     const vals = (broker.positions?.data ?? []).map((x) => x.realisedPnl).filter((v): v is number => v !== null);
     return vals.length ? vals.reduce((a, v) => a + v, 0) : NaN;
   }, [broker.positions]);
-  const closedNet = isBroker ? brokerRealised : isPaper ? paperRealised : manualClosedNet;
+  const screenerNet = useMemo(() => screener.all.reduce((a, t) => a + (t.status === "closed" ? (netOf(t) ?? 0) : 0), 0), [screener.all]);
+  const closedNet = isBroker ? brokerRealised : isPaper ? paperRealised + screenerNet : manualClosedNet;
   useEffect(() => {
     if (readOnlyAccount && tab === "closed") setTab("positions");
   }, [readOnlyAccount, tab]);
@@ -404,7 +414,7 @@ export default function PositionTracker() {
         <div role="status" className="flex items-start gap-2 rounded-tile border border-info/30 bg-wash-info px-3 py-2 text-body-sm text-foreground">
           <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden="true" />
           <span>
-            Showing your paper-trading account ({positions.length} open position{positions.length === 1 ? "" : "s"}), including 1Cliq paper fills. These are simulated trades, read-only here; exits, stops and targets live in{" "}
+            Showing your paper-trading account ({positions.length} open position{positions.length === 1 ? "" : "s"}), including 1Cliq paper fills and {screener.open.length} of the NK F&O Screener, marked with their strategy. These are simulated trades, read-only here; exits, stops and targets live in{" "}
             <Link to="/paper-trading" className="font-semibold text-primary-ink underline-offset-4 hover:underline">Paper trading</Link>.
           </span>
         </div>

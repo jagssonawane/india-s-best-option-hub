@@ -5,7 +5,7 @@ export const MAX_SCAN_SYMBOLS = 250;
 export const DEFAULT_SCANNERS = Object.freeze({
   r1r3: false,
   fire: false,
-  level: "r2",
+  level: "r1",
   require: false,
   symbols: [],
   sectors: {},

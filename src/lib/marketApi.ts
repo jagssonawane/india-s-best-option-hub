@@ -159,7 +159,10 @@ export async function fetchBrokerProxy<T>(broker: { brokerId: string; values: Re
     headers: { Accept: "application/json", "x-broker-credentials": encodeCredsHeader(broker.values) },
   });
   markProxyOnline();
-  if (!res.ok) throw new Error(`Broker proxy ${res.status}`);
+  if (!res.ok) {
+    const { reason } = (await res.json().catch(() => ({}))) as { reason?: string };
+    throw new Error(reason || `Broker proxy ${res.status}`);
+  }
   return (await res.json()) as T;
 }
 

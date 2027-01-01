@@ -51,6 +51,8 @@ export interface JournalFill extends ParsedContract {
   settlement?: boolean;
   /** Charges already known for this fill (paper trades), used instead of recomputing. */
   knownCharges?: number;
+  /** Strategy that made the trade, when known. Such a fill is matched with fills of its own strategy only. */
+  strategy?: string;
   /** Raw instrument label from the file, for display. */
   label?: string;
 }

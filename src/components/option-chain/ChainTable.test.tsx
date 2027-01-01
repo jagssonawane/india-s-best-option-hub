@@ -170,15 +170,15 @@ describe("ChainTable", () => {
     expect((farTrade.firstElementChild as HTMLElement).className).toContain("[@media(hover:none)]:opacity-100");
   });
 
-  it("offers Open contract in the strike context menu", async () => {
+  it("offers the chart in the strike context menu", async () => {
     const onOpenContract = vi.fn();
     const { container } = renderTable("oiFocus", vi.fn(), onOpenContract);
     const atm = container.querySelector(`tr[data-strike="${model.atmStrike}"] td`) as HTMLElement;
     fireEvent.contextMenu(atm);
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Open contract/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Open chart and details/ }));
     expect(onOpenContract).toHaveBeenCalledWith(model.atmStrike, "CE");
     fireEvent.contextMenu(atm);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Open the PE contract" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open the PE chart" }));
     expect(onOpenContract).toHaveBeenCalledWith(model.atmStrike, "PE");
   });
 

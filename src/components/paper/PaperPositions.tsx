@@ -8,12 +8,13 @@ import { LineChart, LogOut, ShieldCheck, TrendingUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { dteLabel, formatDateIST, formatINR, formatNumberIN } from "@/lib/options";
+import { dteLabel, formatDateIST, formatINR, formatNumberIN, formatStrike } from "@/lib/options";
 import { EXIT_REASON_LABEL, effectiveStop, type ExitPatch, type PaperPosition, type PaperTrade } from "@/lib/paperTrading";
 import { EditExitsPopover, positionExitState } from "@/components/order-ticket";
 import { cn } from "@/lib/utils";
 import { feedSourceToQuote, signedClass, signedINR } from "@/components/positions/helpers";
 import { EmptyState, SourceBadge, STICKY_CELL } from "@/components/positions/ui";
+import type { ShownPosition, ShownTrade } from "@/lib/screenerTrades";
 import { ContextChips } from "./ContextChips";
 
 export function PaperPositions({
@@ -23,7 +24,8 @@ export function PaperPositions({
   onMoveToCost,
   builderHref,
 }: {
-  positions: PaperPosition[];
+  /** With a strategy: made and sold by the engine, so without actions here. */
+  positions: ShownPosition[];
   /** Strategy Builder link with every open leg on this underlying. */
   builderHref?: (symbol: string) => string;
   /** Square off at market: all lots, or `lots` of them. */
@@ -63,12 +65,19 @@ export function PaperPositions({
             <TableRow key={p.key}>
               <TableCell className={cn(STICKY_CELL, "font-semibold")}>
                 <div className="flex items-center gap-1.5 whitespace-nowrap">
-                  {p.symbol} {formatNumberIN(p.strike)} <Badge variant={p.type === "CE" ? "bearish" : "bullish"}>{p.type}</Badge>
+                  {p.symbol} {formatStrike(p.strike)} <Badge variant={p.type === "CE" ? "bearish" : "bullish"}>{p.type}</Badge>
                 </div>
                 <div className="text-micro font-normal text-muted-foreground">
                   {formatDateIST(p.expiry)} · {dteLabel(p.expiry)}
                 </div>
-                <ExitsCell p={p} onExits={(patch) => onExits(p.key, patch)} />
+                {p.strategy ? (
+                  <div className="mt-0.5 space-y-0.5 text-body-sm font-normal">
+                    <Badge variant="info">{p.strategy}</Badge>
+                    <span className="block tabular-nums">{(p.sl ?? 0) > p.avgPrice ? "Trailing stop" : "Stop"} {formatNumberIN(p.sl ?? 0, 2)}</span>
+                  </div>
+                ) : (
+                  <ExitsCell p={p} onExits={(patch) => onExits(p.key, patch)} />
+                )}
               </TableCell>
               <TableCell className={cn("text-right font-semibold tabular-nums", p.netLots > 0 ? "text-bullish" : "text-bearish")}>
                 {p.netLots > 0 ? "+" : "−"}
@@ -84,16 +93,22 @@ export function PaperPositions({
               </TableCell>
               <TableCell className={cn("text-right font-semibold tabular-nums", signedClass(mtm))}>{signedINR(mtm)}</TableCell>
               <TableCell>
-                <div className="flex gap-1">
-                  <QuickExits p={p} onExit={onExit} onMoveToCost={onMoveToCost} />
-                  {builderHref ? (
-                    <Button asChild variant="ghost" size="pill" title={`Open every ${p.symbol} paper leg in the Strategy Builder`}>
-                      <Link to={builderHref(p.symbol)} aria-label={`Analyse ${p.symbol} paper positions in the Strategy Builder`}>
-                        <LineChart aria-hidden="true" /> Analyse
-                      </Link>
-                    </Button>
-                  ) : null}
-                </div>
+                {p.strategy ? (
+                  <Link className="text-body-sm text-primary-ink underline-offset-4 hover:underline" to="/paper-trading?tab=screener">
+                    Sold by its rules
+                  </Link>
+                ) : (
+                  <div className="flex gap-1">
+                    <QuickExits p={p} onExit={onExit} onMoveToCost={onMoveToCost} />
+                    {builderHref ? (
+                      <Button asChild variant="ghost" size="pill" title={`Open every ${p.symbol} paper leg in the Strategy Builder`}>
+                        <Link to={builderHref(p.symbol)} aria-label={`Analyse ${p.symbol} paper positions in the Strategy Builder`}>
+                          <LineChart aria-hidden="true" /> Analyse
+                        </Link>
+                      </Button>
+                    ) : null}
+                  </div>
+                )}
               </TableCell>
               <TableCell>
                 <ContextChips context={p.context} />
@@ -167,7 +182,7 @@ function QuickExits({ p, onExit, onMoveToCost }: { p: PaperPosition; onExit: (ke
   );
 }
 
-export function ClosedTrades({ trades }: { trades: PaperTrade[] }) {
+export function ClosedTrades({ trades }: { trades: ShownTrade[] }) {
   const list = useMemo(() => trades.filter((t) => t.kind === "SETTLEMENT" || Math.abs(t.realisedGross) > 0).sort((a, b) => b.ts - a.ts).slice(0, 300), [trades]);
   if (!list.length) {
     return (
@@ -195,13 +210,14 @@ export function ClosedTrades({ trades }: { trades: PaperTrade[] }) {
           <TableRow key={t.id}>
             <TableCell className="whitespace-nowrap text-body-sm">{formatDateIST(t.date)}</TableCell>
             <TableCell className="whitespace-nowrap font-semibold">
-              {t.symbol} {formatNumberIN(t.strike)} {t.type}
+              {t.symbol} {formatStrike(t.strike)} {t.type}
               <span className="ml-1 text-micro font-normal text-muted-foreground">
                 {t.lots}×{t.lotSize}
               </span>
+              {t.strategy ? <span className="block text-body-sm font-normal text-muted-foreground">{t.strategy}</span> : null}
             </TableCell>
             <TableCell>
-              {t.kind === "SETTLEMENT" ? <Badge variant="info">Expiry</Badge> : <ExitBadge t={t} />}
+              {t.kind === "SETTLEMENT" ? <Badge variant="info">Expiry</Badge> : t.exit ? <Badge variant={t.exit[1]}>{t.exit[0]}</Badge> : <ExitBadge t={t} />}
             </TableCell>
             <TableCell className="text-right tabular-nums">{formatNumberIN(t.price, 2)}</TableCell>
             <TableCell className={cn("text-right tabular-nums", signedClass(t.realisedGross))}>{signedINR(t.realisedGross)}</TableCell>

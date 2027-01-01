@@ -4,7 +4,6 @@ import { Link, useLocation } from "react-router-dom";
 import { ChartCandlestick, Check, Download, Minus, Play, RefreshCw, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { AiReviewDialog } from "@/components/desk/AiReviewDialog";
-import { OptionPaper } from "@/components/stockScan/OptionPaper";
 import { SignalBacktest } from "@/components/stockScan/SignalBacktest";
 import { AiScan } from "@/components/desk/AiScan";
 import { PageHeader } from "@/components/PageHeader";
@@ -312,7 +311,7 @@ export default function IntradayScanner() {
   useDocumentTitle("NK F&O Screener");
   const uid = useId();
   const [scanner, setScanner] = useState<Scanner>("r1r3");
-  const [level, setLevel] = useState<"r1" | "r2">("r2");
+  const [level, setLevel] = useState<"r1" | "r2">("r1");
   const [require, setRequire] = useState(false);
   const [mode, setMode] = useState<"latest" | "replay" | "backtest" | "saved">("latest");
   const [pasted, setPasted] = useState("");
@@ -863,7 +862,6 @@ export default function IntradayScanner() {
           results use whole shares for ₹10,000 and discount-broker intraday charges.
         </p>
       </Disclosure>
-      <OptionPaper />
       <AlertsPanel level={level} require={require} />
       <Disclaimer />
       <AiReviewDialog symbol={review} onClose={() => setReview(null)} />

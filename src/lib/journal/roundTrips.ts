@@ -107,7 +107,7 @@ export function matchRoundTrips(fills: JournalFill[], o: MatchOptions = {}): Mat
   const pieces: Piece[] = [];
 
   for (const { f } of indexed) {
-    const key = contractKeyOf(f);
+    const key = `${contractKeyOf(f)}|${f.strategy ?? ""}`;
     const q = queues.get(key) ?? [];
     queues.set(key, q);
     const perUnit = (charges.get(f.id) ?? 0) / f.qty;
@@ -190,7 +190,7 @@ export function matchRoundTrips(fills: JournalFill[], o: MatchOptions = {}): Mat
       dte: Math.max(0, calendarDaysBetween(p.entry.date, p.entry.expiry)),
       assumedExpiry: p.assumedExpiry,
       settled: !!p.exit?.settlement,
-      strategy: "",
+      strategy: p.entry.strategy ?? "",
       groupId: "",
     });
   }
@@ -212,11 +212,15 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Group trips opened together on one underlying and label the structure. Mutates `trips`. */
+/** Group trips opened together on one underlying and label the structure; a trip with a strategy keeps it. Mutates `trips`. */
 export function assignStrategies(trips: RoundTrip[], windowMin = 5): void {
   const groups: RoundTrip[][] = [];
   const byUnderlying = new Map<string, RoundTrip[][]>();
   for (const t of trips) {
+    if (t.strategy) {
+      t.groupId = t.id;
+      continue;
+    }
     const list = byUnderlying.get(`${t.source}|${t.underlying}`) ?? [];
     byUnderlying.set(`${t.source}|${t.underlying}`, list);
     const last = list[list.length - 1];

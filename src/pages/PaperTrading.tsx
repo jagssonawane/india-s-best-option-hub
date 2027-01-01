@@ -36,6 +36,8 @@ import { PaperLedger } from "@/components/paper/PaperLedger";
 import { PnLCalendar } from "@/components/paper/PnLCalendar";
 import { useEntryContext } from "@/components/paper/useEntryContext";
 import { decodeLegs, readBasket, strategyBuilderUrl, type BasketLeg } from "@/components/option-chain/basket";
+import { OptionPaper } from "@/components/stockScan/OptionPaper";
+import { toPosition, toTrade, useScreenerTrades } from "@/lib/screenerTrades";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { DASH, formatCompactIN, formatDateIST, formatINR, formatNumberIN, formatPct, getExpiries, getLotSize, istDateString } from "@/lib/options";
 import type { OptionData } from "@/lib/mockData";
@@ -90,6 +92,7 @@ function useNow(ms: number): Date {
   return now;
 }
 
+const TABS = ["positions", "screener", "orders", "closed", "calendar", "ledger"];
 const firstExpiry = (symbol: string) => getExpiries(symbol, new Date(), 1)[0]?.date ?? "";
 
 /** Quote for a contract from its feed; non-live real feeds are marked "cache" so they read as delayed. */
@@ -239,7 +242,17 @@ export default function PaperTrading() {
     setExpiry(firstExpiry(s));
   };
   const [staged, setStaged] = useState<BasketLeg[]>([]);
-  const [tab, setTab] = useState("positions");
+  // In the address, so that a link opens the same tab.
+  const tab = TABS.includes(params.get("tab") ?? "") ? (params.get("tab") as string) : "positions";
+  const setTab = (t: string) =>
+    setParams((cur) => {
+      const next = new URLSearchParams(cur);
+      next.set("tab", t);
+      return next;
+    }, { replace: true });
+  const screener = useScreenerTrades();
+  const shownPositions = useMemo(() => [...state.positions, ...screener.open.map(toPosition)], [state.positions, screener.open]);
+  const shownTrades = useMemo(() => [...state.trades, ...screener.all.flatMap((t) => toTrade(t) ?? [])], [state.trades, screener.all]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const basketRef = useRef<HTMLDivElement>(null);
   const [basketFlash, setBasketFlash] = useState(false);
@@ -683,7 +696,8 @@ export default function PaperTrading() {
           <Tabs value={tab} onValueChange={setTab} className="space-y-3">
             <div className="-mx-1 overflow-x-auto px-1">
               <TabsList>
-                <TabsTrigger value="positions">Positions ({state.positions.length})</TabsTrigger>
+                <TabsTrigger value="positions">Positions ({shownPositions.length})</TabsTrigger>
+                <TabsTrigger value="screener">NK F&O Screener{screener.open.length ? ` (${screener.open.length})` : ""}</TabsTrigger>
                 <TabsTrigger value="orders">Orders{openOrders ? ` (${openOrders})` : ""}</TabsTrigger>
                 <TabsTrigger value="closed">Closed trades</TabsTrigger>
                 <TabsTrigger value="calendar">P&L calendar</TabsTrigger>
@@ -693,7 +707,7 @@ export default function PaperTrading() {
             <TabsContent value="positions" className="mt-0">
               <Panel
                 title="Open positions"
-                subtitle="Netted per contract. Stops, targets, trailing stops and time exits square off at market on the next quote. Paper only."
+                subtitle="Netted per contract. Stops, targets, trailing stops and time exits square off at market on the next quote. Trades marked with a strategy are made and sold by the NK F&O Screener, priced once a minute, and use no cash of this account. Paper only."
                 bodyClassName="p-0"
                 actions={
                   symbolsOpen.length === 1 ? (
@@ -706,7 +720,7 @@ export default function PaperTrading() {
                 }
               >
                 <PaperPositions
-                  positions={state.positions}
+                  positions={shownPositions}
                   builderHref={builderHref}
                   onExit={exit}
                   onExits={(key, patch) => {
@@ -728,6 +742,9 @@ export default function PaperTrading() {
                 />
               </Panel>
             </TabsContent>
+            <TabsContent value="screener" className="mt-0">
+              <OptionPaper />
+            </TabsContent>
             <TabsContent value="orders" className="mt-0">
               <Panel title="Order book" bodyClassName="p-0">
                 <OrderBook orders={state.orders} onCancel={(id) => setState((s) => cancelOrder(s, id))} />
@@ -746,7 +763,7 @@ export default function PaperTrading() {
                   </Button>
                 }
               >
-                <ClosedTrades trades={state.trades} />
+                <ClosedTrades trades={shownTrades} />
               </Panel>
             </TabsContent>
             <TabsContent value="calendar" className="mt-0">

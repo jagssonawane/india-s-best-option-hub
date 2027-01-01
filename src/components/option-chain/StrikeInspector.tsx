@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { BarChart3, Bell, FileSearch, X } from "lucide-react";
+import { BarChart3, Bell, CandlestickChart, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DepthPanel } from "@/components/market/DepthPanel";
@@ -153,7 +153,7 @@ export function StrikeInspector({ symbol, expiry, row, focused, isATM, isMaxPain
                   </Button>
                 </div>
                 <Button size="sm" variant="outline" className="w-full" onClick={() => onOpenContract(row.strike, t)}>
-                  <FileSearch aria-hidden="true" /> Contract
+                  <CandlestickChart aria-hidden="true" /> Chart
                 </Button>
                 <Button size="sm" variant="ghost" className="w-full" onClick={() => onAlert(row.strike, t)}>
                   <Bell aria-hidden="true" /> Alert…

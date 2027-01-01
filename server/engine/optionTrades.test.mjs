@@ -80,6 +80,25 @@ it("raises the stop with the price once in profit, never lowers it, and carries 
   expect(trades.read(3).rows.find((r) => r.day === DAY)).toMatchObject({ status: "closed", reason: "trail", exit: 110 });
 });
 
+it("keeps the 5% stop until the trailing one locks in a profit, also for a trade bought under the older rule", async () => {
+  const { x, trades, scan, make } = setup();
+  await trades.onScan([signal()], scan);
+  const see = async (bid, ask, from = trades) => {
+    [x.t, x.quote] = [x.t + 60_000, { bid, ask, ltp: bid }];
+    await from.tick();
+    return from.read(1).rows[0];
+  };
+  expect(await see(106, 107)).toMatchObject({ best: 106.5, stop: 95 }); // 5% under it is only 1.18 over the price paid
+  expect(await see(97, 98)).toMatchObject({ status: "open", stop: 95 });
+  const file = JSON.parse(x.file);
+  file.rows[0].stop = 101.18;
+  x.file = JSON.stringify(file);
+  const later = make();
+  expect(await see(97, 98, later)).toMatchObject({ status: "open", stop: 95 });
+  expect(await see(108, 109, later)).toMatchObject({ stop: 103.07 });
+  expect(await see(90, 91, later)).toMatchObject({ status: "closed", reason: "trail", exit: 90, note: "The price jumped past the trailing stop at 103.07" });
+});
+
 it("finds the first 15-minute close through the 09:30 candle, after the purchase only", () => {
   const call = { type: "CE", day: DAY, ts: at("09:46") };
   const day = bars([100, 102, 101, 90, 90, 90, 98, 98, 101, 98]); // 09:45 closes under 99, 09:50 and 09:55 do not end a candle, 10:05 neither
