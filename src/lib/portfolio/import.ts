@@ -192,11 +192,25 @@ export function addHoldings(p: Portfolio, rows: HoldingRow[], info: InfoMap, tod
   }
   const fewer: string[] = [];
   const fresh: NewTxn[] = [];
+  let txns = p.txns;
   for (const r of sum.values()) {
-    const more = r.qty - heldOn(p, r.symbol, info, today);
-    if (more > 1e-6) fresh.push({ symbol: r.symbol, side: "BUY", qty: more, price: r.price, date: today, statedOn: today, dateUnknown: true, charges: 0, stt: 0, source });
-    else if (more < -1e-6) fewer.push(r.symbol);
+    const lots = buildLedger([{ ...p, txns: p.txns.filter((t) => t.symbol === r.symbol && t.date <= today) }], info, today).lots;
+    const more = r.qty - lots.reduce((a, l) => a + l.qty, 0);
+    // The list has the average of all shares; what the known trades cost is taken out.
+    const paid = (r.qty * r.price - lots.reduce((a, l) => a + l.qty * l.price, 0)) / more;
+    if (more > 1e-6) fresh.push({ symbol: r.symbol, side: "BUY", qty: more, price: paid >= 0 ? paid : r.price, date: today, statedOn: today, dateUnknown: true, charges: 0, stt: 0, source });
+    else if (more < -1e-6) {
+      // Shares without a date were a stopgap: real trades or a bonus now explain a part of them.
+      let over = -more;
+      txns = txns.flatMap((t) => {
+        if (!t.dateUnknown || t.symbol !== r.symbol || over <= 1e-6) return [t];
+        const cut = Math.min(over, t.qty);
+        over -= cut;
+        return t.qty - cut > 1e-6 ? [{ ...t, qty: t.qty - cut }] : [];
+      });
+      if (over > 1e-6) fewer.push(r.symbol);
+    }
   }
-  const m = mergeTxns(p.txns, fresh);
+  const m = mergeTxns(txns, fresh);
   return { portfolio: { ...p, txns: m.txns }, added: m.added, known: sum.size - fresh.length - fewer.length, fewer };
 }

@@ -47,6 +47,8 @@ export function createCompanyStore(db) {
     lastCloses: async () => new Map(await ask("SELECT symbol, arraySort(groupArray((toString(day), close))) FROM (SELECT symbol, day, close FROM candles_1d FINAL ORDER BY symbol DESC, day DESC LIMIT 10 BY symbol) GROUP BY symbol")),
     /** Symbol → { day it was read, candles }. */
     loads: async () => new Map((await ask("SELECT symbol, toString(toDate(saved_at, 'Asia/Kolkata')), bars FROM price_loads FINAL")).map(([s, day, bars]) => [s, { day, bars }])),
+    /** "SYMBOL|day" of the bonus issues that came together with a split. */
+    withBonus: async () => new Set((await ask("SELECT symbol, toString(day) FROM corporate_actions FINAL WHERE kind = 'bonus'")).map((r) => r.join("|"))),
     listed: async () => new Map(await ask("SELECT symbol, toString(listed) FROM companies FINAL WHERE listed IS NOT NULL")),
     lastStatements: async () => (await ask("SELECT toString(toDate(max(saved_at), 'Asia/Kolkata')) FROM financials HAVING count() > 0"))[0]?.[0] ?? null,
     /** Of the runs without a problem: end of the last one (ms), companies still waiting for prices, newest day with prices. */

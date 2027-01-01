@@ -45,13 +45,8 @@ def candles(sym, spread=None, recent=False):
     d.index = pd.to_datetime(d.pop("time"), unit="s").dt.tz_localize(fx.SERVER_TZ, ambiguous="NaT", nonexistent="NaT")
     d = d[d.index.notna() & ~d.index.duplicated(keep="last")]
     d["spread"] = d["spread"] * fx.point_of(sym) if spread is None else spread * fx.pip(sym)
-    d.attrs["pip"] = scalp_pip(sym)
+    d.attrs["pip"] = fx.pip(sym)
     return d
-
-
-def scalp_pip(sym):
-    """A pip for the intraday setup: 50 pips of $0.01 are only two of gold's spreads."""
-    return 0.1 if sym == "XAUUSD" else fx.pip(sym)
 
 
 def need(sym=None):

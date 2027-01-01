@@ -36,7 +36,7 @@
 
 import http from "node:http";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
-import { readFileSync, mkdirSync, readdirSync, existsSync, unlinkSync, createReadStream, promises as fsp } from "node:fs";
+import { readFileSync, readdirSync, existsSync, unlinkSync, createReadStream, promises as fsp } from "node:fs";
 import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
@@ -63,6 +63,7 @@ import * as tradingLockState from "./server/lib/tradingLockState.mjs";
 import * as auditLog from "./server/lib/auditLog.mjs";
 import * as basketEngine from "./server/lib/basketEngine.mjs";
 import { createKiteIndexRelay } from "./server/lib/kiteIndexRelay.mjs";
+import { CACHE_ROOT as CACHE_DIR } from "./server/lib/cacheDir.mjs";
 import { RateQueue, parsePriority, expiryRank, chainTtlForRank, chainLastGoodMaxAge } from "./server/lib/rateQueue.mjs";
 import { marketSession } from "./server/lib/marketHours.mjs";
 import { createEngine, DEFAULT_INTERVAL_MS as ENGINE_DEFAULT_INTERVAL_MS } from "./server/engine/engine.mjs";
@@ -325,8 +326,6 @@ export async function upstreamFetch(source, url, init = {}, timeoutMs = 15000, b
 // ── Last-good store (memory + disk, atomic writes) ──
 const LAST_GOOD_TTL = 18 * 60 * 60 * 1000;
 const LONG_LAST_GOOD_TTL = 14 * 24 * 60 * 60 * 1000; // immutable archive files
-const CACHE_DIR = resolve(__dirname, ".cache");
-try { mkdirSync(CACHE_DIR, { recursive: true }); } catch { /* ignore */ }
 
 // Bounded: keys include user-controlled values (chain-multi expiry lists, dates), so memory and
 // the .cache directory are capped. Least recently used entries are evicted, file included.
@@ -1979,6 +1978,16 @@ const NSE_SIMPLE = {
   "fii-dii": { path: "/api/fiidiiTradeReact", ttl: 300000 },
 };
 
+/** Pages wait 8 s for these lists. */
+const NSE_PATIENCE_MS = 5000;
+
+/** `load`, or a refusal when it takes longer than `ms`. It goes on by itself, for the next request. */
+export function inTime(load, ms) {
+  let timer;
+  const late = new Promise((_, refuse) => { timer = setTimeout(() => refuse(new UpstreamError("nse", 0, `no answer within ${ms} ms`)), ms); });
+  return Promise.race([load, late]).finally(() => clearTimeout(timer));
+}
+
 async function handleNSEProxy(params) {
   const endpoint = params.get("endpoint");
   if (endpoint === "option-chain") {
@@ -1998,11 +2007,14 @@ async function handleNSEProxy(params) {
   const hit = cache.get(key);
   if (hit) return { status: 200, body: hit };
   try {
-    const json = await coalesce(key, def.load ?? (() => nseJson(def.path, { referer: `${NSE_BASE}/` })));
-    if (!json || (typeof json === "object" && Object.keys(json).length === 0)) throw new UpstreamError("nse", 204, "NSE returned an empty response");
-    cache.set(key, json, def.ttl);
-    setLastGood(`lastgood:nse:${endpoint}`, json, "nse");
-    return { status: 200, body: json };
+    const load = coalesce(key, async () => {
+      const json = await (def.load?.() ?? nseJson(def.path, { referer: `${NSE_BASE}/` }));
+      if (!json || (typeof json === "object" && Object.keys(json).length === 0)) throw new UpstreamError("nse", 204, "NSE returned an empty response");
+      cache.set(key, json, def.ttl);
+      setLastGood(`lastgood:nse:${endpoint}`, json, "nse");
+      return json;
+    });
+    return { status: 200, body: await (getLastGood(`lastgood:nse:${endpoint}`) ? inTime(load, NSE_PATIENCE_MS) : load) };
   } catch (e) {
     const lg = getLastGood(`lastgood:nse:${endpoint}`);
     if (lg) {

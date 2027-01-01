@@ -66,6 +66,12 @@ def balance(sym):
         return {}
 
 
+def indian_company(text):
+    """A page about a company of India, not about a song, a person or a namesake abroad."""
+    text = text[:300]                                       # what it is stands first
+    return bool(re.search(r"\bIndia", text) and re.search(r"\b(compan(y|ies)|corporation|manufacturer|producer|conglomerate|bank|insurer|lender|firm|business|subsidiary|undertaking|enterprise|provider|developer|airline|retailer|chain|maker|brand|exchange|depository|fund|limited|ltd)\b", text, re.I))
+
+
 def wiki(name):
     """Two or three sentences about the company from Wikipedia."""
     if not name:
@@ -77,11 +83,11 @@ def wiki(name):
         for hit in s.get("query", {}).get("search", []):
             title = hit["title"]
             words = [w for w in re.findall(r"[a-z]+", short.lower()) if len(w) > 2][:3]
-            if not any(w in title.lower() for w in words):
+            if title.startswith("List of") or not any(w in title.lower() for w in words):
                 continue
             p = M.get_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_")), 15)
             ext = p.get("extract") or ""
-            if ext:
+            if indian_company(ext):
                 sent = re.split(r"(?<=[.!?])\s+", ext)
                 return {"text": " ".join(sent[:3]), "url": (p.get("content_urls") or {}).get("desktop", {}).get("page"), "title": title}
     except Exception:

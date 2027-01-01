@@ -84,6 +84,11 @@ export function createCompanySync({ store, sources, now = () => Date.now(), wait
     const missed = last?.priceDay && last.priceDay < session
       ? ((await sources.history("^NSEI", Date.parse(last.priceDay) / 1000))?.bars ?? []).some((b) => b.day > last.priceDay && b.day < session)
       : false;
+    await store.insert("corporate_actions", await sources.nseActions(back(today, RELOAD_DAYS + 15), today).catch((e) => {
+      log(`NSE actions: ${e.message}`);
+      return [];
+    }));
+    const withBonus = await store.withBonus();
     const save = [];
     const queue = [];
     for (const c of list) {
@@ -117,7 +122,7 @@ export function createCompanySync({ store, sources, now = () => Date.now(), wait
         open = gaps(bars);
         await store.saveBars([{ symbol: c.symbol, bars, source: h?.bars.length ? "yahoo" : "tradingview" }]);
       }
-      await store.insert("corporate_actions", (h?.actions ?? []).map((a) => ({ symbol: c.symbol, ...a })));
+      await store.insert("corporate_actions", (h?.actions ?? []).filter((a) => a.kind !== "split" || !withBonus.has(`${c.symbol}|${a.day}`)).map((a) => ({ symbol: c.symbol, ...a })));
       await store.insert("price_loads", [{ symbol: c.symbol, bars: h?.bars.length ?? 0, gaps: open }]);
       result.loaded += 1;
     };

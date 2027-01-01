@@ -61,7 +61,7 @@ export interface Ledger {
   /** Sales without shares to sell: the purchase is missing. */
   missing: Array<{ symbol: string; date: string; qty: number }>;
   dividends: Array<{ symbol: string; day: string; qty: number; perShare: number; amount: number }>;
-  events: Array<{ symbol: string; day: string; ratio: number; as: "bonus" | "split"; key: string }>;
+  events: Array<{ symbol: string; day: string; ratio: number; as: "bonus" | "split"; key: string; known: boolean }>;
 }
 
 const OTHER_FUND = /gold|silver|liquid|gilt|bond|g-?sec|gsec|overnight|1d rate|money market|sdl|nasdaq|s&p 500|nyse|hang ?seng|msci world/i;
@@ -98,7 +98,13 @@ export function buildLedger(portfolios: readonly Portfolio[], info: InfoMap, tod
 
 function one(p: Portfolio, symbol: string, txns: Portfolio["txns"], info: StockInfo | undefined, today: string, out: Ledger) {
   const first = txns.reduce((a, t) => (t.date < a ? t.date : a), today);
-  const events = (info?.actions ?? []).filter((a) => a.kind === "split" && a.value > 0 && a.day > first && a.day <= today).map((a) => ({ day: a.day, ratio: a.value, key: `${symbol}|${a.day}`, as: p.events[`${symbol}|${a.day}`] ?? guess(a.value, info?.kind) }));
+  const actions = info?.actions ?? [];
+  // A bonus is only named when a split came on the same day; then neither is a guess.
+  const events = actions.filter((a) => (a.kind === "split" || a.kind === "bonus") && a.value > 0 && a.day > first && a.day <= today).map((a) => {
+    const known = a.kind === "bonus" ? "bonus" : actions.some((b) => b.kind === "bonus" && b.day === a.day) ? "split" : null;
+    const key = `${symbol}|${a.day}`;
+    return { day: a.day, ratio: a.value, key, known: known !== null, as: known ?? p.events[key] ?? guess(a.value, info?.kind) };
+  });
   out.events.push(...events.map((e) => ({ symbol, ...e })));
   const product = (as: "bonus" | "split", after: string) => events.reduce((f, e) => (e.as === as && e.day > after ? f * e.ratio : f), 1);
   const equity = isEquity(info);

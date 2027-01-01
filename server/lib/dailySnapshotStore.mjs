@@ -7,11 +7,10 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { resolve, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { CACHE_ROOT } from "./cacheDir.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SNAPSHOT_DIR = resolve(__dirname, "../../.cache/snapshots");
+const SNAPSHOT_DIR = join(CACHE_ROOT, "snapshots");
 
 function todayIST() {
   // NSE trading day — anchor to IST so a snapshot taken near UTC midnight still

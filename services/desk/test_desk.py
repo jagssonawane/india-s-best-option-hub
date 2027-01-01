@@ -646,7 +646,7 @@ def test_strength_is_the_one_hour_and_four_hour_direction_against_the_side():
 def test_a_pip_is_worth_the_pairs_own_dollars(monkeypatch):
     monkeypatch.setattr(fx, "meta", lambda: None)
     monkeypatch.setattr(fx, "load", lambda sym, tf: pd.DataFrame({"close": [150.0]}, index=pd.DatetimeIndex(["2026-01-01"], tz=fx.SERVER_TZ)) if sym == "USDJPY" else None)
-    assert [fx.pip_usd(s) for s in ("EURUSD", "XAUUSD", "USDJPY", "USDCHF")] == [10, 1, 6.6667, None]
+    assert [fx.pip_usd(s) for s in ("EURUSD", "XAUUSD", "USDJPY", "USDCHF")] == [10, 10, 6.6667, None]
 
 
 def test_the_reader_finds_wine_under_its_old_and_new_name(monkeypatch, tmp_path):

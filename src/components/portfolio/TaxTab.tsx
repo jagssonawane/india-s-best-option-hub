@@ -70,7 +70,7 @@ export function TaxTab({ view, onDateAlert }: { view: PortfolioView; onDateAlert
   const now = taxByYear(ledger.gains, fy, ledger.dividends, slab).at(-1);
   const plan = harvestPlan(ledger.lots, ledger.gains, info, (s) => isEquity(info.get(s)), today);
   const left = ledger.gains.filter((g) => financialYear(g.sellDate) === fy && (!g.equity || g.term === "intraday" || g.term === "unknown"));
-  const bonus = [...new Map(ledger.events.map((e) => [e.key, e])).values()].sort((a, b) => b.day.localeCompare(a.day));
+  const bonus = [...new Map(ledger.events.filter((e) => !e.known).map((e) => [e.key, e])).values()].sort((a, b) => b.day.localeCompare(a.day));
   const carried = (now?.carryShort ?? 0) + (now?.carryLong ?? 0);
 
   return (

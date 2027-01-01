@@ -26,11 +26,10 @@
  */
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { resolve, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { CACHE_ROOT } from "./cacheDir.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_AUDIT_DIR = resolve(__dirname, "../../.cache/audit");
+const DEFAULT_AUDIT_DIR = join(CACHE_ROOT, "audit");
 
 // The one piece of module-level mutable state: which directory reads/writes
 // target. Defaults to the real .cache/audit; tests redirect it to a scratch

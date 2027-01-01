@@ -62,7 +62,9 @@ def digits(sym):
 
 
 def pip(sym):
-    """The last digit of a 5- or 3-digit price is a tenth of a pip."""
+    """The last digit of a 5- or 3-digit price is a tenth of a pip. A pip of gold is $0.10, as traders count it."""
+    if sym == "XAUUSD":
+        return 0.1
     dg = digits(sym)
     return 10.0 ** -(dg - 1 if dg in (3, 5) else dg)
 

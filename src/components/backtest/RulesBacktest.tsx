@@ -233,7 +233,7 @@ export function RulesBacktest({ market, modeSwitch }: { market: RuleMarket; mode
                       </div>
                     ))}
                   </div>
-                  <p className="text-body-sm text-muted-foreground">1 lot is 100,000 units (gold 100 oz, silver 5,000 oz). A pip is 0.0001; for yen and forint pairs, gold and silver it is 0.01.</p>
+                  <p className="text-body-sm text-muted-foreground">1 lot is 100,000 units (gold 100 oz, silver 5,000 oz). A pip is 0.0001; for yen and forint pairs and silver it is 0.01, for gold 0.1.</p>
                 </>
               ) : null}
               <Button type="submit" className="w-full" disabled={!valid || q.isFetching}>

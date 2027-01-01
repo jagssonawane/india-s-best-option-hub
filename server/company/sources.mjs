@@ -14,6 +14,7 @@ import { SYMBOL_RE } from "../engine/candleStore.mjs";
 const HEADERS = { "User-Agent": "Mozilla/5.0" };
 const TIMEOUT_MS = 30_000;
 const LISTING_URL = "https://scanner.tradingview.com/india/scan";
+const ACTIONS_PAGE = "https://www.nseindia.com/companies-listing/corporate-filings-actions";
 const NSE_FILES = ["EQUITY_L.csv", "eq_etfseclist.csv"].map((f) => `https://nsearchives.nseindia.com/content/equities/${f}`);
 
 /** Column of company_facts → TradingView's field. Money in rupees, shares and growth in percent. */
@@ -97,6 +98,36 @@ function company(r) {
   };
 }
 
+/**
+ * NSE's corporate actions that Yahoo lacks. A bonus and a split of one day, of which Yahoo gives one: shares after for one
+ * before. A rights issue on its ex-date: new shares for each one held, and their price. NSE gives the face value of today,
+ * so the price is right for new issues only.
+ */
+export function nseActions(rows) {
+  const days = new Map();
+  const rights = [];
+  for (const { symbol, subject, exDate, faceVal } of rows) {
+    const key = `${appSymbol(symbol)}|${new Date(`${exDate} UTC`).toISOString().slice(0, 10)}`;
+    days.set(key, `${days.get(key) ?? ""} ${subject}`);
+    const r = subject.match(/rights?\D*?(\d+)\s*:\s*(\d+)\s*@\s*prem\w*\D*?(\d+(?:\.\d+)?)/i);
+    const [name, day] = key.split("|");
+    if (r && name !== "null" && faceVal > 0) rights.push({ symbol: name, day, kind: "rights", value: r[1] / r[2] }, { symbol: name, day, kind: "rights_price", value: Number((Number(r[3]) + Number(faceVal)).toFixed(2)) });
+  }
+  return [...rights, ...[...days].flatMap(([key, text]) => {
+    const bonus = text.match(/bonus\D*?(\d+)\s*:\s*(\d+)/i);
+    const split = text.match(/split.*?\bR[se]\.?\s*(\d+(?:\.\d+)?).*?\bR[se]\.?\s*(\d+(?:\.\d+)?)/i);
+    const [symbol, day] = key.split("|");
+    return bonus && split && symbol !== "null" ? [{ symbol, day, kind: "bonus", value: 1 + bonus[1] / bonus[2] }, { symbol, day, kind: "split", value: split[1] / split[2] }] : [];
+  })];
+}
+
+/** NSE's past issues → the issue price of an IPO, on the day of its listing. */
+export const ipoPrices = (rows) =>
+  rows.flatMap(({ symbol, issuePrice, listingDate, securityType }) => {
+    const [value, day, name] = [Number(String(issuePrice ?? "").replace(/,/g, "")), Date.parse(`${listingDate} UTC`), appSymbol(symbol)];
+    return name && value > 0 && Number.isFinite(day) && securityType !== "DEBT" ? [{ symbol: name, day: new Date(day).toISOString().slice(0, 10), kind: "ipo_price", value }] : [];
+  });
+
 export const goodBar = (b) => [b.open, b.high, b.low, b.close].every((x) => Number.isFinite(x) && x > 0) && b.high >= b.low;
 
 /** Overnight moves of two thirds or more: a split the source did not adjust for, or a long pause in trading. */
@@ -164,6 +195,22 @@ export function createCompanySources({ fetchImpl = globalThis.fetch, tvUrl } = {
       const tv = await scraper.tradingview(symbol, "1d", Math.max(1, Math.min(TV_MAX_CANDLES, Math.floor(bars.length * 0.97)))).catch(() => []);
       const better = tv.length ? joined(bars, tv.map(({ time, ...b }) => ({ ...b, day: istDay(time) }))) : null;
       return better && gaps(better) < before ? better : bars;
+    },
+
+    /** Bonus issues with a split, rights issues and IPOs, `from` to `to`. NSE answers only with the cookies of its page. */
+    async nseActions(from, to) {
+      const date = (iso) => iso.split("-").reverse().join("-");
+      const page = await get(ACTIONS_PAGE);
+      await page.arrayBuffer();
+      const Cookie = page.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      const read = async (path) => {
+        const res = await get(`https://www.nseindia.com/api/${path}`, { headers: { Cookie, Referer: ACTIONS_PAGE } });
+        if (!res.ok) throw new Error(`NSE answered ${res.status}`);
+        return res.json();
+      };
+      const actions = await read(`corporates-corporateActions?index=equities&from_date=${date(from)}&to_date=${date(to)}`);
+      const ipos = ipoPrices(await read("public-past-issues"));
+      return [...nseActions(actions.filter((r) => r.series !== "GS" && r.exDate !== "-")), ...ipos.filter((r) => r.day >= from && r.day <= to)];
     },
 
     /** Symbol → day it was listed. */

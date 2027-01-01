@@ -4,14 +4,10 @@
  * every broker module shares this instead of re-downloading per option-chain request.
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { resolve, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { createSessionCache } from "./boundedCache.mjs";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CACHE_DIR = resolve(__dirname, "../../.cache");
-try { mkdirSync(CACHE_DIR, { recursive: true }); } catch { /* ignore */ }
+import { CACHE_ROOT as CACHE_DIR } from "./cacheDir.mjs";
 
 // At most MAX_RESIDENT masters stay parsed in memory (least recently used dropped first); an evicted master is
 // re-read from its disk copy, not re-downloaded. With 33 brokers this keeps resident memory bounded.

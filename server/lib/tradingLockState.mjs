@@ -32,11 +32,10 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { CACHE_ROOT } from "./cacheDir.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_LOCK_FILE = resolve(__dirname, "../../.cache/trading-lock.json");
+const DEFAULT_LOCK_FILE = join(CACHE_ROOT, "trading-lock.json");
 
 // The one piece of module-level mutable state: which file reads/writes
 // target. Tests redirect this to a scratch file so they never touch (or need

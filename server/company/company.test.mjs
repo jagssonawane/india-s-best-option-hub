@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appSymbol, createCompanySources, gaps, joined, monthEnd, statements } from "./sources.mjs";
+import { appSymbol, nseActions, ipoPrices, createCompanySources, gaps, joined, monthEnd, statements } from "./sources.mjs";
 import { agreed, createCompanySync, isDue } from "./sync.mjs";
 
 const utc = (iso) => Date.parse(iso) / 1000;
@@ -17,12 +17,13 @@ function setup({ companies, history = async () => null, closes = {}, loads = {},
     followed: async () => new Set(followed),
     lastCloses: async () => new Map(Object.entries(closes)),
     loads: async () => new Map(Object.entries(loads)),
+    withBonus: async () => new Set((saved.corporate_actions ?? []).filter((a) => a.kind === "bonus").map((a) => `${a.symbol}|${a.day}`)),
     listed: async () => new Map(),
     lastStatements: async () => null,
     lastRun: async () => last,
   };
   const filler = Array.from({ length: 2000 }, (_, i) => company(`F${i}`));
-  const sources = { companies: async () => [...companies, ...filler], listingDates: async () => new Map(), history: vi.fn(history), repaired: async (_s, bars) => bars };
+  const sources = { companies: async () => [...companies, ...filler], listingDates: async () => new Map(), nseActions: async () => [], history: vi.fn(history), repaired: async (_s, bars) => bars };
   const done = Object.fromEntries(filler.map((f) => [f.symbol, { day: "2026-12-22", bars: 5 }]));
   const fillerCloses = Object.fromEntries(filler.map((f) => [f.symbol, [["2026-12-22", 98]]]));
   store.loads = async () => new Map(Object.entries({ ...done, ...loads }));
@@ -101,6 +102,19 @@ describe("company sync", () => {
     expect(t.store.rescale).toHaveBeenCalledWith("NOYAHOO", { factor: 0.5, until: "2026-12-22" });
     expect(t.saved.bars.MINE).toBeUndefined(); // the app's own candle sync keeps it
     expect(t.saved.corporate_actions).toEqual([{ symbol: "SPLIT", day: "2026-12-23", kind: "split", value: 2 }]);
+  });
+
+  it("keeps a bonus and a split of one day apart, where Yahoo knows only one of them", async () => {
+    const row = (symbol, subject, exDate = "23-Dec-2026") => ({ symbol, subject, exDate });
+    const both = nseActions([row("SPLIT", "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Re 1/- Per Share"), row("SPLIT", "Bonus 3:2"), row("OTHER", "Bonus 1:1"), row("THIRD", "Dividend - Rs 5 Per Share")]);
+    expect(nseActions([{ ...row("R", "Rights 1:4 @ Premium Rs 5.06/-"), faceVal: "1" }])).toEqual([{ symbol: "R", day: "2026-12-23", kind: "rights", value: 0.25 }, { symbol: "R", day: "2026-12-23", kind: "rights_price", value: 6.06 }]);
+    expect(both).toEqual([{ symbol: "SPLIT", day: "2026-12-23", kind: "bonus", value: 2.5 }, { symbol: "SPLIT", day: "2026-12-23", kind: "split", value: 10 }]);
+    expect(ipoPrices([{ symbol: "TATATECH", issuePrice: "   500", listingDate: "30-NOV-2023", securityType: "Equity" }, { symbol: "NEW", issuePrice: "-", listingDate: "-", securityType: "Equity" }])).toEqual([{ symbol: "TATATECH", day: "2023-11-30", kind: "ipo_price", value: 500 }]);
+    const old = { day: "2020-01-02", kind: "split", value: 2 };
+    const t = setup({ companies: [company("SPLIT")], history: async () => ({ bars: [bar("2026-12-22", 98), bar("2026-12-23", 100)], actions: [{ day: "2026-12-23", kind: "split", value: 2.5 }, old] }) });
+    t.sources.nseActions = async () => both;
+    expect(await t.run()).toMatchObject({ problem: "", loaded: 1 });
+    expect(t.saved.corporate_actions).toEqual([...both, { symbol: "SPLIT", ...old }]);
   });
 
   it("keeps what it could not read for later, and does not call the day done", async () => {

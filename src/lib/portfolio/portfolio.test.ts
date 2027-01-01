@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { addHoldings, addTrades, fromBroker, fromDhanHistory, readBrokerCsv, withSymbols, type TradeRow } from "./import";
+import { addHoldings, addTrades, fromBroker, fromDhanHistory, heldOn, readBrokerCsv, withSymbols, type TradeRow } from "./import";
 import { demoPortfolio } from "./demo";
 import { closedTrades, DEFAULT_RULES, groupTrades, openRisk, stockTrades, streakOf } from "./journal";
 import { byStock, falls, growth, lookBack, niftyGrowth, startOf, steps, summary, together, trackOf, type Closes } from "./history";
+import { originsOf, withOrigin, withSureDates } from "./dates";
 import { buildLedger, isEquity, longFrom, type StockInfo } from "./ledger";
 import { buildReports, holdingsOf, xirr } from "./reports";
 import { mergeTxns, parsePortfolios, type Portfolio, type Txn } from "./store";
@@ -34,6 +35,13 @@ describe("matching", () => {
     const buys = [t("A", "BUY", 10, 100, "2025-01-10")];
     expect(ledger(buys, i, { "A|2025-06-01": "split" }).lots).toMatchObject([{ qty: 20, price: 50, date: "2025-01-10" }]);
     expect(ledger(buys, i).lots).toMatchObject([{ qty: 10, price: 100, date: "2025-01-10" }, { qty: 10, price: 0, date: "2025-06-01", bonus: true }]);
+  });
+  it("counts a bonus and a split of one day both, whatever was guessed before", () => {
+    const day = "2025-06-16";
+    const i = map(info("A", { actions: [{ day, kind: "bonus", value: 5 }, { day, kind: "split", value: 2 }] }));
+    const l = ledger([t("A", "BUY", 10, 9000, "2025-01-10")], i, { [`A|${day}`]: "bonus" });
+    expect(l.lots).toMatchObject([{ qty: 20, price: 4500, date: "2025-01-10" }, { qty: 80, price: 0, date: day, bonus: true }]);
+    expect(l.events.every((e) => e.known)).toBe(true);
   });
   it("reports a sale without shares and counts dividends of shares held before the ex-date", () => {
     const i = map(info("A", { actions: [{ day: "2025-02-01", kind: "dividend", value: 3 }, { day: "2025-06-01", kind: "split", value: 2 }] }));
@@ -124,6 +132,43 @@ describe("import", () => {
     const once = mergeTxns([], [fill, fill]);
     expect([once.added, mergeTxns(once.txns, [fill, fill]).added]).toEqual([2, 0]);
     expect(new Set(once.txns.map((x) => x.id)).size).toBe(2);
+  });
+  it("dates shares of an IPO, with a later bonus on its own day", () => {
+    const i = map(info("A", { actions: [{ day: "2024-03-12", kind: "ipo_price", value: 60 }, { day: "2025-07-05", kind: "split", value: 11 / 9 }] }));
+    const held = addHoldings(p([]), [{ symbol: "A", isin: "", qty: 12, price: 50 }], i, TODAY, "file").portfolio;
+    const [o] = originsOf(held, held.txns[0], i);
+    expect(o).toMatchObject({ kind: "ipo", day: "2024-03-12", sure: true });
+    const next = withSureDates(held, i);
+    expect(next.txns).toMatchObject([{ qty: 10, date: "2024-03-12" }]);
+    expect(next.txns[0].price).toBeCloseTo(60, 6);
+    expect(buildLedger([next], i, TODAY).lots).toMatchObject([{ qty: 10, date: "2024-03-12" }, { qty: 2, price: 0, date: "2025-07-05" }]);
+    expect(originsOf(held, { ...held.txns[0], price: 400 }, i)).toEqual([]); // bought later, at another price
+    expect(originsOf(held, { ...held.txns[0], price: 46 }, i)).toMatchObject([{ sure: false }]); // a discount, or bought later
+    // Saved with the average of all shares: 10 at 60 in the IPO and 10 at 100 bought in 2025.
+    const both = p([t("A", "BUY", 10, 100, "2025-08-01"), t("A", "BUY", 12, 1600 / 22, TODAY, { dateUnknown: true, statedOn: TODAY })]);
+    expect(withSureDates(both, i).txns[1]).toMatchObject({ qty: 10, date: "2024-03-12" });
+  });
+  it("takes rights shares out of the undated ones, the newest issue first", () => {
+    const rights = (day: string, value: number, price: number, days: number) => [{ day, kind: "rights", value }, { day, kind: "rights_price", value: price }, { day, kind: "rights_days", value: days }];
+    const i = map(info("A", { actions: [...rights("2024-09-13", 1 / 3, 6.06, 28), ...rights("2026-02-18", 8, 1, 22)] }));
+    let f = addHoldings(p([t("A", "BUY", 12, 100, "2023-08-01")]), [{ symbol: "A", isin: "", qty: 144, price: (1200 + 4 * 6.06 + 128) / 144 }], i, TODAY, "file").portfolio;
+    for (const want of [{ qty: 128, price: 1, day: "2026-03-12", label: "Rights 8:1 at ₹1" }, { qty: 4, price: 6.06, day: "2024-10-11", label: "Rights 1:3 at ₹6.06" }]) {
+      const open = f.txns.find((x) => x.dateUnknown)!;
+      const [o] = originsOf(f, open, i);
+      expect(o).toMatchObject(want);
+      f = withOrigin(f, open.id, o, i);
+    }
+    expect(f.txns.some((x) => x.dateUnknown)).toBe(false);
+    expect(heldOn(f, "A", i, TODAY)).toBe(144);
+    const split = map(info("A", { actions: [...rights("2024-01-10", 1, 50, 30), { day: "2025-07-05", kind: "split", value: 2 }] }));
+    const old = addHoldings(p([t("A", "BUY", 10, 100, "2023-08-01")]), [{ symbol: "A", isin: "", qty: 40, price: 37.5 }], split, TODAY, "file").portfolio;
+    const later = withOrigin(old, old.txns[1].id, originsOf(old, old.txns[1], split)[0], split);
+    expect(later.txns[1]).toMatchObject({ qty: 10, price: 50, date: "2024-02-09" });
+    expect(heldOn(later, "A", split, TODAY)).toBe(40);
+    // A bonus that is known only now explains undated shares: they are not counted twice.
+    const late = map(info("B", { actions: [{ day: "2025-07-05", kind: "split", value: 2 }] }));
+    const b = p([t("B", "BUY", 10, 100, "2025-01-10"), t("B", "BUY", 10, 50, TODAY, { dateUnknown: true, statedOn: TODAY })]);
+    expect(addHoldings(b, [{ symbol: "B", isin: "", qty: 20, price: 50 }], late, TODAY, "file")).toMatchObject({ fewer: [], portfolio: { txns: [{ qty: 10, date: "2025-01-10" }] } });
   });
   it("lets real trades replace shares from a holdings list", () => {
     const first = addHoldings(p([]), [{ symbol: "A", isin: "", qty: 10, price: 100 }], map(), TODAY, "file");

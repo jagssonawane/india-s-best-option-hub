@@ -131,7 +131,7 @@ def _play(args):
     sym, side, names, q, start = args
     d = load(sym, PLAY_TF)
     d["spread"] = d["spread"] * fx.point_of(sym) if q["spread"] is None else q["spread"] * fx.pip(sym)
-    d.attrs["pip"] = play.scalp_pip(sym)
+    d.attrs["pip"] = fx.pip(sym)
     x = P.build(d, side)
     sl, trail = exits(sym, x["t"], x["atr"], q)
     return {name: [t for t in play.told(sym, side, x, name, sl=sl, trail=trail) if t["t_in"] >= start] for name in names}

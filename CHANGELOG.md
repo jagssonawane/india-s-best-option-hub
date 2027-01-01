@@ -2,6 +2,13 @@
 
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
+- Portfolio: shares without a purchase date show where they can have come from. When the cost is the issue price of the IPO, one button fills in the listing day; rights shares are taken out with their own day and price. A later bonus or split gets its own day. Reading the holdings again also removes undated shares that a bonus has since explained.
+- Fixed: a bonus and a split on one day (Bosch on 23 December 2026, Bajaj Finance in 2016 and 2025) are both counted in the portfolio. Before, such holdings had too few shares. NSE's list is read every evening.
+- Fixed: after a restart, share prices show the last saved copy when NSE is slow, instead of nothing.
+- Fixed: 1-minute prices of 11 stocks (Tech Mahindra, BPCL, IOC, Vedanta and others) before mid-2024 had a dividend or rights issue taken off; they match the daily candles again.
+- Fixed: the company note no longer describes a song, a person or a foreign company with the same name.
+- Changed: a pip of gold is $0.10 everywhere (it was $0.01), worth $10 a lot. Pip values typed for gold before mean ten times as much now.
+- Tests keep their saved answers in a temporary folder, apart from the app's.
 - Portfolio: Holdings has a Chart view with a daily candle chart for each stock (volume, 20 and 50-day averages), and a small trend line for each stock in the table. One dropdown sets 1, 3 or 6 months or a year. From saved daily candles, not live.
 - Forex backtester: "All strategies" tests every forex strategy on one pair over the last two years, on 1m, 5m, 15m, 30m, 1H, 4H and 1D candles side by side: trades, won, lost and
   profit or loss. You set the maximum loss per trade in pips or dollars (0 keeps each strategy's own stop) and a trailing stop: to the entry once 1R ahead, a fixed distance or an ATR
