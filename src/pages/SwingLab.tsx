@@ -1,19 +1,19 @@
-import { useEffect, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
-import { num } from "@/components/stockScan/format";
-import { Stat } from "@/components/stockScan/parts";
+import { num, pct } from "@/components/stockScan/format";
 import { Breakouts, Momentum } from "@/components/swing/Breakouts";
 import { ChartPopup } from "@/components/swing/ChartPopup";
+import { Figures } from "@/components/swing/Figures";
 import { Kinds, MarketFilter, Radar } from "@/components/swing/lab";
 import { LabBoard } from "@/components/swing/LabBoard";
 import { LabNote, LabState, LabTag, Panel, Pct } from "@/components/swing/parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { axisProps, chartColors, gridProps, tooltipLabelStyle, tooltipStyle } from "@/lib/chartTheme";
-import { formatDateIST, formatTimeIST } from "@/lib/options";
+import { formatDateIST } from "@/lib/options";
 import { useLab, type Metrics, type Signs, type SwingLab as Lab } from "@/lib/swing/api";
 import { cashPeriods, yearStarts } from "@/lib/swing/calc";
 
@@ -67,8 +67,8 @@ function Growth({ c }: { c: Lab["candidate"] }) {
   );
 }
 
-/** The rules' yearly results against simply owning the market, what they are, and what the filter says today. */
-function System({ d }: { d: Lab }) {
+/** The rules' yearly results against simply owning the market, and what the rules are. */
+function Record({ d }: { d: Lab }) {
   const c = d.candidate;
   const m = c.metrics;
   const years = Object.keys(m["years%"]);
@@ -81,90 +81,110 @@ function System({ d }: { d: Lab }) {
     ["NIFTY 50", c.nifty],
   ];
   return (
-    <>
-      <p className="rounded-card bg-wash-profit px-4 py-3 text-body-sm">
-        <b>Backtest on 5 years of daily NSE prices:</b> {c.label} made {m["CAGR%"]}% a year with a worst fall of {m["maxDD%"]}%, against {c.ew["CAGR%"]}% a year for owning all stocks equally and{" "}
-        {c.nifty["CAGR%"]}% for NIFTY, after delivery costs. A backtest is not a promise: today&apos;s Nifty 500 list is used for the past, which flatters every long test, and live results will differ.
-      </p>
-      <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Growth a year" value={`${m["CAGR%"]}%`} hint={`NIFTY ${c.nifty["CAGR%"]}%`} tone="text-bullish" />
-        <Stat label="Worst fall" value={`${m["maxDD%"]}%`} hint={`NIFTY ${c.nifty["maxDD%"]}%`} tone="text-bearish" />
-        <Stat label="Trades taken" value={num(c.trades, 0)} hint={c.win === null ? undefined : `${c.win}% won`} />
-        <Stat label="Stocks tested" value={num(d.stocks, 0)} />
-        <Stat label="Trades simulated" value={num(d.trades, 0)} />
-        <Stat label="Strategies that work" value={`${Object.keys(d.strategies).length} of ${d.list.length}`} />
-      </dl>
+    <div className="flex flex-col gap-3">
       <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
-        <Panel title={c.label} note={`after ${d.cost_pct}% cost a round trip`}>
-          <ScrollRegion label="Yearly results">
-            <Table className="[&_:is(td,th)]:px-1.5 [&_td]:py-2 [&_tbody_tr:first-child]:bg-wash-profit">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Growth of the money</TableHead>
-                  {["A year", "Worst fall", "Sharpe"].map((h) => (
-                    <TableHead key={h} className="text-right">
-                      {h}
-                    </TableHead>
-                  ))}
-                  {years.map((y) => (
-                    <TableHead key={y} className="text-right">
-                      {y}
-                      {first.startsWith(y) && !first.endsWith("-01-01") ? "*" : ""}
-                    </TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map(([name, x]) => (
-                  <TableRow key={name}>
-                    <TableCell className="font-semibold">{name}</TableCell>
-                    <TableCell className="text-right font-num tabular-nums">{x["CAGR%"]}%</TableCell>
-                    <TableCell className="text-right font-num tabular-nums text-bearish">{x["maxDD%"]}%</TableCell>
-                    <TableCell className="text-right font-num tabular-nums">{x.Sharpe}</TableCell>
-                    {years.map((y) => (
-                      <TableCell key={y} className="text-right">
-                        <Pct v={x["years%"][y]} d={1} />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </ScrollRegion>
-          <p className="mb-3 mt-1 text-body-sm text-muted-foreground">
-            * from {formatDateIST(first)}. The test ends on {formatDateIST(last)}.
-          </p>
+        <Panel title={c.label} note={`After ${d.cost_pct}% cost a round trip`}>
+          <Figures
+            className="my-4 sm:grid sm:grid-cols-4 sm:gap-x-6"
+            items={[
+              { label: "Growth a year", value: `${num(m["CAGR%"], 1)}%`, tone: "text-bullish", hint: `All stocks ${num(c.ew["CAGR%"], 1)}%, NIFTY ${num(c.nifty["CAGR%"], 1)}%` },
+              { label: "Worst fall", value: `${num(m["maxDD%"], 1)}%`, tone: "text-bearish", hint: `All stocks ${num(c.ew["maxDD%"], 1)}%, NIFTY ${num(c.nifty["maxDD%"], 1)}%` },
+              { label: "Trades taken", value: num(c.trades, 0), hint: c.win === null ? undefined : `${num(c.win, 1)}% won` },
+              { label: "Strategies that work", value: `${Object.keys(d.strategies).length} of ${d.list.length}`, hint: `${num(d.trades, 0)} trades simulated on ${num(d.stocks, 0)} stocks` },
+            ]}
+          />
           <Growth c={c} />
-          <p className="mt-2 max-w-[80ch] text-body-sm text-muted-foreground">
+          <p className="mt-2 max-w-[100ch] text-body-sm text-muted-foreground">
             The flat stretches are cash. When NIFTY closes under its 200-day average the system stops buying and lets open trades finish: {off} of {c.regime.length} days.
-            {c.skipped.avg === null ? "" : ` The ${c.skipped.n} breakouts it skipped then averaged ${c.skipped.avg > 0 ? "+" : ""}${c.skipped.avg}% each after costs.`}
+            {c.skipped.avg === null ? "" : ` The ${c.skipped.n} breakouts it skipped then averaged ${pct(c.skipped.avg)} each after costs.`}
           </p>
         </Panel>
-        <div className="space-y-3">
-          <Panel title="Today">
-            <MarketFilter live={d.live} />
-          </Panel>
-          <Panel title="The rules">
-            <ol className="list-decimal space-y-1.5 pl-5 text-body-sm">
-              {c.rules.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ol>
-          </Panel>
-        </div>
+        <Panel title="The rules">
+          <ol className="flex list-decimal flex-col gap-2.5 pl-5 text-body marker:text-muted-foreground">
+            {c.rules.map((r) => {
+              const [name, rest] = r.split(/: (.*)/);
+              return (
+                <li key={r}>
+                  {rest ? (
+                    <>
+                      <b className="font-medium">{name}:</b> {rest}
+                    </>
+                  ) : (
+                    r
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </Panel>
       </div>
-    </>
+      <Panel title="Year by year" note={`From ${formatDateIST(first)} to ${formatDateIST(last)}`}>
+        <ScrollRegion label="Yearly results">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Growth of the money</TableHead>
+                {["A year", "Worst fall", "Sharpe"].map((h) => (
+                  <TableHead key={h} className="text-right">
+                    {h}
+                  </TableHead>
+                ))}
+                {years.map((y) => (
+                  <TableHead key={y} className="text-right">
+                    {y}
+                    {first.startsWith(y) && !first.endsWith("-01-01") ? "*" : ""}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map(([name, x]) => (
+                <TableRow key={name}>
+                  <TableCell className="whitespace-nowrap font-medium">{name}</TableCell>
+                  <TableCell className="text-right font-num tabular-nums">{num(x["CAGR%"], 1)}%</TableCell>
+                  <TableCell className="text-right font-num tabular-nums text-bearish">{num(x["maxDD%"], 1)}%</TableCell>
+                  <TableCell className="text-right font-num tabular-nums">{num(x.Sharpe)}</TableCell>
+                  {years.map((y) => (
+                    <TableCell key={y} className="text-right">
+                      <Pct v={x["years%"][y]} d={1} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollRegion>
+        <p className="mt-2 max-w-[100ch] text-body-sm text-muted-foreground">
+          * part of the year. A backtest is not a promise: today&apos;s Nifty 500 list is used for the past, which flatters every long test, and live results will differ.
+        </p>
+      </Panel>
+      {d.robust.length ? (
+        <Panel title="How it was checked">
+          <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+            {d.robust.map(([t, p]) => (
+              <div key={t}>
+                <dt className="text-headline">{t}</dt>
+                <dd className="text-body">{p}</dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+      ) : null}
+      <LabNote>
+        Backtest of {formatDateIST(d.built)} on 5 years of Yahoo daily candles: bought at the next day&apos;s open, the stop checked before the target, a gap through the stop filled at the open, ₹10 lakh in 10 slots of 10%.
+      </LabNote>
+    </div>
   );
 }
 
-const Section = ({ id, title, note, children }: { id: string; title: string; note: string; children: ReactNode }) => (
-  <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-24 space-y-3 pt-2">
-    <h2 id={`${id}-title`} className="text-title">
-      {title} <span className="text-body-sm font-normal text-muted-foreground">{note}</span>
-    </h2>
-    {children}
-  </section>
-);
+const TABS = [
+  ["record", "The system's record"],
+  ["radar", "Stocks in radar"],
+  ["breakouts", "Breakouts"],
+  ["momentum", "Monthly momentum"],
+  ["kinds", "What it works in"],
+  ["leaderboard", "Leaderboard"],
+] as const;
 
 export default function SwingLab() {
   useDocumentTitle("Swing lab");
@@ -173,14 +193,13 @@ export default function SwingLab() {
   const signs = useLab<Signs>("lab/signs", undefined, { every: 60_000 });
   // The engine's first minute: a wait, not a fault.
   const scanning = !!signs.error?.message.includes("being scanned");
-  // The sub-menu links to a part of this page; it exists only once the answer is here.
-  const { hash } = useLocation();
-  const ready = !!d;
-  useEffect(() => {
-    if (ready && hash) document.getElementById(hash.slice(1))?.scrollIntoView();
-  }, [ready, hash]);
+  // The tab lives in the address, where the sidebar's links to each part point.
+  const { hash, search } = useLocation();
+  const navigate = useNavigate();
+  const tab = TABS.find(([id]) => `#${id}` === hash)?.[0] ?? "record";
+  const waitForSigns = <LabState label="Breakouts" error={scanning ? null : signs.error} loading={scanning || signs.isPending} onRetry={() => void signs.refetch()} />;
   return (
-    <div className="space-y-3 pb-4">
+    <div className="flex flex-col gap-3 pb-4">
       <PageHeader
         variant="compact"
         title="Swing lab"
@@ -190,36 +209,35 @@ export default function SwingLab() {
       <LabState label="Swing lab" error={d ? null : q.error} loading={q.isPending} onRetry={() => void q.refetch()} />
       {d ? (
         <>
-          <System d={d} />
-          <Section id="radar" title="Stocks in radar" note={`${d.live ? `scanned ${formatDateIST(d.live.time * 1000)}, ${formatTimeIST(d.live.time * 1000)}, ` : ""}${d.live?.day ? "after every close, compared with live prices every minute of market hours" : "after the close"}. Click a stock for its chart`}>
-            <Radar d={d} />
-          </Section>
-          <Section id="breakouts" title="Breakouts" note="stocks about to break a high on daily, weekly or monthly candles, checked after every close. Click a stock for its chart">
-            {signs.data ? <Breakouts d={signs.data} /> : <LabState label="Breakouts" error={scanning ? null : signs.error} loading={scanning || signs.isPending} onRetry={() => void signs.refetch()} />}
-          </Section>
-          {signs.data?.momentum ? (
-            <Section id="momentum" title="Monthly momentum" note="the simplest rule that beat the market in both halves of the test">
-              <Momentum m={signs.data.momentum} />
-            </Section>
-          ) : null}
-          <Section id="kinds" title="What kind of stocks it works in" note="average net a trade of the system's own trades">
-            <Kinds profile={d.profile} />
-          </Section>
-          <Section id="leaderboard" title="Swing leaderboard" note="only the strategies that beat the average stock, in the years they were chosen on and afterwards">
-            <LabBoard d={d} />
-          </Section>
-          {d.robust.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-              {d.robust.map(([t, p]) => (
-                <Panel key={t} title={t}>
-                  <p className="text-body-sm">{p}</p>
-                </Panel>
-              ))}
+          <MarketFilter live={d.live} />
+          <Tabs value={tab} onValueChange={(v) => navigate({ search, hash: v }, { replace: true })}>
+            <div className="max-w-full overflow-x-auto">
+              <TabsList aria-label="Parts of the swing lab">
+                {TABS.map(([id, label]) => (
+                  <TabsTrigger key={id} value={id}>
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
             </div>
-          ) : null}
-          <LabNote>
-            Backtest of {d.built.replace("T", " ")} on 5 years of Yahoo daily candles, after {d.cost_pct}% cost a round trip: bought at the next day's open, the stop checked before the target, a gap through the stop filled at the open, ₹10 lakh in 10 slots of 10%.
-          </LabNote>
+            <TabsContent value="record">
+              <Record d={d} />
+            </TabsContent>
+            <TabsContent value="radar">
+              <Radar d={d} />
+            </TabsContent>
+            <TabsContent value="breakouts">{signs.data ? <Breakouts d={signs.data} /> : waitForSigns}</TabsContent>
+            <TabsContent value="momentum">
+              {signs.data?.momentum ? <Momentum m={signs.data.momentum} /> : signs.data ? <p className="text-body text-muted-foreground">The list for this month is not worked out yet.</p> : waitForSigns}
+            </TabsContent>
+            <TabsContent value="kinds">
+              <Kinds profile={d.profile} />
+            </TabsContent>
+            <TabsContent value="leaderboard">
+              <LabBoard d={d} />
+            </TabsContent>
+          </Tabs>
+          {tab === "record" ? null : <LabNote />}
         </>
       ) : null}
       <ChartPopup />

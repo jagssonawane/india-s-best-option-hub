@@ -2,18 +2,20 @@
 import { useState } from "react";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { num } from "@/components/stockScan/format";
+import { Segmented } from "@/components/strategy/Segmented";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatDateIST } from "@/lib/options";
 import type { BreakTf, NearBreak, Signs } from "@/lib/swing/api";
 import { ChartLink, ROW_LINK } from "./ChartPopup";
-import { Panel, Pct } from "./parts";
+import { Figures } from "./Figures";
+import { Meter, Panel, Pct } from "./parts";
 
-const TFS: { key: BreakTf; label: string; unit: string; high: string; past: string }[] = [
-  { key: "1d", label: "1 day", unit: "day", high: "50-day high", past: "49% broke out within 5 days, against 11% of other stocks. The average gain over the next 20 days was only 0.4% above the market's, about the cost of a trade." },
-  { key: "1w", label: "1 week", unit: "week", high: "52-week high", past: "55% broke out within 5 weeks, against 16% of other stocks. Over the next 8 weeks they gained 1.2% more than the market on average." },
-  { key: "1M", label: "1 month", unit: "month", high: "24-month high", past: "59% broke out within 5 months, against 29% of other stocks. Over the next 6 months they gained 1.9% more than the market on average, but more than half gained less than it." },
+/** Test of 2007 to 2026: share that broke out in time, the same for other stocks, and the gain over the market afterwards. */
+const TFS: { value: BreakTf; label: string; unit: string; high: string; broke: number; others: number; within: string; gain: number; after: string; caution: string }[] = [
+  { value: "1d", label: "1 day", unit: "day", high: "50-day high", broke: 49, others: 11, within: "5 days", gain: 0.4, after: "20 days", caution: "about the cost of a trade" },
+  { value: "1w", label: "1 week", unit: "week", high: "52-week high", broke: 55, others: 16, within: "5 weeks", gain: 1.2, after: "8 weeks", caution: "on average" },
+  { value: "1M", label: "1 month", unit: "month", high: "24-month high", broke: 59, others: 29, within: "5 months", gain: 1.9, after: "6 months", caution: "on average, but more than half gained less than the market" },
 ];
 const STATE = { above: ["Above, not closed", "warning"], near: ["About to", "info"], broke: ["Broke out", "bullish"] } as const;
 
@@ -21,24 +23,23 @@ const when = (r: NearBreak, unit: string) => (r.state !== "broke" ? "" : r.ago ?
 
 export function Breakouts({ d }: { d: Signs }) {
   const [tf, setTf] = useState<BreakTf>("1w");
-  const t = TFS.find((x) => x.key === tf)!;
+  const t = TFS.find((x) => x.value === tf)!;
   const rows = d.tf[tf];
   return (
     <Panel title={`Near the ${t.high}`} note={`${rows.length} of ${d.checked} stocks, close of ${formatDateIST(d.day)}`}>
-      <div className="mb-2 flex flex-wrap items-center gap-3">
-        <ToggleGroup type="single" size="sm" variant="outline" value={tf} onValueChange={(v) => v && setTf(v as BreakTf)} aria-label="Candle length">
-          {TFS.map((x) => (
-            <ToggleGroupItem key={x.key} value={x.key}>
-              {x.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <p className="max-w-[90ch] text-body-sm text-muted-foreground">
-          Rising {t.unit}s, at most one normal {t.unit}&apos;s range under a high that has stood for 5 {t.unit}s or more. <b>2007 to 2026:</b> {t.past}
-        </p>
-      </div>
+      <Segmented size="md" ariaLabel="Candle length" value={tf} options={TFS} onChange={setTf} />
+      <p className="my-3 max-w-[100ch] text-body-sm text-muted-foreground">
+        Rising {t.unit}s, at most one normal {t.unit}&apos;s range under a high that has stood for 5 {t.unit}s or more. Checked after every close. Click a stock for its chart.
+      </p>
+      <Figures
+        className="mb-4"
+        items={[
+          { label: `Broke out within ${t.within}`, value: `${t.broke}%`, hint: `of such stocks, 2007 to 2026. Others: ${t.others}%` },
+          { label: `Next ${t.after}, against the market`, value: <Pct v={t.gain} d={1} />, hint: t.caution },
+        ]}
+      />
       {rows.length ? (
-        <ScrollRegion label="Stocks near a breakout" className="max-h-[460px]">
+        <ScrollRegion label="Stocks near a breakout" className="max-h-[70vh]">
           <Table>
             <TableHeader>
               <TableRow>
@@ -84,31 +85,48 @@ export function Breakouts({ d }: { d: Signs }) {
 }
 
 export function Momentum({ m }: { m: NonNullable<Signs["momentum"]> }) {
+  const most = Math.max(1, ...m.stocks.map((s) => s.rise));
   return (
-    <Panel title="This month's 20 strongest stocks" note={`ranked at the close of ${formatDateIST(m.ranked)}`}>
-      <p className="mb-2 max-w-[100ch] text-body-sm text-muted-foreground">
-        Once a month, hold the 20 stocks with the biggest rise over 12 months, not counting the newest month, in equal parts. Hold cash while NIFTY is under its 200-day average. <b>Tested 2008 to 2026</b> on the 500 most traded stocks, after costs: 19.3% a year
-        against 9.6% for owning them all, ahead in both halves. The worst fall was 47%, and 8 of 19 years lost money. Companies that have since left the exchange are missing from the test, which flatters it.
+    <Panel title="This month's 20 strongest stocks" note={`Ranked at the close of ${formatDateIST(m.ranked)}`}>
+      <p className="mb-3 max-w-[100ch] text-body-sm text-muted-foreground">
+        The simplest rule that beat the market in both halves of the test. Once a month, hold the 20 stocks with the biggest rise over 12 months, not counting the newest month, in equal parts. Hold cash while NIFTY is under its 200-day average.
       </p>
+      <Figures
+        className="mb-4"
+        items={[
+          { label: "Growth a year, after costs", value: "19.3%", hint: "2008 to 2026, the 500 most traded stocks" },
+          { label: "Owning all of them", value: "9.6%", hint: "a year" },
+          { label: "Worst fall", value: "47%", tone: "text-bearish" },
+          { label: "Years that lost money", value: "8 of 19" },
+        ]}
+      />
       {m.cash ? (
-        <p className="text-body-sm">
+        <p className="text-body">
           <b>Cash this month:</b> NIFTY closed the month under its 200-day average.
         </p>
       ) : (
-        <ol className="grid gap-x-6 sm:grid-cols-2 xl:grid-cols-4">
-          {m.stocks.map((s) => (
-            <li key={s.sym} className="relative flex items-center justify-between gap-2 border-b border-separator py-1.5 text-body-sm">
+        <ol className="gap-x-10 md:columns-2">
+          {m.stocks.map((s, i) => (
+            <li key={s.sym} className="relative grid break-inside-avoid grid-cols-[1.5rem_minmax(0,1fr)_auto_7rem] items-center gap-x-3 rounded-md py-2 text-body hover:bg-muted">
+              <span className="text-right text-muted-foreground">{i + 1}</span>
               <span>
                 <ChartLink symbol={s.sym} className={ROW_LINK} /> {s.new ? <Badge variant="info">New</Badge> : null}
               </span>
-              <span className="whitespace-nowrap font-num tabular-nums">
-                +{num(s.rise, 0)}% · <Pct v={s.since} d={1} /> since
+              <span className="flex items-center gap-3">
+                <span className="w-16 max-sm:hidden">
+                  <Meter value={(s.rise / most) * 100} label={`Up ${num(s.rise, 0)}% in 12 months`} tone="bg-bullish" />
+                </span>
+                <span className="w-14 text-right font-num tabular-nums">+{num(s.rise, 0)}%</span>
+              </span>
+              <span className="whitespace-nowrap text-right font-num tabular-nums text-muted-foreground">
+                <Pct v={s.since} d={1} /> since
               </span>
             </li>
           ))}
         </ol>
       )}
-      {m.sell.length ? <p className="mt-2 text-body-sm">Left the list this month: {m.sell.join(", ")}.</p> : null}
+      {m.sell.length ? <p className="mt-3 text-body">Left the list this month: {m.sell.join(", ")}.</p> : null}
+      <p className="mt-3 max-w-[100ch] text-body-sm text-muted-foreground">Companies that have since left the exchange are missing from the test, which flatters it.</p>
     </Panel>
   );
 }

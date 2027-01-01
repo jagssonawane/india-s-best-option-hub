@@ -1,6 +1,7 @@
 import { whileTrading } from "@/lib/marketData/policy";
 import { PublishButton } from "@/components/desk/PublishButton";
 import { ScrollRegion } from "@/components/ScrollRegion";
+import { num } from "@/components/stockScan/format";
 import { Panel, TextLink } from "@/components/swing/parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDesk, type IctAnswer, type RuleMarket } from "@/lib/desk/api";
@@ -31,6 +32,7 @@ export function IctSetups({ market, onOpen }: { market: RuleMarket; onOpen: (sym
                 <TableHead className="px-3 text-right">Entry</TableHead>
                 <TableHead className="px-3 text-right">Stop</TableHead>
                 <TableHead className="px-3 text-right">Target 2R</TableHead>
+                <TableHead className="px-3 text-right" title="From entry to stop">Risk</TableHead>
                 <TableHead className="px-3">
                   <span className="sr-only">Publish</span>
                 </TableHead>
@@ -48,6 +50,7 @@ export function IctSetups({ market, onOpen }: { market: RuleMarket; onOpen: (sym
                   <TableCell className={cell}>{r.entry.toFixed(r.digits)}</TableCell>
                   <TableCell className={`${cell} text-bearish`}>{r.stop.toFixed(r.digits)}</TableCell>
                   <TableCell className={`${cell} text-bullish`}>{r.target.toFixed(r.digits)}</TableCell>
+                  <TableCell className={cell}>{num(Math.abs(1 - r.stop / r.entry) * 100, market === "fx" ? 2 : 1)}%</TableCell>
                   <TableCell className="px-3 text-right">
                     <PublishButton compact title={`${r.sym}: ICT/SMC buy setup`} text={line(r)} />
                   </TableCell>

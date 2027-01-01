@@ -5,15 +5,16 @@ import { num, pct } from "@/components/stockScan/format";
 import { Disclaimer } from "@/components/stockScan/parts";
 import { Segmented } from "@/components/strategy/Segmented";
 import { ChartLink, ChartPopup, ROW_LINK } from "@/components/swing/ChartPopup";
+import { ShapeSketch } from "@/components/swing/ShapeSketch";
 import { LabState, LabTag, Panel } from "@/components/swing/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { formatDateIST } from "@/lib/options";
 import { useLab, type BreakTf, type Shape, type Shapes } from "@/lib/swing/api";
 import { CANDLE_PATTERNS, type Past, type PatternInfo } from "@/lib/swing/candlePatterns";
+import { cn } from "@/lib/utils";
 
 const PAGE = 50;
 const TFS = [
@@ -45,6 +46,29 @@ function PastResult({ past: [gain, error, n], ahead }: { past: Past; ahead: stri
   );
 }
 
+/** The rule of each pattern and what stocks did after it. */
+const Rules = ({ patterns, tf, ahead }: { patterns: readonly PatternInfo[]; tf: BreakTf; ahead: string }) => (
+  <dl className="grid gap-x-8 gap-y-3 md:grid-cols-2">
+    {patterns.map((p) => (
+      <div key={p.name}>
+        <dt className="text-headline">{p.name}</dt>
+        <dd className="text-body">{p.rule}</dd>
+        <dd className="text-body-sm text-muted-foreground">
+          <PastResult past={p.past[tf]} ahead={ahead} />
+        </dd>
+      </div>
+    ))}
+  </dl>
+);
+
+/** A price with its distance from the close. */
+const Away = ({ price, close }: { price: number | null; close: number }) => (
+  <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
+    {num(price)}
+    {price === null ? null : <span className="block text-body-sm text-muted-foreground">{pct((price / close - 1) * 100, 1)}</span>}
+  </TableCell>
+);
+
 const distance = (r: Shape) => (r.dist_pct >= 0 ? `${num(r.dist_pct, 1)}% to go` : `${num(-r.dist_pct, 1)}% past`);
 
 export default function ChartPatterns() {
@@ -61,10 +85,10 @@ export default function ChartPatterns() {
   const patterns = candles ? CANDLE_PATTERNS : SHAPES;
   const inState = all.filter((r) => state === "all" || r.state === state || (state === "broke" && r.state === "above"));
   const rows = inState.filter((r) => !names.length || names.includes(r.name));
-  const shown = patterns.filter((p) => names.includes(p.name) || (!candles && !names.length));
+  const shown = patterns.filter((p) => names.includes(p.name));
   const reset = () => setLimit(PAGE);
   return (
-    <div className="space-y-3 pb-4">
+    <div className="flex flex-col gap-3 pb-4">
       <PageHeader
         variant="compact"
         title="Chart patterns"
@@ -79,129 +103,151 @@ export default function ChartPatterns() {
       ) : null}
       {d?.day ? (
         <>
-          <Panel title="Patterns" note={`${d.checked} stocks, close of ${formatDateIST(d.day)}`}>
-            <div className="mb-3 flex flex-wrap gap-3">
-              <Segmented
-                size="md"
-                ariaLabel="Kind of pattern"
-                value={candles ? "candles" : "shapes"}
-                options={[{ value: "shapes", label: "Chart shapes" }, { value: "candles", label: "Candlesticks" }]}
-                onChange={(v) => {
-                  setCandles(v === "candles");
-                  setNames([]);
-                  setState("all");
-                  reset();
-                }}
-              />
-              <Segmented size="md" ariaLabel="Candle length" value={tf} options={TFS} onChange={(v) => (setTf(v), reset())} />
-              <Segmented
-                size="md"
-                ariaLabel="State"
-                value={state}
-                options={
-                  candles
-                    ? [{ value: "all", label: "All" }, { value: "broke", label: "Confirmed" }, { value: "forming", label: "Waiting" }]
-                    : [{ value: "all", label: "All" }, { value: "broke", label: "Broke" }, { value: "near", label: "About to" }, { value: "forming", label: "Forming" }]
-                }
-                onChange={(v) => (setState(v), reset())}
-              />
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {patterns.filter((p) => !candles || names.includes(p.name) || inState.some((r) => r.name === p.name)).map((p) => (
-                <Chip
-                  key={p.name}
-                  selected={names.includes(p.name)}
-                  meta={inState.filter((r) => r.name === p.name).length}
-                  onClick={() => {
-                    setNames((c) => (c.includes(p.name) ? c.filter((x) => x !== p.name) : [...c, p.name]));
-                    reset();
-                  }}
-                >
-                  {p.name}
-                </Chip>
-              ))}
-            </div>
-          </Panel>
-          <Panel title={`${rows.length} found`} note={`On ${t.candles} candles`}>
-            {rows.length ? (
-              <ScrollRegion label="Stocks with a chart pattern" className="max-h-[620px]">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Stock</TableHead>
-                      <TableHead>Pattern</TableHead>
-                      <TableHead>State</TableHead>
-                      {(candles ? ["Close", "Confirms at", "Distance", "Fails at", "Volume"] : ["Close", "Line", "Distance", "Stop", "Height target", "Length", "Volume"]).map((h) => (
-                        <TableHead key={h} className="text-right">
-                          {h}
-                        </TableHead>
-                      ))}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.slice(0, limit).map((r) => (
-                      <TableRow key={`${r.sym} ${r.name}`} className="relative">
-                        <TableCell>
-                          <ChartLink symbol={r.sym} tf="1d" shape={`${tf}:${r.kind}:${r.side}`} className={ROW_LINK} />
-                          <span className="block text-body-sm text-muted-foreground">{r.sector}</span>
-                        </TableCell>
-                        <TableCell className={r.side > 0 ? "text-bullish" : "text-bearish"}>
-                          {r.name}
-                          {r.kind === "line" ? <span className="block text-body-sm text-muted-foreground">{r.touches} touches</span> : null}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <Badge variant={STATE[r.state][1]}>{candles ? CANDLE_STATE[r.state] : STATE[r.state][0]}</Badge>{" "}
-                          {r.ago === null ? null : <span className="text-body-sm text-muted-foreground">{r.ago ? `${r.ago} ${t.unit}${r.ago === 1 ? "" : "s"} ago` : `last ${t.unit}`}</span>}
-                        </TableCell>
-                        <TableCell className="text-right font-num tabular-nums">{num(r.close)}</TableCell>
-                        <TableCell className="text-right font-num tabular-nums">{num(r.line)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-right font-num tabular-nums">{distance(r)}</TableCell>
-                        <TableCell className="text-right font-num tabular-nums">{num(r.stop)}</TableCell>
-                        {candles ? null : (
-                          <>
-                            <TableCell className="text-right font-num tabular-nums">{num(r.target)}</TableCell>
-                            <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
-                              {r.candles} {t.unit}s
-                            </TableCell>
-                          </>
-                        )}
-                        <TableCell className="text-right font-num tabular-nums">{r.vol === null ? num(null) : `${num(r.vol, 1)}×`}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </ScrollRegion>
-            ) : (
-              <p className="text-body-sm text-muted-foreground">No stock shows this now.</p>
-            )}
-            {rows.length > limit ? (
-              <Button className="mt-2" size="pill" variant="secondary" onClick={() => setLimit(limit + PAGE)}>
-                Show {Math.min(PAGE, rows.length - limit)} more
-              </Button>
-            ) : null}
-            <p className="mt-2 max-w-[100ch] text-body-sm text-muted-foreground">
-              {candles
-                ? "Patterns of the last 3 finished candles, the newest of each direction. Confirmed: a later candle closed beyond the pattern's high, or its low when it points down. After a close beyond the other end it leaves the list. Volume: the pattern's last candle against the 20 before it."
-                : "Stop: beyond the last swing of the pattern. Height target: the pattern's height measured from its line, a textbook figure and not a forecast. Volume: the breaking candle against the 20 before it."}
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented
+              size="md"
+              ariaLabel="Kind of pattern"
+              value={candles ? "candles" : "shapes"}
+              options={[{ value: "shapes", label: "Chart shapes" }, { value: "candles", label: "Candlesticks" }]}
+              onChange={(v) => {
+                setCandles(v === "candles");
+                setNames([]);
+                setState("all");
+                reset();
+              }}
+            />
+            <Segmented size="md" ariaLabel="Candle length" value={tf} options={TFS} onChange={(v) => (setTf(v), reset())} />
+            <Segmented
+              size="md"
+              ariaLabel="State"
+              value={state}
+              options={
+                candles
+                  ? [{ value: "all", label: "All" }, { value: "broke", label: "Confirmed" }, { value: "forming", label: "Waiting" }]
+                  : [{ value: "all", label: "All" }, { value: "broke", label: "Broke" }, { value: "near", label: "About to" }, { value: "forming", label: "Forming" }]
+              }
+              onChange={(v) => (setState(v), reset())}
+            />
+            <p className="text-body-sm text-muted-foreground sm:ml-auto">
+              {d.checked} stocks, close of {formatDateIST(d.day)}
             </p>
-          </Panel>
+          </div>
+          <div className="grid items-start gap-3 xl:grid-cols-[208px_minmax(0,1fr)]">
+            <Panel title="Patterns" actions={names.length ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => (setNames([]), reset())}>Show all</Button> : null}>
+              <ul className="flex flex-wrap gap-1.5 xl:-mx-1.5 xl:flex-col xl:gap-0.5">
+                {patterns.filter((p) => !candles || names.includes(p.name) || inState.some((r) => r.name === p.name)).map((p) => {
+                  const on = names.includes(p.name);
+                  const [gain, , seen] = p.past[tf];
+                  return (
+                    <li key={p.name}>
+                      <button
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => {
+                          setNames((c) => (on ? c.filter((x) => x !== p.name) : [...c, p.name]));
+                          reset();
+                        }}
+                        className={cn(
+                          "grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-2 rounded-md px-2.5 py-1.5 text-left text-body transition-colors duration-fast hover:bg-muted focus-visible:shadow-focus focus-visible:outline-none max-xl:min-h-11 max-xl:items-center max-xl:border max-xl:border-border",
+                          on && "bg-muted font-medium",
+                        )}
+                      >
+                        <span>{p.name}</span>
+                        <span className="text-right font-num tabular-nums text-muted-foreground">{inState.filter((r) => r.name === p.name).length}</span>
+                        <span className="col-span-2 text-body-sm text-muted-foreground max-xl:hidden">{seen < ENOUGH ? "too few past cases to judge" : `${pct(gain, 1)} against the average`}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Panel>
+            <Panel title={`${rows.length} found`} note={`On ${t.candles} candles. Click a stock to see the pattern on its chart`}>
+              {names.length ? (
+                <div className="mb-4 mt-1">
+                  <Rules patterns={shown} tf={tf} ahead={candles ? t.soon : t.ahead} />
+                </div>
+              ) : null}
+              {rows.length ? (
+                <ScrollRegion label="Stocks with a chart pattern" className="max-h-[75vh]">
+                  <Table className="[&_:is(td,th)]:px-2">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Stock</TableHead>
+                        <TableHead>Pattern</TableHead>
+                        <TableHead>State</TableHead>
+                        {(candles ? ["Close", "Confirms at", "Fails at", "Volume"] : ["Close", "Line", "Stop", "Target", "Volume"]).map((h) => (
+                          <TableHead key={h} className="whitespace-nowrap text-right">
+                            {h}
+                          </TableHead>
+                        ))}
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {rows.slice(0, limit).map((r) => (
+                        <TableRow key={`${r.sym} ${r.name}`} className="relative">
+                          <TableCell>
+                            <ChartLink symbol={r.sym} tf="1d" shape={`${tf}:${r.kind}:${r.side}`} className={ROW_LINK} />
+                            <span className="block max-w-32 truncate text-body-sm text-muted-foreground" title={r.sector}>
+                              {r.sector}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2.5">
+                              {candles ? null : <ShapeSketch shape={r} />}
+                              <div>
+                                <span className={r.side > 0 ? "text-bullish" : "text-bearish"}>{r.name}</span>
+                                {candles ? null : (
+                                  <span className="block text-body-sm text-muted-foreground">
+                                    {r.kind === "line" ? `${r.touches} touches, ` : ""}
+                                    {r.candles} {t.unit}s long
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <Badge variant={STATE[r.state][1]}>{candles ? CANDLE_STATE[r.state] : STATE[r.state][0]}</Badge>{" "}
+                            {r.ago === null ? null : <span className="block pt-0.5 text-body-sm text-muted-foreground">{r.ago ? `${r.ago} ${t.unit}${r.ago === 1 ? "" : "s"} ago` : `last ${t.unit}`}</span>}
+                          </TableCell>
+                          <TableCell className="text-right font-num tabular-nums">{num(r.close)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
+                            {num(r.line)}
+                            <span className="block text-body-sm text-muted-foreground">{distance(r)}</span>
+                          </TableCell>
+                          <Away price={r.stop} close={r.close} />
+                          {candles ? null : <Away price={r.target} close={r.close} />}
+                          <TableCell className="text-right font-num tabular-nums">{r.vol === null ? num(null) : `${num(r.vol, 1)}×`}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </ScrollRegion>
+              ) : (
+                <p className="text-body text-muted-foreground">No stock shows this now.</p>
+              )}
+              {rows.length > limit ? (
+                <Button className="mt-2" size="pill" variant="secondary" onClick={() => setLimit(limit + PAGE)}>
+                  Show {Math.min(PAGE, rows.length - limit)} more
+                </Button>
+              ) : null}
+              <p className="mt-3 max-w-[100ch] text-body-sm text-muted-foreground">
+                {candles
+                  ? "Patterns of the last 3 finished candles, the newest of each direction. Confirmed: a later candle closed beyond the pattern's high, or its low when it points down. After a close beyond the other end it leaves the list. Volume: the pattern's last candle against the 20 before it."
+                  : "In the sketch the dashed line is the one that has to break and the dot is the last close. Stop: beyond the last swing of the pattern. Target: the pattern's height measured from its line, a textbook figure and not a forecast. Volume: the breaking candle against the 20 before it."}
+              </p>
+            </Panel>
+          </div>
           <Panel title="How they are found, and what they earned">
-            <p className="mb-2 max-w-[100ch] text-body-sm">
+            <p className="max-w-[100ch] text-body">
               <b>No pattern is a reason to buy by itself.</b> {candles
                 ? `In our test stocks did no better than the average stock after any of these 30 on daily candles. ${names.length ? "" : "Choose a pattern above for its rule and its own result."}`
                 : "In our test none that points up beat the average stock reliably. The one clear result is a warning: stocks that closed below a monthly trend line did worse than the average stock over the next 6 months."}
             </p>
-            <dl className="grid gap-x-6 gap-y-3 md:grid-cols-2">
-              {shown.map((p) => (
-                <div key={p.name} className="text-body-sm">
-                  <dt className="font-semibold">{p.name}</dt>
-                  <dd>{p.rule}</dd>
-                  <dd className="text-muted-foreground">
-                    <PastResult past={p.past[tf]} ahead={candles ? t.soon : t.ahead} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            {candles || names.length ? null : (
+              <div className="mt-4">
+                <Rules patterns={SHAPES} tf={tf} ahead={t.ahead} />
+              </div>
+            )}
           </Panel>
           <Disclaimer />
         </>

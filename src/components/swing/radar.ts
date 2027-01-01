@@ -1,23 +1,29 @@
 /** The words and distance of a radar stock that waits for its trigger. */
-import { num } from "@/components/stockScan/format";
 import { formatTimeIST } from "@/lib/options";
 import type { Forming, SwingLab } from "@/lib/swing/api";
 
-export const signed = (v: number | undefined, unit = "") => (v === undefined ? "–" : `${v > 0 ? "+" : ""}${num(v)}${unit}`);
+export interface Waiting {
+  tag: [string, "info" | "warning" | "neutral"];
+  /** What its crossing of the trigger means, when it crossed today. */
+  note: string;
+  now: number;
+  /** Per cent from the price up to the trigger; negative above it. */
+  dist: number;
+  /** The gain at the target as a multiple of the risk. */
+  reward: number;
+}
 
 /** A waiting stock at its live price. Above the trigger is not an entry yet: the close and its volume decide. */
-export function waiting(x: Forming): { row: { tag: [string, "info" | "warning" | "neutral"]; detail: string }; dist: number } {
+export function waiting(x: Forming): Waiting {
   const now = x.now ?? x.close;
-  const dist = x.now === undefined ? x.dist_pct : (x.trigger / now - 1) * 100;
   const above = x.now !== undefined && x.now > x.trigger;
-  const crossed = x.crossed ? formatTimeIST(x.crossed * 1000) : null;
-  const where = above ? `above the trigger since ${crossed}, needs the close` : `${num(dist)}% to trigger${crossed ? `, was above it at ${crossed}` : ""}`;
+  const crossed = x.crossed ? formatTimeIST(x.crossed * 1000).replace(" IST", "") : null;
   return {
-    dist,
-    row: {
-      tag: above ? ["Above trigger", "warning"] : crossed ? ["Fell back", "neutral"] : ["Ready", "info"],
-      detail: `${x.now === undefined ? "close" : "now"} ₹${num(now)} · ${where} · SL ₹${num(x.stop)} · T ₹${num(x.target)} · risk ${num(x.risk_pct)}% · 1:${num((x.target - x.trigger) / (x.trigger - x.stop), 0)} · strength vs NIFTY ${signed(x.rs63)}`,
-    },
+    now,
+    dist: x.now === undefined ? x.dist_pct : (x.trigger / now - 1) * 100,
+    reward: (x.target - x.trigger) / (x.trigger - x.stop),
+    tag: above ? ["Above trigger", "warning"] : crossed ? ["Fell back", "neutral"] : ["Ready", "info"],
+    note: above ? `${crossed ? `since ${crossed}, ` : ""}needs the close` : crossed ? `was above at ${crossed}` : "",
   };
 }
 

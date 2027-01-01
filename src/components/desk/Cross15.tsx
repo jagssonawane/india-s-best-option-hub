@@ -5,6 +5,7 @@ import { num } from "@/components/stockScan/format";
 import { Segmented } from "@/components/strategy/Segmented";
 import { CROSS_15 } from "@/lib/swing/calc";
 import { ChartLink } from "@/components/swing/ChartPopup";
+import { Figures } from "@/components/swing/Figures";
 import { LabState, Panel, Pct } from "@/components/swing/parts";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -34,9 +35,14 @@ export function Cross15() {
       <p className="mb-2 max-w-[100ch] text-body-sm text-muted-foreground">
         Buy when the 40 EMA closes above the 75, sell when it closes below. Listed for one session, while the cross holds and the stop was not touched. The stop is beyond the last 20 candles, the target twice that far.
       </p>
-      <p className="mb-3 max-w-[100ch] text-body-sm">
-        <b className="text-warning">No edge in the test.</b> 2022 to 2026, 65,951 trades: buys won 40% and made 0.18% each as futures, the same as the market did in that time. Sells won 36% and lost 0.06%.
-      </p>
+      <Figures
+        className="mb-4"
+        items={[
+          { label: "Verdict of the test", value: "No edge", tone: "text-warning", hint: "65,951 trades, 2022 to 2026" },
+          { label: "Buys won", value: "40%", hint: "+0.18% each as futures, the same as the market did" },
+          { label: "Sells won", value: "36%", hint: "−0.06% each" },
+        ]}
+      />
       {rows.length ? (
         <ScrollRegion label="Stocks with a cross" className="max-h-[70vh]">
           <Table>

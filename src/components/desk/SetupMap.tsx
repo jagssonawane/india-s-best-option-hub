@@ -29,7 +29,7 @@ export function SetupMap({ points, onOpen }: { points: readonly MapPoint[]; onOp
         ))}
         <span className="text-muted-foreground">Bigger dot: more past trades</span>
       </p>
-      <div className="h-80" role="img" aria-label={`${points.length} setups by risk and past result. The table below has the same numbers.`}>
+      <div className="h-[clamp(20rem,55vh,36rem)]" role="img" aria-label={`${points.length} setups by risk and past result. The list has the same numbers.`}>
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{ top: 8, right: 12, bottom: 18, left: 4 }}>
             <CartesianGrid {...gridProps} />

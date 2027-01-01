@@ -24,7 +24,7 @@ export function LabBoard({ d }: { d: SwingLab }) {
   const most = Math.max(0.3, ...rows.flatMap((r) => [Math.abs(r.excess), Math.abs(r.OOS_exc)]));
   return (
     <Panel
-      title={`${rows.length} strategies beat simply owning every stock`}
+      title="Swing leaderboard"
       actions={
         <div className="flex flex-wrap items-center gap-2 text-body-sm">
           <span>
@@ -34,6 +34,9 @@ export function LabBoard({ d }: { d: SwingLab }) {
         </div>
       }
     >
+      <p className="mb-3 max-w-[100ch] text-body-sm text-muted-foreground">
+        {rows.length} of {d.list.length} strategies beat simply owning every stock, in the years they were chosen on and afterwards. Click a row to see its trades on a chart.
+      </p>
       <ScrollRegion label="Swing strategies">
         <Table className="[&_:is(td,th)]:px-1.5 [&_th]:whitespace-normal">
           <TableHeader>
@@ -106,9 +109,10 @@ export function LabBoard({ d }: { d: SwingLab }) {
         </Table>
       </ScrollRegion>
       <p className="mt-2 max-w-[80ch] text-body-sm text-muted-foreground">
-        ★ is the swing system. Click a row to see its trades on a chart. Edge is a trade's return minus that of all stocks, equally weighted, over the same days: it takes out the bull market. The year columns are the average net result of a trade.
+        ★ is the swing system. Edge is a trade's return minus that of all stocks, equally weighted, over the same days: it takes out the bull market. The year columns are the average net result of a trade.
       </p>
-      <p className="mt-2 text-body-sm text-muted-foreground">Dropped, because they had no edge over the average stock or lost it in the unseen years:</p>
+      <h3 className="mt-5 text-headline">Dropped</h3>
+      <p className="mb-2 text-body-sm text-muted-foreground">They had no edge over the average stock, or lost it in the unseen years.</p>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-body-sm">
         {d.removed.map((s) => (
           <li key={s}>

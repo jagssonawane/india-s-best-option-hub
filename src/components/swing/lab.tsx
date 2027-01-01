@@ -1,197 +1,305 @@
-/** The parts of the Swing lab under its results: the market filter, the radar and the kinds of stock. */
-import { Fragment, useState, type ReactNode } from "react";
+/** The parts of the Swing lab beside its record: the market filter, the radar and the kinds of stock. */
+import { useState, type ReactNode } from "react";
+import { ScrollRegion } from "@/components/ScrollRegion";
 import { num } from "@/components/stockScan/format";
+import { Segmented } from "@/components/strategy/Segmented";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateIST, formatTimeIST } from "@/lib/options";
 import type { SwingLab } from "@/lib/swing/api";
 import { cn } from "@/lib/utils";
 import { ChartLink, ROW_LINK } from "./ChartPopup";
+import { Figures } from "./Figures";
 import { Meter, Panel, Pct } from "./parts";
-import { kindEnds, signed, waiting } from "./radar";
+import { kindEnds, waiting } from "./radar";
 
-const day = (t: number | undefined) => (t ? formatDateIST(t * 1000) : "–");
+const NUM = "whitespace-nowrap text-right font-num tabular-nums";
+const day = (t: number | undefined) => (t ? formatDateIST(t * 1000) : num(null));
+type Live = NonNullable<SwingLab["live"]>;
 
+/** Whether the system may buy today. It decides how to read every tab, so it stays above them. */
 export function MarketFilter({ live }: { live: SwingLab["live"] }) {
   if (!live) return <p className="text-body-sm text-muted-foreground">The engine is scanning the stocks. This takes about a minute after it starts.</p>;
   return (
-    <div className={cn("space-y-0.5 rounded-md p-3 text-body-sm", live.mkt_up ? "bg-wash-profit" : "bg-wash-loss")}>
+    <div data-tour="market-filter" className={cn("flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-md px-3 py-2 text-body-sm", live.mkt_up ? "bg-wash-profit" : "bg-wash-loss")}>
       <p className={cn("text-headline", live.mkt_up ? "text-bullish" : "text-bearish")}>{live.mkt_up ? "Market filter on: new buys allowed" : "Market filter off: no new buys"}</p>
       <p className="font-num tabular-nums">
         NIFTY {num(live.nifty, 1)}, 200-day average {num(live.nifty_200, 1)} (<Pct v={(live.nifty / live.nifty_200 - 1) * 100} d={1} />)
       </p>
       <p>
-        {live.day ? `Close of ${formatDateIST(live.day)}, ${live.checked} of ${live.of} stocks` : `Scanned ${formatDateIST(live.time * 1000)}, ${formatTimeIST(live.time * 1000)}`}
-        {live.live_at ? `; live prices checked ${formatDateIST(live.live_at * 1000)}, ${formatTimeIST(live.live_at * 1000)}` : null}
+        {live.day ? `Close of ${formatDateIST(live.day)}, ${live.checked} of ${live.of} stocks. ` : ""}Scanned {formatDateIST(live.time * 1000)}, {formatTimeIST(live.time * 1000)}
+        {live.live_at ? `. Live prices checked ${formatDateIST(live.live_at * 1000)}, ${formatTimeIST(live.live_at * 1000)}` : null}
       </p>
     </div>
   );
 }
 
-interface Row {
-  sym: string;
-  key: string;
-  tag?: [string, "info" | "bullish" | "warning" | "neutral"];
-  /** The market filter forbids this buy today. */
-  blocked?: boolean;
-  beside?: string;
-  right: ReactNode;
-  detail: string;
-  meter?: ReactNode;
+/** A table of stocks; the first heading is on the left, those in `left` too. Every row opens its chart with the past trades. */
+function StockTable({ label, heads, left = [], empty, children }: { label: string; heads: string[]; left?: string[]; empty: string; children: ReactNode[] }) {
+  if (!children.length) return <p className="text-body text-muted-foreground">{empty}</p>;
+  return (
+    <ScrollRegion label={label} className="max-h-[70vh]">
+      <Table className="[&_:is(td,th)]:px-2.5">
+        <TableHeader>
+          <TableRow>
+            {heads.map((h, i) => (
+              <TableHead key={h} className={cn("whitespace-nowrap", i > 0 && !left.includes(h) && "text-right")}>
+                {h}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>{children}</TableBody>
+      </Table>
+    </ScrollRegion>
+  );
 }
 
-/** One card of the radar: every stock opens its chart with the past trades and today's setup drawn. */
-function List({ title, count, note, rows, empty }: { title: string; count: string; note: string; rows: Row[]; empty: string }) {
+const Stock = ({ sym, sector }: { sym: string; sector?: string }) => (
+  <TableCell>
+    <ChartLink symbol={sym} trades className={ROW_LINK} />
+    {sector ? <span className="block text-body-sm text-muted-foreground">{sector}</span> : null}
+  </TableCell>
+);
+
+function WaitingStocks({ live }: { live: Live | null }) {
+  const rows = (live?.forming ?? []).map((x) => ({ x, ...waiting(x) })).sort((a, b) => a.dist - b.dist);
+  const far = Math.max(5, ...rows.map((r) => r.dist));
   return (
-    <Panel title={title} note={count}>
-      <p className="mb-2 text-body-sm text-muted-foreground">{note}</p>
-      {rows.length ? (
-        <ul className="max-h-[420px] divide-y divide-separator overflow-y-auto pr-2" aria-label={title}>
-          {rows.map((r) => (
-            <li key={r.key} className="relative space-y-1 rounded-md px-1.5 py-2 text-body-sm hover:bg-wash-info">
-              <p className="flex items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-2">
-                  <ChartLink symbol={r.sym} trades className={ROW_LINK} />
-                  {r.tag ? <Badge variant={r.tag[1]}>{r.tag[0]}</Badge> : null}
-                  {r.blocked ? <Badge variant="bearish">Filter off</Badge> : null}
-                  {r.beside ? <span className="truncate text-muted-foreground">{r.beside}</span> : null}
-                </span>
-                <b className="shrink-0 font-num tabular-nums">{r.right}</b>
-              </p>
-              <p className="font-num tabular-nums text-muted-foreground">{r.detail}</p>
-              {r.meter}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-body-sm text-muted-foreground">{empty}</p>
-      )}
+    <StockTable
+      label="Stocks waiting for the trigger"
+      heads={["Stock", "State", "Price", "Buy above", "To the trigger", "Stop", "Target", "Risk", "Against NIFTY"]}
+      left={["State"]}
+      empty={live ? "No stock has a ready base right now. In a weak market few stocks hold near their highs." : "Scanning the stocks."}
+    >
+      {rows.map(({ x, tag, note, now, dist, reward }) => (
+        <TableRow key={x.sym} className="relative">
+          <Stock sym={x.sym} />
+          <TableCell className="whitespace-nowrap">
+            <Badge variant={tag[1]}>{tag[0]}</Badge>
+            {note ? <span className="block pt-0.5 text-body-sm text-muted-foreground">{note}</span> : null}
+          </TableCell>
+          <TableCell className={NUM}>
+            {num(now)}
+            {x.now === undefined ? <span className="block text-body-sm text-muted-foreground">last close</span> : null}
+          </TableCell>
+          <TableCell className={cn(NUM, "font-medium")}>{num(x.trigger)}</TableCell>
+          <TableCell className={NUM}>
+            {dist < 0 ? `${num(-dist)}% above` : `${num(dist)}% to go`}
+            <div className="ml-auto mt-1 w-24">
+              <Meter value={Math.max(4, 100 - (dist / far) * 100)} label={dist < 0 ? "Above its trigger" : `${num(dist)}% away from its trigger`} />
+            </div>
+          </TableCell>
+          <TableCell className={NUM}>{num(x.stop)}</TableCell>
+          <TableCell className={NUM}>
+            {num(x.target)}
+            <span className="block text-body-sm text-muted-foreground">{num(reward, 0)}× the risk</span>
+          </TableCell>
+          <TableCell className={NUM}>{num(x.risk_pct)}%</TableCell>
+          <TableCell className={NUM}>
+            <Pct v={x.rs63} d={1} />
+          </TableCell>
+        </TableRow>
+      ))}
+    </StockTable>
+  );
+}
+
+/** Where the price stands between the stop, on the left, and the target. */
+function Track({ stop, target, entry, now }: { stop: number; target: number | null; entry: number; now: number }) {
+  if (!target) return <>{num(stop)}</>;
+  const at = (v: number) => `${Math.max(0, Math.min(100, ((v - stop) / (target - stop)) * 100))}%`;
+  return (
+    <div className="ml-auto w-44">
+      <div className="relative h-1.5 rounded-pill bg-muted" role="img" aria-label={`Price ${num(now)} between stop ${num(stop)} and target ${num(target)}, entry ${num(entry)}`}>
+        <span className="absolute inset-y-0 w-px bg-muted-foreground" style={{ left: at(entry) }} />
+        <span className={cn("absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-pill", now >= entry ? "bg-bullish" : "bg-bearish")} style={{ left: at(now) }} />
+      </div>
+      <p className="mt-1 flex justify-between text-body-sm text-muted-foreground">
+        <span>{num(stop)}</span>
+        <span>{num(target)}</span>
+      </p>
+    </div>
+  );
+}
+
+function Triggered({ live }: { live: Live | null }) {
+  return (
+    <StockTable label="Triggered stocks" heads={["Stock", "Buy near", "Price", "Stop", "Target", "Against NIFTY"]} empty="Nothing triggered at the last close.">
+      {(live?.signals ?? []).map((x) => (
+        <TableRow key={x.sym} className="relative">
+          <Stock sym={x.sym} />
+          <TableCell className={cn(NUM, "font-medium")}>{num(x.p_in)}</TableCell>
+          <TableCell className={NUM}>{num(x.now)}</TableCell>
+          <TableCell className={NUM}>{num(x.stop)}</TableCell>
+          <TableCell className={NUM}>{num(x.target)}</TableCell>
+          <TableCell className={NUM}>
+            <Pct v={x.rs63} d={1} />
+          </TableCell>
+        </TableRow>
+      ))}
+    </StockTable>
+  );
+}
+
+function OpenTrades({ live }: { live: Live | null }) {
+  return (
+    <StockTable label="Open trades" heads={["Stock", "State", "Since", "Entry", "Price", "Result", "Stop to target"]} left={["State"]} empty="No trade is open. With the market filter off the system is in cash.">
+      {(live?.open ?? []).map((x) => {
+        const now = x.now ?? x.p_out ?? x.p_in;
+        const atStop = x.now !== undefined && x.now <= x.stop;
+        const atTarget = x.now !== undefined && !!x.target && x.now >= x.target;
+        return (
+          <TableRow key={`${x.sym}-${x.t_in}`} className="relative">
+            <Stock sym={x.sym} />
+            <TableCell>
+              <Badge variant={atStop ? "warning" : atTarget ? "bullish" : "neutral"}>{atStop ? "At stop" : atTarget ? "At target" : "Open"}</Badge>
+            </TableCell>
+            <TableCell className={NUM}>{day(x.t_in)}</TableCell>
+            <TableCell className={NUM}>{num(x.p_in)}</TableCell>
+            <TableCell className={NUM}>
+              {num(now)}
+              {x.now === undefined ? <span className="block text-body-sm text-muted-foreground">last close</span> : null}
+            </TableCell>
+            <TableCell className={cn(NUM, "font-medium")}>
+              <Pct v={(now / x.p_in - 1) * 100} d={1} />
+            </TableCell>
+            <TableCell className={NUM}>
+              <Track stop={x.stop} target={x.target} entry={x.p_in} now={now} />
+            </TableCell>
+          </TableRow>
+        );
+      })}
+    </StockTable>
+  );
+}
+
+function ClosedTrades({ live }: { live: Live | null }) {
+  return (
+    <StockTable label="Closed trades" heads={["Stock", "In", "Out", "Entry", "Exit", "Result", "Times the risk"]} empty="No trade was closed in the last two weeks.">
+      {(live?.recent ?? []).map((x) => (
+        <TableRow key={`${x.sym}-${x.t_in}`} className="relative">
+          <Stock sym={x.sym} />
+          <TableCell className={NUM}>{day(x.t_in)}</TableCell>
+          <TableCell className={NUM}>{day(x.t_out)}</TableCell>
+          <TableCell className={NUM}>{num(x.p_in)}</TableCell>
+          <TableCell className={NUM}>{num(x.p_out)}</TableCell>
+          <TableCell className={cn(NUM, "font-medium")}>
+            <Pct v={x.pct} />
+          </TableCell>
+          <TableCell className={NUM}>{num(x.R)}R</TableCell>
+        </TableRow>
+      ))}
+    </StockTable>
+  );
+}
+
+function BestStocks({ rows }: { rows: SwingLab["best_stocks"] }) {
+  const best = Math.max(1, ...rows.map((x) => x.avg));
+  return (
+    <StockTable label="Stocks where it worked best" heads={["Stock", "Trades", "Won", "Average a trade", "All trades together"]} empty="None yet.">
+      {rows.map((x) => (
+        <TableRow key={x.sym} className="relative">
+          <Stock sym={x.sym} sector={x.sector} />
+          <TableCell className={NUM}>{x.n}</TableCell>
+          <TableCell className={NUM}>{num(x.win, 1)}%</TableCell>
+          <TableCell className={NUM}>
+            <Pct v={x.avg} className="font-medium" />
+            <div className="ml-auto mt-1 w-24">
+              <Meter value={(x.avg / best) * 100} label={`${x.avg}% a trade`} tone="bg-bullish" />
+            </div>
+          </TableCell>
+          <TableCell className={NUM}>
+            <Pct v={x.tot} />
+          </TableCell>
+        </TableRow>
+      ))}
+    </StockTable>
+  );
+}
+
+const NOTES = {
+  waiting: "Uptrend, near the 52-week high, tight 10-day base. A close above the trigger on 1.3× the usual volume is the entry.",
+  triggered: "Fired at the last close: buy at the next open.",
+  open: "Trades the system still holds. The mark on the bar is the entry, the dot is the price.",
+  closed: "Trades of the last two weeks that ended.",
+  best: "The system's own trades, 4 or more each, average after costs. Few trades each: a list to watch, not a promise.",
+} as const;
+
+export function Radar({ d }: { d: SwingLab }) {
+  const [view, setView] = useState<keyof typeof NOTES>("waiting");
+  const { live } = d;
+  const count = (list?: readonly unknown[]) => (live ? ` ${list?.length ?? 0}` : "");
+  return (
+    <Panel title="Stocks in radar" note="Compared with live prices every minute of market hours. Click a stock for its chart">
+      <div className="max-w-full overflow-x-auto pb-0.5">
+        <Segmented
+          size="md"
+          ariaLabel="Radar list"
+          itemClassName="min-w-fit"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "waiting", label: `Waiting for the trigger${count(live?.forming)}` },
+            { value: "triggered", label: `Triggered${count(live?.signals)}` },
+            { value: "open", label: `Open trades${count(live?.open)}` },
+            { value: "closed", label: `Just closed${count(live?.recent)}` },
+            { value: "best", label: `Worked best ${d.best_stocks.length}` },
+          ]}
+        />
+      </div>
+      <p className="my-3 max-w-[100ch] text-body-sm text-muted-foreground">
+        {NOTES[view]}
+        {live && !live.mkt_up && (view === "waiting" || view === "triggered") ? <span className="text-bearish"> The market filter is off, so the system buys none of them today.</span> : null}
+      </p>
+      {view === "waiting" ? <WaitingStocks live={live} /> : view === "triggered" ? <Triggered live={live} /> : view === "open" ? <OpenTrades live={live} /> : view === "closed" ? <ClosedTrades live={live} /> : <BestStocks rows={d.best_stocks} />}
     </Panel>
   );
 }
 
-export function Radar({ d }: { d: SwingLab }) {
-  const live = d.live;
-  const forming = (live?.forming ?? []).map((x) => ({ x, ...waiting(x) })).sort((a, b) => a.dist - b.dist);
-  const far = Math.max(5, ...forming.map((f) => f.dist));
-  const best = Math.max(1, ...d.best_stocks.map((x) => x.avg));
-  return (
-    <div className="grid items-start gap-3 lg:grid-cols-3">
-      <List
-        title="Setup ready, waiting for the trigger"
-        count={live ? String(live.forming.length) : "scanning"}
-        note="Uptrend, near the 52-week high, tight 10-day base. A close above the trigger on 1.3× the usual volume is the entry."
-        rows={forming.map(({ x, row, dist }) => ({
-          ...row,
-          sym: x.sym,
-          key: x.sym,
-          blocked: !live?.mkt_up,
-          right: `buy > ₹${num(x.trigger)}`,
-          meter: <Meter value={Math.max(4, 100 - (dist / far) * 100)} label={dist < 0 ? "Above its trigger" : `${num(dist)}% away from its trigger`} />,
-        }))}
-        empty={live ? "No stock has a ready base right now. In a weak market few stocks hold near their highs." : "Scanning the stocks."}
-      />
-      <List
-        title="Triggered and open trades"
-        count={live ? `${live.signals.length} triggered · ${live.open.length} open` : "scanning"}
-        note="Fired at the last close (buy at the next open), trades running, and trades of the last two weeks."
-        rows={[
-          ...(live?.signals ?? []).map((x): Row => ({
-            sym: x.sym,
-            key: x.sym,
-            tag: ["Triggered", "info"],
-            blocked: !live?.mkt_up,
-            right: `buy ~₹${num(x.p_in)}`,
-            detail: `at the next open${x.now === undefined ? "" : ` · now ₹${num(x.now)}`} · SL ₹${num(x.stop)} · T ₹${num(x.target)} · strength vs NIFTY ${signed(x.rs63)}`,
-          })),
-          ...(live?.open ?? []).map((x): Row => ({
-            sym: x.sym,
-            key: `${x.sym}-${x.t_in}`,
-            tag: x.now !== undefined && x.now <= x.stop ? ["At stop", "warning"] : x.now !== undefined && x.target && x.now >= x.target ? ["At target", "bullish"] : ["Open", "bullish"],
-            right: <Pct v={((x.now ?? x.p_out ?? NaN) / x.p_in - 1) * 100} d={1} />,
-            detail: `since ${day(x.t_in)} · in ₹${num(x.p_in)} · ${x.now === undefined ? "close" : "now"} ₹${num(x.now ?? x.p_out)} · SL ₹${num(x.stop)} · T ₹${num(x.target)}`,
-          })),
-          ...(live?.recent ?? []).map((x): Row => ({
-            sym: x.sym,
-            key: `${x.sym}-${x.t_in}-closed`,
-            tag: ["Closed", "neutral"],
-            right: <Pct v={x.pct} />,
-            detail: `${day(x.t_in)} → ${day(x.t_out)} · ₹${num(x.p_in)} → ₹${num(x.p_out)} · ${signed(x.R, "R")}`,
-          })),
-        ]}
-        empty="Nothing triggered or open. With the market filter off the system is in cash."
-      />
-      <List
-        title="Stocks where it worked best"
-        count={String(d.best_stocks.length)}
-        note="The system's own trades, 4 or more each, average net a trade. Few trades each: a list to watch, not a promise."
-        rows={d.best_stocks.map((x) => ({
-          sym: x.sym,
-          key: x.sym,
-          beside: x.sector,
-          right: (
-            <>
-              <Pct v={x.avg} /> a trade
-            </>
-          ),
-          detail: `${x.n} trades · ${num(x.win, 1)}% won · total ${signed(x.tot, "%")}`,
-          meter: <Meter value={(x.avg / best) * 100} label={`${x.avg}% a trade`} tone="bg-bullish" />,
-        }))}
-        empty="None yet."
-      />
-    </div>
-  );
-}
-
-/** Kinds shown before "Show all", as in Market Lab. */
-const TOP = 8;
-
 export function Kinds({ profile }: { profile: SwingLab["profile"] }) {
-  const [all, setAll] = useState(false);
   const ends = kindEnds(profile);
   return (
-    <>
-      <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <Panel title="What kind of stocks it works in" note="Average result of the system's own trades, after costs">
+      {ends.length ? (
+        <Figures
+          className="sm:grid sm:grid-cols-3 sm:gap-x-8 xl:grid-cols-5"
+          items={ends.map(({ title, best, worst }) => ({
+            label: title,
+            value: best.k,
+            hint: (
+              <>
+                best, <Pct v={best.avg} />. Worst: {worst.k}, <Pct v={worst.avg} />
+              </>
+            ),
+          }))}
+        />
+      ) : null}
+      <div className="mt-6 gap-x-10 lg:columns-2">
         {Object.entries(profile).map(([title, rows]) => {
           const max = Math.max(1, ...rows.map((r) => Math.abs(r.avg)));
           return (
-            <Panel key={title} title={title}>
-              <ul className="space-y-2 text-body-sm">
-                  {rows.slice(0, all ? undefined : TOP).map((r) => (
-                    <li key={r.k}>
-                      <p className="flex justify-between gap-2">
-                        <span>{r.k}</span>
-                        <Pct v={r.avg} />
-                      </p>
-                      <Meter value={(Math.abs(r.avg) / max) * 100} label={`${r.k}: ${r.avg}% a trade`} tone={r.avg >= 0 ? "bg-bullish" : "bg-bearish"} />
-                      <p className="text-muted-foreground">
-                        {num(r.n, 0)} trades · {r.win}% won
-                      </p>
-                    </li>
-                  ))}
+            <section key={title} className="mb-6 break-inside-avoid">
+              <h3 className="mb-1.5 text-headline">{title}</h3>
+              <ul className="flex flex-col gap-1.5">
+                {rows.map((r) => (
+                  <li key={r.k} className="grid grid-cols-[minmax(0,1fr)_4rem_4.5rem] items-center gap-x-3 text-body sm:grid-cols-[minmax(0,1fr)_7rem_4.5rem_9rem]">
+                    <span>{r.k}</span>
+                    <Meter value={(Math.abs(r.avg) / max) * 100} label={`${r.k}: ${r.avg}% a trade`} tone={r.avg >= 0 ? "bg-bullish" : "bg-bearish"} />
+                    <Pct v={r.avg} className="text-right" />
+                    <span className="text-body-sm text-muted-foreground max-sm:col-span-3 sm:text-right">
+                      {num(r.n, 0)} trades, {num(r.win, 0)}% won
+                    </span>
+                  </li>
+                ))}
               </ul>
-              {rows.length > TOP ? (
-                <Button variant="ghost" size="sm" className="mt-2" aria-expanded={all} onClick={() => setAll(!all)}>
-                  {all ? "Show fewer" : `Show all ${rows.length}`}
-                </Button>
-              ) : null}
-            </Panel>
+            </section>
           );
         })}
       </div>
-      <p className="max-w-[110ch] text-body-sm text-muted-foreground">
-        {ends.length ? (
-          <>
-            <b className="text-foreground">Stock selection, in short:</b> best and worst of each kind, average net a trade.{" "}
-            {ends.map(({ title, best, worst }) => (
-              <Fragment key={title}>
-                {title}: {best.k} <Pct v={best.avg} />, {worst.k} <Pct v={worst.avg} />.{" "}
-              </Fragment>
-            ))}
-          </>
-        ) : null}
-        The least traded stocks look best on paper, but real orders there fill worse than this test assumes: prefer ₹10 crore or more traded a day. Company sizes are today's, so a winner may have grown into its group.
+      <p className="mt-4 max-w-[100ch] text-body-sm text-muted-foreground">
+        The least traded stocks look best on paper, but real orders there fill worse than this test assumes: prefer ₹10 crore or more traded a day. Company sizes are today&apos;s, so a winner may have grown into its group.
       </p>
-    </>
+    </Panel>
   );
 }

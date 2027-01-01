@@ -29,7 +29,7 @@ const lab = {
   meta: { source: "yahoo", asOf: null, state: "eod", stale: false },
 };
 
-function open(page: JSX.Element, answers: Record<string, unknown>) {
+function open(page: JSX.Element, answers: Record<string, unknown>, at = "/") {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: RequestInfo | URL) => {
@@ -41,7 +41,7 @@ function open(page: JSX.Element, answers: Record<string, unknown>) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TooltipProvider>
-        <MemoryRouter>{page}</MemoryRouter>
+        <MemoryRouter initialEntries={[at]}>{page}</MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
   );
@@ -51,9 +51,10 @@ describe("swing pages", () => {
   beforeAll(installResizeObserver);
   afterEach(() => vi.unstubAllGlobals());
 
-  it("keeps the whole lab on one page and opens a strategy's trades over it", async () => {
-    open(<SwingLab />, { "lab/swing": lab });
-    for (const part of [/Stocks in radar/, /What kind of stocks/, /Swing leaderboard/]) expect(await screen.findByRole("heading", { name: part })).toBeInTheDocument();
+  it("opens the lab at the tab in the address, and a strategy's trades over it", async () => {
+    open(<SwingLab />, { "lab/swing": lab }, "/swing-lab#leaderboard");
+    expect(await screen.findByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+    for (const name of ["The system's record", "Stocks in radar", "Breakouts", "Monthly momentum", "What it works in"]) expect(screen.getByRole("tab", { name })).toBeInTheDocument();
     const row = (await screen.findByRole("link", { name: "VCP tightening break" })).closest("tr") as HTMLElement;
     for (const text of ["2,707", "52.1%", "+3.76%", "+0.59%", "+0.62%", "+1.70%"]) expect(within(row).getByText(text)).toBeInTheDocument();
     expect(within(row).getByText("★")).toBeInTheDocument();
@@ -72,14 +73,35 @@ describe("swing pages", () => {
       tf: { "1d": [], "1w": [row], "1M": [{ ...row, sym: "SUNPHARMA", state: "above", dist_pct: -5.6 }] },
       momentum: { ranked: "2026-11-30", cash: false, stocks: [{ sym: "HFCL", rise: 229.1, since: -2.75, new: true }], sell: ["TCS"] },
     };
-    open(<SwingLab />, { "lab/swing": lab, "lab/signs": signs });
+    open(<SwingLab />, { "lab/swing": lab, "lab/signs": signs }, "/swing-lab#breakouts");
     const table = async () => within(await screen.findByRole("region", { name: "Stocks near a breakout" }));
     expect((await table()).getByRole("row", { name: /BHEL.*About to.*2.2% to go.*11 weeks.*Hammer/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "1 month" }));
     expect((await table()).getByRole("row", { name: /SUNPHARMA.*Above, not closed.*5.6% above/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "1 day" }));
     expect(screen.getByText("No stock is near this high now.")).toBeInTheDocument();
-    expect(screen.getByText("Left the list this month: TCS.")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Monthly momentum" }), { button: 0 });
+    expect(await screen.findByText("Left the list this month: TCS.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "HFCL" }).closest("li")).toHaveTextContent(/1HFCL.*New.*\+229%.*−2.8% since/);
+  });
+
+  it("shows each radar list with its own columns, and says when the filter forbids buying", async () => {
+    const held = { side: 1, t_in: 1798000000, p_in: 100, stop: 90, target: 130, status: "OPEN" };
+    const live = {
+      time: 1798000000, nifty: 24000, nifty_200: 25000, mkt_up: false,
+      forming: [{ sym: "LTTS", close: 98, trigger: 100, dist_pct: 2.04, stop: 92, target: 124, risk_pct: 8, rs63: 31 }],
+      signals: [{ ...held, sym: "ABB", status: "SIGNAL", now: 101 }], open: [{ ...held, sym: "TCS", now: 110 }, { ...held, sym: "INFY", now: 89 }], recent: [{ ...held, sym: "WIPRO", status: "CLOSED", t_out: 1798100000, p_out: 130, pct: 29.7, R: 2.97 }],
+    };
+    open(<SwingLab />, { "lab/swing": { ...lab, live } }, "/swing-lab#radar");
+    expect(await screen.findByRole("row", { name: /LTTS.*Ready.*98.00.*100.00.*2.04% to go.*92.00.*124.00.*3× the risk.*8.00%/ })).toBeInTheDocument();
+    expect(screen.getByText(/buys none of them today/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Open trades 2" }));
+    expect(screen.getByRole("row", { name: /TCS.*Open.*\+10.0%/ })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /INFY.*At stop.*−11.0%/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Just closed 1" }));
+    expect(screen.getByRole("row", { name: /WIPRO.*130.00.*\+29.70%.*2.97R/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Triggered 1" }));
+    expect(screen.getByRole("row", { name: /ABB/ })).toBeInTheDocument();
   });
 
   it("lists chart patterns by candle length, pattern and state, and waits for the evening", async () => {
