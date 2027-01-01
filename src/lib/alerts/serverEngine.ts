@@ -12,6 +12,7 @@
  * native proxy answers 501 ENGINE_NOT_PORTED), "off" (ENGINE=off on the proxy), "forbidden" (not a
  * trusted client) or "ready".
  */
+import type { PickedOption } from "../../../server/engine/shared/alertView.mjs";
 import { useSyncExternalStore } from "react";
 import * as proxyClient from "@/lib/api/proxyClient";
 import type { IntradayRow } from "../../../server/engine/shared/intradayScan.mjs";
@@ -138,6 +139,8 @@ export interface EngineLogEntry {
   title: string;
   message: string;
   tone: "bullish" | "bearish" | "warning" | "info";
+  /** The option contracts an NK F&O Screener alert picked for its stocks. */
+  options?: PickedOption[];
   delivery: Partial<Record<"telegram" | "webhook", EngineDelivery>>;
   browserOpen?: boolean;
   error?: string;

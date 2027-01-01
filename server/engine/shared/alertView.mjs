@@ -76,10 +76,27 @@ function sectors(lines) {
   return [...[...by].map(([name, all]) => ({ item: { symbol: null, name, lead: all.join("; "), tone: null, facts: [], notes: [] } })), ...rest.map((text) => ({ text }))];
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** TradingView's chart of an NSE option, in the scanners' 15-minute candles: NSE:BAJAJ_AUTO270125C10000. */
+export function optionChartUrl({ symbol, strike, type, expiry }) {
+  const name = `NSE:${symbol.replaceAll("-", "_")}${expiry.slice(2).replaceAll("-", "")}${type[0]}${strike}`;
+  return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(name)}&interval=15`;
+}
+
+/** The option picked for the stock, in place of the strike in the text, with its expiry and chart. */
+function withOption(item, options) {
+  const o = options.find((x) => x.symbol === item.symbol);
+  if (!o) return item;
+  const own = ["Option", `${o.strike} ${o.type} ${Number(o.expiry.slice(8))} ${MONTHS[Number(o.expiry.slice(5, 7)) - 1]}`, optionChartUrl(o)];
+  return { ...item, facts: [...item.facts.filter(([k]) => k !== "Option"), own] };
+}
+
 /**
+ * `options`: the contracts the scanner picked for the stocks of this message.
  * @returns {{ title: string, rows: Array<{ heading: string } | { text: string } | { item: object }> }}
  */
-export function alertView({ type = "", title, message }) {
+export function alertView({ type = "", title, message, options = [] }) {
   const lines = String(message ?? "").split("\n");
   const plain = (list) => list.filter(Boolean).map((text) => (/^[^:]+:$/.test(text) ? { heading: text.slice(0, -1) } : { text }));
   // Words of a person, or one sentence: as they are, empty lines too.
@@ -107,14 +124,14 @@ export function alertView({ type = "", title, message }) {
     } else if ((m = ICT.exec(line)) && (order = ORDER.exec(lines[i + 1] ?? ""))) {
       add(m[1], `Buy ${order[1]}`, "up", facts(`stop ${order[2]}, target ${order[3]}`, order[1]), [m[2]]);
       i++;
-    } else if ((m = OPTION.exec(line))) add(m[1], `${m[2]} above its ${m[3]}`, "up", [["Last", m[5]], [m[3], m[4]]]);
+    } else if ((m = OPTION.exec(line))) add(m[1], `Option above its ${m[3]}`, "up", [["Last", m[5]], [m[3], m[4]], ["Option", m[2]]]);
     else if ((m = SKIPPED.exec(line))) add(m[1], "Skipped", null, [], [m[2]]);
     else if ((m = NOTE.exec(line))) add(m[2], m[1], BAD.test(m[1]) ? "down" : GOOD.test(m[1]) ? "up" : null, [["Price", m[3]], ...facts(m[4].slice(2))], m[5] ? [m[5]] : []);
     else if ((m = RESULT.exec(line))) add(m[1], `${m[2]}, ${m[3]}`, toneOf(m[2]));
     else if ((m = PRICED.exec(line))) add(m[1], `${m[2]}${m[3] ? ` (${m[3]})` : ""}`, list ? null : toneOf(m[3]), facts(m[4]));
     else rows.push({ text: line });
   }
-  return { title, rows };
+  return { title, rows: rows.map((r) => ("item" in r ? { item: withOption(r.item, options) } : r)) };
 }
 
 const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -134,7 +151,10 @@ export const visible = (html) => html.replace(/<[^>]+>/g, "").replaceAll("&lt;",
 function itemHtml({ symbol, name, lead, tone, facts: own, notes }) {
   const who = symbol ?? name;
   const head = `${MARK[tone] ?? ""}${who ? `<b>${esc(who)}</b> ${esc(lead)}` : `<b>${esc(lead)}</b>`}`;
-  const numbers = own.map(([k, v]) => esc(k ? `${k} ${v}` : v).replaceAll(" ", NBSP));
+  const numbers = own.map(([k, v, url]) => {
+    const value = esc(v).replaceAll(" ", NBSP);
+    return `${k ? `${k.replaceAll(" ", NBSP)}${NBSP}` : ""}${url ? `<a href="${esc(url)}">${value}</a>` : value}`;
+  });
   const whole = [head, ...numbers].join(" · ");
   if (visible(whole).length <= LINE) return [whole, ...notes.map((n) => `<i>${esc(n)}</i>`)].join("\n");
   const lines = [];

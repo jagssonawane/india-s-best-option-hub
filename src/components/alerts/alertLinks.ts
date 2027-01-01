@@ -8,6 +8,9 @@ export const NK_UPDATES = scan("update");
 
 export const linksFx = (e: Pick<EngineLogEntry, "type">) => FX_ALERTS.includes(e.type ?? "");
 
+/** A name in an alert that opens a chart. */
+export const LINK = "rounded-chip font-semibold text-foreground underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:shadow-focus focus-visible:outline-none";
+
 /** Messages whose lines name stocks or pairs. Others hold words in capitals that are none, like the sector "IT". */
 const NAMES = /^(scan_(ict_|playbook|r1r3_|fire_|options|signals|outcomes|list|warnings|watch|trades)|stock_)/;
 /** "TCS: Order block", "TCS 3,100.00 at 09:45", "Stop hit: TCS 3,050.00". A name is followed by a colon, a comma, a space or nothing. */

@@ -3,6 +3,7 @@
 ## Unreleased: breakouts, momentum, candle patterns, a demo portfolio and AI reviews of holdings
 
 - NK F&O Screener: its option paper trades moved to Paper trading (own tab, open positions, closed trades), Positions (Paper) and the Journal (Paper), each with its strategy's name and a price read once a minute. They are no longer on the screener's own page.
+- NK F&O Screener alerts name the picked option with its expiry in every message of the stock, and link it to its 15-minute chart on TradingView, on Telegram and on the site.
 - Alerts are easier to read, on the site and on Telegram: each stock has its own line with its name, what to do and the numbers with their names (stop, target and how far away they are). On Telegram the title and names are bold, with a green or red dot for buy and sell, reached and stopped. The site groups alerts by day and marks only those that were not delivered. Saved alerts are shown the new way too (`server/engine/shared/alertView.mjs`).
 - NK F&O Screener: a second view, "Board" (switch at the top right, or `?view=board`): open signals first, then waiting and finished stocks, and beside them the chosen stock's day with its levels, numbers and the reason for each check. Smart money, the AI scan, alerts and rules are tabs below. "Table" stays the default.
 - NK F&O Screener: R1 to R3 lists the stocks whose first 15 minutes closed above R1 (it was R2). A signal still needs a later 15-minute close above R2.

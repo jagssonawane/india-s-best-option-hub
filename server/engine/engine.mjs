@@ -651,7 +651,7 @@ export function createEngine({
       saveSeen(day, seen);
 
       const fired = [];
-      for (const m of out) if (m) fired.push(...(await announce(slot, m, (charts) => picturesOf(charts, { day, nowSec, intraday }))));
+      for (const m of out) if (m) fired.push(...(await announce(slot, m, (charts) => picturesOf(charts, { day, nowSec, intraday }), pickedFor(m[0].split("_")[0], m[2], options))));
       if (wanted("options")) fired.push(...(await optionLevels(scans.flatMap((x) => x.rows), { slot, day, seen })));
       runtime.lastScanAt = now();
       runtime.scanError = null;
@@ -682,10 +682,10 @@ export function createEngine({
     first(`stale:${Math.floor(minute / 60)}`) ? ["health", "Scanner prices have stopped", `${why} Signals cannot be seen until prices come again.`, "", "warning"] : null;
 
   /** Send one hub message. Signals and follow-ups are logged even with both channels off. */
-  async function announce(slot, [type, title, message, symbol = "", tone = "info", charts = []], draw = async () => []) {
+  async function announce(slot, [type, title, message, symbol = "", tone = "info", charts = []], draw = async () => [], options = []) {
     if (!wanted(type) && !/_(signals|outcomes)$/.test(type)) return [];
     const id = `hub:${type}:${title}:${slot}`;
-    return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone }, { notify: type, pictures: () => draw(charts) })];
+    return [await deliver({ id, kind: "scan", ruleId: `hub:${type}:${title}`, type: `scan_${type}`, symbol, ts: now(), title, message, tone, ...(options.length ? { options } : {}) }, { notify: type, pictures: () => draw(charts) })];
   }
 
   /** Pictures of the first ten charts; none when the switch is off or they cannot be drawn, so the text always goes out. */
@@ -734,10 +734,17 @@ export function createEngine({
     return state.hub.strikes ? map : new Map();
   }
 
+  /** The options of the stocks a message names, for the links to their charts. */
+  function pickedFor(scanner, message, options) {
+    const named = new Set(message.split(/[\s:,]+/));
+    return [...options].filter(([key, o]) => o && key.startsWith(`${scanner}:`) && named.has(o.symbol)).map(([, { symbol, strike, type, expiry }]) => ({ symbol, strike, type, expiry }));
+  }
+
   /** Live option prices above their own R1 or R3 of the previous day. The VWAP is not checked: no source gives it. */
   async function optionLevels(rows, { slot, day, seen }) {
     const live = rows.filter((r) => r.status === "signal" || r.status === "watching").sort((a, b) => (a.status === "signal" ? 0 : 1) - (b.status === "signal" ? 0 : 1));
     const lines = [];
+    const picked = [];
     let missing = 0;
     let read = 0;
     for (const r of live.slice(0, MAX_OPTIONS)) {
@@ -757,11 +764,12 @@ export function createEngine({
       seen.add(key);
       if (hit === "r3") seen.add(`option:${r.scanner}:${r.symbol}:r1`);
       lines.push(`${optionName(o)} above its ${hit.toUpperCase()} ${price(o.levels[hit])}, last ${price(ltp)}`);
+      picked.push({ symbol: o.symbol, strike: o.strike, type: o.type, expiry: o.expiry });
     }
     if (missing + read > 0) runtime.optionNote = read === 0 ? "No live option prices. Add Dhan keys or another broker in Broker settings." : null;
     if (!lines.length) return [];
     saveSeen(day, seen);
-    return announce(slot, ["options", "Option levels", lines.join("\n")]);
+    return announce(slot, ["options", "Option levels", lines.join("\n")], undefined, picked);
   }
 
   // ── The evening message ──

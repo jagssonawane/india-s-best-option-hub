@@ -8,9 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { fetchSentAlerts, type EngineLogEntry } from "@/lib/alerts/serverEngine";
 import { formatDateIST, formatTimeIST, istDateString } from "@/lib/options";
 import { AlertBody } from "./AlertBody";
-import { FX_ALERTS, linkOf, linksFx } from "./alertLinks";
+import { FX_ALERTS, LINK, linkOf, linksFx } from "./alertLinks";
 
-const LINK = "rounded-chip font-semibold text-foreground underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:shadow-focus focus-visible:outline-none";
 
 /** Nothing for a delivered one: that is what a reader expects. */
 function Delivery({ e }: { e: EngineLogEntry }) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { playbookText, scanNotes, signalText } from "../scanReport.mjs";
-import { alertView, telegramHtml, visible } from "./alertView.mjs";
+import { alertView, optionChartUrl, telegramHtml, visible } from "./alertView.mjs";
 
 const levels = { r1: 101, r2: 102, r3: 110, s1: 99, s2: 95, s3: 90 };
 const row = (o) => ({ scanner: "r1r3", symbol: "M&M", status: "signal", note: "", levels, last: 104, vwap: 103, entry: 104, stop: 102, signalAt: 600, partial: null, partialAt: null, endedAt: null, exit: null, best: 104, resultPct: 0, checks: { a: [true], b: [false], c: [true] }, ...o });
@@ -15,6 +15,16 @@ describe("alertView", () => {
       { symbol: "M&M", lead: "Buy 104.00 at 10:00", tone: "up", notes: [], facts: [["Stop", "102.00 (−1.9%)"], ["Target", "110.00 (+5.8%)"], ["Checks", "2 of 3"], ["Option", "105 CE"]] },
     ]);
     expect(items("scan_fire_signals", signalText([row({ scanner: "fire", entry: 98 })], new Map()))[0]).toMatchObject({ lead: "Sell 98.00 at 10:00", tone: "down", facts: [["Goal S2", "95.00 (−3.1%)"], ["Goal S3", "90.00 (−8.2%)"]] });
+  });
+
+  it("links the picked option in every message of its stock", () => {
+    const options = [{ symbol: "BAJAJ-AUTO", strike: 72.5, type: "PE", expiry: "2027-01-05" }, { symbol: "M&M", strike: 3600, type: "CE", expiry: "2027-01-25" }];
+    expect(optionChartUrl(options[0])).toBe("https://www.tradingview.com/chart/?symbol=NSE%3ABAJAJ_AUTO270105P72.5&interval=15");
+    for (const [type, message] of [["scan_r1r3_signals", "M&M 104.00 at 10:00, stop 102.00, R3 110.00, checks 2 of 3, 3600 CE"], ["scan_r1r3_outcomes", "Stop hit: M&M 102.00, −1.9% since the signal at 104.00"]]) {
+      const [item] = alertView({ type, title: "T", message, options }).rows.map((r) => r.item);
+      expect(item.facts.filter((f) => f[0] === "Option")).toEqual([["Option", "3600 CE 25 Jan", "https://www.tradingview.com/chart/?symbol=NSE%3AM%26M270125C3600&interval=15"]]);
+      expect(telegramHtml({ type, title: "T", message, options })).toContain('<a href="https://www.tradingview.com/chart/?symbol=NSE%3AM%26M270125C3600&amp;interval=15">3600\u00a0CE\u00a025\u00a0Jan</a>');
+    }
   });
 
   it("understands every follow-up and warning", () => {

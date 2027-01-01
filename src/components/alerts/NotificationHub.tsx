@@ -310,7 +310,7 @@ export function NotificationHub({ onSetUp }: { onSetUp: () => void }) {
               {hub.pictures && hub.pictureError ? (
                 <p className="py-2 text-body-sm text-warning">The last picture was not sent, only its text: {hub.pictureError}</p>
               ) : null}
-              <Line label="Option strike" hint="Adds the matching call or put to lists and signals">
+              <Line label="Option strike" hint="Names the matching call or put of each stock and links its TradingView chart">
                 <Switch
                   aria-label="Option strike"
                   checked={hub.strikes}

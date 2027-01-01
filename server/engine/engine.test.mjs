@@ -11,7 +11,9 @@ import { handleEngineRoute } from "./routes.mjs";
 import { createEngineStore, createTriggerLog } from "./store.mjs";
 
 /** A message as its reader sees it: without tags and with ordinary spaces. */
+const sentRaw = [];
 const seen = (body) => {
+  sentRaw.push(body.text ?? body.caption ?? "");
   const out = { ...body };
   for (const k of ["text", "caption"]) if (out.parse_mode === "HTML" && typeof out[k] === "string") out[k] = visible(out[k]).replaceAll("\u00a0", " ");
   return out;
@@ -567,10 +569,13 @@ describe("scanner alerts", () => {
       getOptionDay: async () => [{ expiry: "2026-12-29", strike: 125, type: "CE", high: 6, low: 4, close: 5, volume: 9 }],
       getChain: async (symbol, expiry) => ({ symbol, expiry, spot: 124, stale: false, chain: [{ strikePrice: 125, ce: leg(6.5), pe: leg(1) }] }),
     });
+    const raw = sentRaw;
+    raw.length = 0;
     engine.setScanners(BODY);
     await engine.scanTick();
-    expect(sent.find((s) => s.body.text.includes("new signal")).body.text).toContain("125 CE");
-    expect(sent.at(-1).body.text).toContain("AAA 125 CE above its R1\nLast 6.50 · R1 6.00");
+    expect(sent.find((s) => s.body.text.includes("new signal")).body.text).toContain("Option 125 CE 29 Dec");
+    expect(raw.find((x) => x.includes("new signal"))).toContain('<a href="https://www.tradingview.com/chart/?symbol=NSE%3AAAA261229C125&amp;interval=15">');
+    expect(sent.at(-1).body.text).toContain("AAA Option above its R1\nLast 6.50 · R1 6.00 · Option 125 CE 29 Dec");
     five.push(c(t0 + 1800, 125));
     clock.t += 300_000;
     await engine.scanTick();

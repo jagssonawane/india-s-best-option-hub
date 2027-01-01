@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { EngineLogEntry } from "@/lib/alerts/serverEngine";
 import { cn } from "@/lib/utils";
+import { LINK } from "./alertLinks";
 import { alertView, type AlertItem } from "../../../server/engine/shared/alertView.mjs";
 
 const ROWS = 6;
@@ -13,10 +14,16 @@ function Item({ item, chart }: { item: AlertItem; chart: (symbol: string) => Rea
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-body">
       {who ? <span className={cn("shrink-0 font-medium", item.name ? "w-48" : "w-28")}>{who}</span> : null}
       <span className={cn(item.tone === "up" ? "font-medium text-bullish" : item.tone === "down" ? "font-medium text-bearish" : null)}>{item.lead}</span>
-      {item.facts.map(([label, value]) => (
+      {item.facts.map(([label, value, url]) => (
         <span key={label + value}>
           {label ? <span className="text-muted-foreground">{label} </span> : null}
-          {value}
+          {url ? (
+            <a href={url} target="_blank" rel="noopener noreferrer" className={LINK} title={`Open ${item.symbol} ${value} on TradingView`}>
+              {value}
+            </a>
+          ) : (
+            value
+          )}
         </span>
       ))}
       {item.notes.map((n) => (
@@ -33,7 +40,7 @@ export function AlertBody({
   chart = (symbol) => symbol,
   line = (text) => text,
 }: {
-  e: Pick<EngineLogEntry, "type" | "title" | "message">;
+  e: Pick<EngineLogEntry, "type" | "title" | "message" | "options">;
   /** How a stock or pair is shown, such as a link to its chart. */
   chart?: (symbol: string) => ReactNode;
   line?: (text: string) => ReactNode;
