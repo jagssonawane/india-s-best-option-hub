@@ -13,6 +13,7 @@ import { StockChart } from "@/components/StockChart";
 import { SourceBadge } from "@/components/option-chain/SourceBadge";
 import { RowActions } from "@/components/screener/RowActions";
 import { PANEL, SCAN_STATUS, num, pct, rupees, toCsv, toneOf } from "@/components/stockScan/format";
+import { ScanLine } from "@/components/stockScan/ScanLine";
 import { Disclaimer, LoadError, LoadProgress, MissingNote, Stat } from "@/components/stockScan/parts";
 import { Segmented } from "@/components/strategy/Segmented";
 import { ChartPopup } from "@/components/swing/ChartPopup";
@@ -799,13 +800,11 @@ export default function IntradayScanner() {
                     <TableHead className="px-3">Symbol</TableHead>
                     <TableHead className="px-3">Status</TableHead>
                     <TableHead className="px-3">Signal</TableHead>
-                    <TableHead className="px-3 text-right">Entry</TableHead>
-                    {up ? <TableHead className="px-3 text-right">Stop</TableHead> : null}
-                    <TableHead className="px-3 text-right" title="As on Zerodha's intraday chart: from the last price traded the day before">{up ? "R2" : "S1"}</TableHead>
-                    <TableHead className="px-3 text-right">{up ? "R3" : "S2"}</TableHead>
-                    <TableHead className="px-3 text-right">Last</TableHead>
-                    <TableHead className="px-3 text-right" title="From entry to exit, or to the last price">
-                      Result
+                    <TableHead
+                      className="px-3"
+                      title={`The price among the trade's levels, which are as on Zerodha's intraday chart: from the last price traded the day before. The change is from entry to exit, or to the last price; before a signal it is the distance from ${up ? "R2" : "S1"}`}
+                    >
+                      {up ? "Price, R2 and R3" : "Price, S1 and S2"}
                     </TableHead>
                     <TableHead className="px-3 text-right" title="After charges, ₹10,000 per signal">
                       Net
@@ -841,13 +840,8 @@ export default function IntradayScanner() {
                         <Badge variant={SCAN_STATUS[r.status].variant}>{SCAN_STATUS[r.status].label}</Badge>
                       </TableCell>
                       <TableCell className="px-3 py-2">{r.signalAt === null ? num(null) : clock(r.signalAt)}</TableCell>
-                      <TableCell className="px-3 py-2 text-right">{num(r.entry)}</TableCell>
-                      {up ? <TableCell className="px-3 py-2 text-right">{num(r.stop)}</TableCell> : null}
-                      <TableCell className="px-3 py-2 text-right">{num(up ? r.levels.r2 : r.levels.s1)}</TableCell>
-                      <TableCell className="px-3 py-2 text-right">{num(up ? r.levels.r3 : r.levels.s2)}</TableCell>
-                      <TableCell className="px-3 py-2 text-right">{num(r.last)}</TableCell>
-                      <TableCell className={cn("px-3 py-2 text-right", toneOf(r.resultPct))}>
-                        {pct(r.resultPct)}
+                      <TableCell className="px-3 py-2">
+                        <ScanLine row={r} />
                       </TableCell>
                       <TableCell className={cn("px-3 py-2 text-right", toneOf(r.money?.net))}>
                         {r.money?.net === null || !r.money ? num(null) : rupees(r.money.net)}

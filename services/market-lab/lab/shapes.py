@@ -174,6 +174,15 @@ def _day(d, k, i, high, tf):
     return part.high.idxmax() if high else part.low.idxmin()
 
 
+def _signal(d, k, j, tf):
+    """Close of the candle that broke the line, its last day and the trading days since."""
+    day = k.index[j] if tf == "1d" else d.index[_period(d, k) == k.index[j]][-1]
+    return {"signal": round(float(k.close.iloc[j]), 2), "signal_day": str(day.date()), "signal_days": int((d.index > day).sum())}
+
+
+NO_SIGNAL = {"signal": None, "signal_day": None, "signal_days": None}
+
+
 def read(d, tf):
     """The shapes a stock shows now, at most one of a kind and direction."""
     k, done = G.frame(d, tf)
@@ -207,7 +216,8 @@ def read(d, tf):
             new = {"kind": s["kind"], "name": NAMES[s["kind"], side], "side": side, "state": state, "ago": last - j if state == "broke" else None,
                    "line": round(float(side * line), 2), "dist_pct": round(float(gap / c[-1] * 100), 2), "atr": round(float(gap / atr[last]), 2),
                    "stop": round(float(side * low), 2), "target": round(float(side * (line + s["height"])), 2), "touches": s["touches"], "candles": int(last - s["points"][0][0]),
-                   "vol": round(float(v[j] / usual[j]), 2) if state == "broke" and usual[j] > 0 else None, "raw": s}
+                   "vol": round(float(v[j] / usual[j]), 2) if state == "broke" and usual[j] > 0 else None, "raw": s,
+                   **(_signal(d, k, j, tf) if state == "broke" else NO_SIGNAL)}
             if new["target"] <= 0:
                 continue
             rank = lambda r: ({"broke": 0, "above": 0, "near": 1, "forming": 2}[r["state"]], -r["touches"], -r["candles"])
@@ -248,7 +258,7 @@ def candles(d, tf):
         else:
             month = _period(d, k)
             start, end = d.index[month == k.index[a]][0], d.index[month == k.index[i]][-1]
-        out[side] = {"kind": "candle", "name": G.PAIRS[kind][0 if side > 0 else 1], "side": side, "state": state, "ago": n - 1 - i, "line": round(float(line), 2),
+        out[side] = {**(_signal(d, k, first, tf) if state == "broke" else NO_SIGNAL), "kind": "candle", "name": G.PAIRS[kind][0 if side > 0 else 1], "side": side, "state": state, "ago": n - 1 - i, "line": round(float(line), 2),
                      "dist_pct": round(float(side * (line / c[last] - 1) * 100), 2), "atr": 0.0, "stop": round(float(stop), 2), "target": None, "touches": 0, "candles": i + 1 - a,
                      "vol": round(float(v[i] / usual[i]), 2) if usual[i] > 0 else None, "points": [[int(start.timestamp()), round(float(top), 2)], [int(end.timestamp()), round(float(low), 2)]], "edge": [[int(start.timestamp()), round(float(line), 2)], [int(d.index[-1].timestamp()), round(float(line), 2)]]}
     return list(out.values())

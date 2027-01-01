@@ -2,7 +2,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ENGINE_OFF, useLab, type BreakTf, type Candle, type LabChart, type LabMeta, type LabTf, type Quote, type Research, type Shapes, type SmLive, type SwingLab, type Trade, type TradesAnswer } from "@/lib/swing/api";
 import { CROSS_15, CROSS_EXITS, INTRADAY_EXITS, applyQuote, isIndex } from "@/lib/swing/calc";
+import { formatDateIST } from "@/lib/options";
 import { cn } from "@/lib/utils";
+import { num, pct } from "@/components/stockScan/format";
 import { AverageKey } from "@/components/chart/AverageKey";
 import { useAverages } from "@/components/chart/useAverages";
 import { useStudies } from "@/components/chart/studyLayer";
@@ -12,6 +14,7 @@ import { ResearchNote } from "./ResearchNote";
 import { PATTERN_FLAGS, shownPatterns } from "./chartLevels";
 import { SmartChart, type Layer, type Layers } from "./SmartChart";
 import { LabState } from "./parts";
+import { daysAgo, signed } from "./shapeSignal";
 import { pc } from "./stage";
 import "./smart-money.css";
 
@@ -92,12 +95,10 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
   const index = isIndex(symbol);
   const tf: LabTf = TFS.find(([k]) => k === view.tf)?.[0] ?? (index ? "5m" : "1d");
   const trades = !!view.trades;
-  // A pattern opens on bare candles; what is switched on then is not remembered.
-  const [off, setOff] = useState(() => (view.shape ? LAYERS.map(([k]) => k) : readOff()));
+  const [off, setOff] = useState(readOff);
   const toggle = (k: Layer) => {
     const next = off.includes(k) ? off.filter((x) => x !== k) : [...off, k];
     setOff(next);
-    if (view.shape) return;
     try {
       localStorage.setItem(OFF_KEY, JSON.stringify(next));
     } catch {
@@ -244,6 +245,18 @@ export function ChartView({ symbol, onSymbol, view, onView, board, title, full, 
               <span>
                 found on {{ "1d": "daily", "1w": "weekly", "1M": "monthly" }[shapeTf]} candles{tf === "1d" ? "" : ". Choose 1D to see it drawn"}
               </span>
+              {shape.signal ? (
+                <span>
+                  Signal ₹{num(shape.signal)} on {formatDateIST(shape.signal_day!)}, {daysAgo(shape.signal_days!)}
+                </span>
+              ) : (
+                <span>No signal yet: {shape.kind === "candle" ? "confirms at" : "the line is at"} ₹{num(shape.line)}</span>
+              )}
+              {shape.signal && price !== null ? (
+                <span>
+                  Since the signal <b className={price === shape.signal ? undefined : (price - shape.signal) * shape.side > 0 ? "up" : "down"}>{signed(price - shape.signal)} ({pct((price / shape.signal - 1) * 100)})</b>
+                </span>
+              ) : null}
             </div>
           ) : null}
           {d?.read ? (

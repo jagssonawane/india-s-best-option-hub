@@ -106,11 +106,19 @@ describe("swing pages", () => {
 
   it("lists chart patterns by candle length, pattern and state, and waits for the evening", async () => {
     const row = { sym: "BHEL", sector: "Capital Goods", close: 454, kind: "cup", name: "Cup and handle", side: 1, state: "near", ago: null, line: 464, dist_pct: 2.2, atr: 0.4, stop: 430, target: 530, touches: 2, candles: 80, vol: null, points: [], edge: [] };
-    const line = { ...row, sym: "TCS", kind: "line", name: "Trend line breakdown", side: -1, state: "broke", ago: 1, dist_pct: -1.5, touches: 4 };
+    const line = { ...row, sym: "TCS", kind: "line", name: "Trend line breakdown", side: -1, state: "broke", ago: 1, dist_pct: -1.5, touches: 4, signal: 460, signal_day: "2026-12-29", signal_days: 1 };
     const { unmount } = open(<ChartPatterns />, { "lab/shapes": { day: "2026-12-30", checked: 499, meta: lab.meta, tf: { "1d": [line, row], "1w": [], "1M": [] }, candles: { "1d": [{ ...row, sym: "INFY", kind: "candle", name: "Bullish harami", state: "forming", ago: 0, target: null }], "1w": [], "1M": [] } } });
     const table = within(await screen.findByRole("region", { name: "Stocks with a chart pattern" }));
     expect(table.getByRole("link", { name: "BHEL" })).toHaveAttribute("href", expect.stringContaining("shape=1d%3Acup%3A1"));
-    expect(table.getByRole("row", { name: /TCS.*4 touches.*Broke.*1 day ago.*1.5% past/ })).toBeInTheDocument();
+    expect(table.getByRole("row", { name: /TCS.*4 touches.*Broke.*460.00.*1 day ago.*−1.30%.*−6.00.*Signal 460.00/ })).toBeInTheDocument();
+    expect(within(table.getByRole("row", { name: /BHEL/ })).getAllByText("-")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("radio", { name: "Bearish" }));
+    expect(screen.queryByRole("link", { name: "BHEL" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Cup and handle/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Bullish" }));
+    expect(screen.queryByRole("link", { name: "TCS" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Both" }));
+    expect(table.getByRole("link", { name: "TCS" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Cup and handle/ }));
     expect(screen.queryByRole("link", { name: "TCS" })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Candlesticks" }));

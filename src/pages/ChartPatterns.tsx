@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollRegion } from "@/components/ScrollRegion";
-import { num, pct } from "@/components/stockScan/format";
+import { num, pct, toneOf } from "@/components/stockScan/format";
+import { PriceLine } from "@/components/stockScan/PriceLine";
 import { Disclaimer } from "@/components/stockScan/parts";
 import { Segmented } from "@/components/strategy/Segmented";
 import { ChartLink, ChartPopup, ROW_LINK } from "@/components/swing/ChartPopup";
 import { ShapeSketch } from "@/components/swing/ShapeSketch";
+import { daysAgo, signed } from "@/components/swing/shapeSignal";
 import { LabState, LabTag, Panel } from "@/components/swing/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,8 +24,8 @@ const TFS = [
   { value: "1w", label: "1 week", unit: "week", candles: "weekly", ahead: "8 weeks", soon: "4 weeks" },
   { value: "1M", label: "1 month", unit: "month", candles: "monthly", ahead: "6 months", soon: "3 months" },
 ] as const;
-const CANDLE_STATE = { broke: "Confirmed", above: "Through, not closed", near: "Waiting", forming: "Waiting" } as const;
-const STATE = { broke: ["Broke", "info"], above: ["Through, not closed", "warning"], near: ["About to", "neutral"], forming: ["Forming", "outline"] } as const;
+const CANDLE_STATE = { broke: "Confirmed", above: "Through", near: "Waiting", forming: "Waiting" } as const;
+const STATE = { broke: ["Broke", "info"], above: ["Through", "warning"], near: ["About to", "neutral"], forming: ["Forming", "outline"] } as const;
 
 /** Test on 237 stocks, 2015 to 2026: gain against the average stock after the break, its standard error, and the number of breaks. */
 const SHAPES: PatternInfo[] = [
@@ -61,15 +63,29 @@ const Rules = ({ patterns, tf, ahead }: { patterns: readonly PatternInfo[]; tf: 
   </dl>
 );
 
-/** A price with its distance from the close. */
-const Away = ({ price, close }: { price: number | null; close: number }) => (
-  <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
-    {num(price)}
-    {price === null ? null : <span className="block text-body-sm text-muted-foreground">{pct((price / close - 1) * 100, 1)}</span>}
-  </TableCell>
-);
-
-const distance = (r: Shape) => (r.dist_pct >= 0 ? `${num(r.dist_pct, 1)}% to go` : `${num(-r.dist_pct, 1)}% past`);
+/** The last close among the pattern's stop, its signal (or the line it still has to break) and its target. */
+function ShapeLine({ row: r }: { row: Shape }) {
+  const candle = r.kind === "candle";
+  const signal = r.signal ?? null;
+  const away = (v: number) => pct((v / r.close - 1) * 100, 1);
+  return (
+    <PriceLine
+      length={168}
+      price={r.close}
+      zero={signal ?? r.line}
+      move={signal === null ? (r.close / r.line - 1) * 100 : null}
+      note={candle ? "from confirming" : "from the line"}
+      down={r.side < 0}
+      waiting={signal === null}
+      title={`From the close: stop ${away(r.stop)}${r.target === null ? "" : `, target ${away(r.target)}`}. ${candle ? "Confirms at" : "Line"} ${num(r.line)}`}
+      marks={[
+        { name: candle ? "Fails" : "Stop", price: r.stop, tone: "text-bearish" },
+        signal === null ? { name: candle ? "Confirms" : "Line", price: r.line } : { name: "Signal", price: signal },
+        ...(r.target === null ? [] : [{ name: "Target", price: r.target, tone: "text-bullish" }]),
+      ]}
+    />
+  );
+}
 
 export default function ChartPatterns() {
   useDocumentTitle("Chart patterns");
@@ -79,11 +95,12 @@ export default function ChartPatterns() {
   const [candles, setCandles] = useState(false);
   const [names, setNames] = useState<string[]>([]);
   const [state, setState] = useState<"all" | Shape["state"]>("all");
+  const [side, setSide] = useState<"all" | "up" | "down">("all");
   const [limit, setLimit] = useState(PAGE);
   const t = TFS.find((x) => x.value === tf)!;
   const all = (candles ? d?.candles : d?.tf)?.[tf] ?? [];
   const patterns = candles ? CANDLE_PATTERNS : SHAPES;
-  const inState = all.filter((r) => state === "all" || r.state === state || (state === "broke" && r.state === "above"));
+  const inState = all.filter((r) => (side === "all" || r.side > 0 === (side === "up")) && (state === "all" || r.state === state || (state === "broke" && r.state === "above")));
   const rows = inState.filter((r) => !names.length || names.includes(r.name));
   const shown = patterns.filter((p) => names.includes(p.name));
   const reset = () => setLimit(PAGE);
@@ -116,6 +133,17 @@ export default function ChartPatterns() {
                 reset();
               }}
             />
+            <Segmented
+              size="md"
+              ariaLabel="Direction"
+              value={side}
+              options={[{ value: "all", label: "Both" }, { value: "up", label: "Bullish" }, { value: "down", label: "Bearish" }]}
+              onChange={(v) => {
+                setSide(v);
+                setNames([]);
+                reset();
+              }}
+            />
             <Segmented size="md" ariaLabel="Candle length" value={tf} options={TFS} onChange={(v) => (setTf(v), reset())} />
             <Segmented
               size="md"
@@ -135,7 +163,7 @@ export default function ChartPatterns() {
           <div className="grid items-start gap-3 xl:grid-cols-[208px_minmax(0,1fr)]">
             <Panel title="Patterns" actions={names.length ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => (setNames([]), reset())}>Show all</Button> : null}>
               <ul className="flex flex-wrap gap-1.5 xl:-mx-1.5 xl:flex-col xl:gap-0.5">
-                {patterns.filter((p) => !candles || names.includes(p.name) || inState.some((r) => r.name === p.name)).map((p) => {
+                {patterns.filter((p) => (!candles && side === "all") || names.includes(p.name) || inState.some((r) => r.name === p.name)).map((p) => {
                   const on = names.includes(p.name);
                   const [gain, , seen] = p.past[tf];
                   return (
@@ -175,11 +203,13 @@ export default function ChartPatterns() {
                         <TableHead>Stock</TableHead>
                         <TableHead>Pattern</TableHead>
                         <TableHead>State</TableHead>
-                        {(candles ? ["Close", "Confirms at", "Fails at", "Volume"] : ["Close", "Line", "Stop", "Target", "Volume"]).map((h) => (
+                        {["Signal price", "Since signal"].map((h) => (
                           <TableHead key={h} className="whitespace-nowrap text-right">
                             {h}
                           </TableHead>
                         ))}
+                        <TableHead className="whitespace-nowrap">{candles ? "Price, fails and confirms at" : "Price, stop and target"}</TableHead>
+                        <TableHead className="text-right">Volume</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -187,7 +217,7 @@ export default function ChartPatterns() {
                         <TableRow key={`${r.sym} ${r.name}`} className="relative">
                           <TableCell>
                             <ChartLink symbol={r.sym} tf="1d" shape={`${tf}:${r.kind}:${r.side}`} className={ROW_LINK} />
-                            <span className="block max-w-32 truncate text-body-sm text-muted-foreground" title={r.sector}>
+                            <span className="block max-w-28 truncate text-body-sm text-muted-foreground" title={r.sector}>
                               {r.sector}
                             </span>
                           </TableCell>
@@ -206,17 +236,36 @@ export default function ChartPatterns() {
                             </div>
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
-                            <Badge variant={STATE[r.state][1]}>{candles ? CANDLE_STATE[r.state] : STATE[r.state][0]}</Badge>{" "}
-                            {r.ago === null ? null : <span className="block pt-0.5 text-body-sm text-muted-foreground">{r.ago ? `${r.ago} ${t.unit}${r.ago === 1 ? "" : "s"} ago` : `last ${t.unit}`}</span>}
+                            <Badge variant={STATE[r.state][1]}>{candles ? CANDLE_STATE[r.state] : STATE[r.state][0]}</Badge>
+                            {r.state === "above" ? <span className="block pt-0.5 text-body-sm text-muted-foreground">not closed yet</span> : null}
+                            {candles && r.ago !== null ? <span className="block pt-0.5 text-body-sm text-muted-foreground">seen {r.ago ? `${r.ago} ${t.unit}${r.ago === 1 ? "" : "s"} ago` : `last ${t.unit}`}</span> : null}
                           </TableCell>
-                          <TableCell className="text-right font-num tabular-nums">{num(r.close)}</TableCell>
                           <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
-                            {num(r.line)}
-                            <span className="block text-body-sm text-muted-foreground">{distance(r)}</span>
+                            {r.signal ? (
+                              <>
+                                <span className="font-medium">{num(r.signal)}</span>
+                                <span className="block text-body-sm text-muted-foreground" title={formatDateIST(r.signal_day!)}>
+                                  {daysAgo(r.signal_days!)}
+                                </span>
+                              </>
+                            ) : (
+                              "-"
+                            )}
                           </TableCell>
-                          <Away price={r.stop} close={r.close} />
-                          {candles ? null : <Away price={r.target} close={r.close} />}
-                          <TableCell className="text-right font-num tabular-nums">{r.vol === null ? num(null) : `${num(r.vol, 1)}×`}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right font-num tabular-nums">
+                            {r.signal ? (
+                              <span className={toneOf((r.close - r.signal) * r.side)}>
+                                <span className="font-medium">{pct((r.close / r.signal - 1) * 100)}</span>
+                                <span className="block text-body-sm">{signed(r.close - r.signal)}</span>
+                              </span>
+                            ) : (
+                              "-"
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <ShapeLine row={r} />
+                          </TableCell>
+                          <TableCell className="text-right font-num tabular-nums">{r.vol === null ? "-" : `${num(r.vol, 1)}×`}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -232,8 +281,8 @@ export default function ChartPatterns() {
               ) : null}
               <p className="mt-3 max-w-[100ch] text-body-sm text-muted-foreground">
                 {candles
-                  ? "Patterns of the last 3 finished candles, the newest of each direction. Confirmed: a later candle closed beyond the pattern's high, or its low when it points down. After a close beyond the other end it leaves the list. Volume: the pattern's last candle against the 20 before it."
-                  : "In the sketch the dashed line is the one that has to break and the dot is the last close. Stop: beyond the last swing of the pattern. Target: the pattern's height measured from its line, a textbook figure and not a forecast. Volume: the breaking candle against the 20 before it."}
+                  ? "Patterns of the last 3 finished candles, the newest of each direction. Signal price: the close that confirmed it. Since signal is green when the price went the pattern's way. Confirmed: a later candle closed beyond the pattern's high, or its low when it points down. After a close beyond the other end it leaves the list. Volume: the pattern's last candle against the 20 before it."
+                  : "In the sketch the dashed line is the one that has to break and the dot is the last close. Signal price: the close of the candle that broke the line, with the trading days since. Since signal: the price move from there to the last close, green when it went the pattern's way. Stop: beyond the last swing of the pattern. Target: the pattern's height measured from its line, a textbook figure and not a forecast. Volume: the breaking candle against the 20 before it."}
               </p>
             </Panel>
           </div>

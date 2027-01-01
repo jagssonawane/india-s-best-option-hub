@@ -56,6 +56,25 @@ class Shapes(unittest.TestCase):
         self.assertAlmostEqual(r["target"], 110.3 + 10.6, 1)
         self.assertEqual(len(r["points"]), 3)
 
+    def test_the_signal_is_the_close_that_broke_the_line(self):
+        d = candles(self.DOUBLE)
+        for tf in ("1d", "1w"):
+            r = next((r for r in shapes.read(d, tf) if r["name"] == "Double bottom"), None)
+            if tf == "1w" and r is None:
+                continue
+            i = len(d) - 1 - r["signal_days"]
+            self.assertEqual(r["signal"], round(d.close.iloc[i], 2))
+            self.assertEqual(r["signal_day"], str(d.index[i].date()))
+        waiting = shapes.read(d.iloc[:-5], "1d")
+        self.assertTrue(waiting and all(r["signal"] is None for r in waiting if r["state"] != "broke"))
+
+    def test_the_signal_of_a_week_is_its_last_close(self):
+        d = candles([100, 110, 120])
+        k, _ = signs.frame(d, "1w")
+        s = shapes._signal(d, k, 1, "1w")
+        friday = d[d.index.day_of_week == 4].index[1]
+        self.assertEqual((s["signal"], s["signal_day"], s["signal_days"]), (round(d.close[friday], 2), str(friday.date()), int((d.index > friday).sum())))
+
     def test_a_failed_shape_is_gone_before_its_week_is_over(self):
         d = candles([130, 100, 110, 100.5, 106], 60)
         self.assertIn("Double bottom", {r["name"] for r in shapes.read(d, "1w")})

@@ -197,6 +197,10 @@ export interface Shape {
   /** Through its line in one of the last 3 candles, through it in a candle that is not finished, within one normal range of it, or further away. */
   state: "broke" | "above" | "near" | "forming";
   ago: number | null;
+  /** Close of the candle that broke the line, its last day and the trading days since; null until it broke. */
+  signal?: number | null;
+  signal_day?: string | null;
+  signal_days?: number | null;
   /** Price of the line now, or where it was broken. */
   line: number;
   dist_pct: number;
